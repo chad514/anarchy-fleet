@@ -1,12 +1,16 @@
 /* Service worker: keeps the app itself (not your data) on the phone so it opens with no connection.
-   Data lives in IndexedDB and is synced by js/sync.js. Bump VERSION when you change app files. */
-var VERSION = 'fleet-sync-v7';
+   Data lives in IndexedDB and is synced by js/sync.js. Bump VERSION when you change app files.
+   Updates: the new worker installs in the background and WAITS; the app shows an "Update available" banner and only
+   activates it (then reloads) when the user taps it. */
+var VERSION = 'fleet-sync-v8';
 var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/icons.js', './js/safety.js', './js/binder.js', './js/app.js',
   './img/logo.jpg', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }));
 });
+// a new version waits until the user taps "Tap to reload" in the app (never reloads a page that is being filled in)
+self.addEventListener('message', function (e) { if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting(); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
     return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); }));

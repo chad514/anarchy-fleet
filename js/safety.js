@@ -181,7 +181,7 @@
 
     // ---------- shared widgets: signature pads, photo / PDF drafts ----------
     var SIGS = {}, DRAFT = { files: {} };
-    function newDraft() { DRAFT = { files: {} }; SIGS = {}; }
+    function newDraft() { if (C.isRerender()) { SIGS = {}; return; } DRAFT = { files: {} }; SIGS = {}; }   // same-page refresh keeps picked photos / PDFs
     function sigHtml(id, label) {
       return (label ? '<div class="sig-label">' + esc(label) + '</div>' : '') + '<div class="sig-wrap"><canvas id="' + id + '" class="sf-sig" height="160"></canvas><button type="button" class="btn sm sec" data-act="sf-sig-clear" data-sig="' + id + '">Clear</button></div><div class="muted">Sign with your finger (or mouse) above.</div>';
     }
@@ -195,6 +195,7 @@
       c.addEventListener('pointerdown', function (e) { drawing = true; last = pos(e); try { c.setPointerCapture(e.pointerId); } catch (x) { } e.preventDefault(); });
       c.addEventListener('pointermove', function (e) { if (!drawing) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; st.signed = true; C.setDirty(true); e.preventDefault(); });
       ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { c.addEventListener(ev, function () { drawing = false; }); });
+      c.addEventListener('sig-restored', function () { st.signed = true; });
     }
     function signed(id) { return !!(SIGS[id] && SIGS[id].signed); }
     function sigBlob(id) { return new Promise(function (res) { document.getElementById(id).toBlob(res, 'image/png'); }); }

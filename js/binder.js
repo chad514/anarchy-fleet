@@ -248,7 +248,7 @@
         }).join('') +
         (admin() ? flagsCard(u) : '<div class="card muted">Where this unit runs (outside Alberta, into the US, dangerous goods …) is set by an admin and turns items on or off.</div>');
       C.layout('Binder ' + u.unit_number, body);
-      if (C.online()) cacheUnits([u]).then(function (n) { if (n && location.hash.indexOf(u.id) >= 0) C.render(); });
+      if (C.online()) cacheUnits([u]).then(function (n) { if (n && location.hash.indexOf(u.id) >= 0) C.refresh(); });
     }
     function itemRow(u, s) {
       var it = s.item, r = s.row, open = it.sec === 'driver' ? (it.ticket ? '#/tickets' : '#/me') : it.autoTrip ? (s.inspection ? '#/inspection/' + s.inspection.id : '#/pretrip?kind=pre_trip&unit=' + u.id) : '#/binder/' + u.id + '/item/' + it.key;
@@ -272,7 +272,7 @@
       var it = findItem(u, key); if (!it) return C.go('#/binder/' + id);
       if (!canSee(u)) return C.go('#/binder/' + id);
       var s = status(u, it), r = s.row || {}, edit = canEdit(u), A = admin();
-      DRAFT = { unit: u.id, key: key, files: [], keep: (r.file_paths || []).slice() };
+      if (!(C.isRerender() && DRAFT && DRAFT.unit === u.id && DRAFT.key === key)) DRAFT = { unit: u.id, key: key, files: [], keep: (r.file_paths || []).slice() };   // same-page refresh keeps picked files
       C.layout(it.title, back('#/binder/' + u.id, 'Binder ' + u.unit_number) +
         '<h1>' + esc(it.title) + ' <span class="muted">· ' + esc(u.unit_number) + '</span></h1>' +
         '<div class="card"><div class="bd-meta">' + tags(it) + '<span class="req req-' + it.req + '">' + esc(reqText(it)) + '</span> ' + pill(s.st, it) + '</div><p>' + esc(it.why) + '</p>' +
@@ -292,11 +292,12 @@
           C.field('Notes', 'notes', r.notes || '', { type: 'textarea' }) +
           (A ? '<label class="confirm"><input type="checkbox" name="na"' + (r.na ? ' checked' : '') + '><span>Not needed for this unit (N/A)</span></label>' : '') +
           '<div class="actions"><button>Save</button><a class="btn sec" href="#/binder/' + u.id + '">Cancel</a>' + (A && it.hose && s.row ? '<button type="button" class="btn sec danger" data-act="bd-hose-remove" data-unit="' + u.id + '" data-key="' + it.key + '">Remove hose</button>' : '') + '<span class="muted">Works offline — uploads when you have service.</span></div></form>' : ''));
+      if (DRAFT.files.length) draftThumbs();
     }
     var DRAFT = null;
     function keepHtml() {
       if (!DRAFT || !DRAFT.keep.length) return '';
-      return '<div class="muted" style="margin-top:.4rem">Current files (untick to remove):</div>' + DRAFT.keep.map(function (p, n) { return '<label class="check"><input type="checkbox" data-bd-keep="' + n + '" checked> ' + esc(p.split('/').pop()) + '</label>'; }).join('');
+      return '<div class="muted" style="margin-top:.4rem">Current files (untick to remove):</div>' + DRAFT.keep.map(function (p, n) { return '<label class="check"><input type="checkbox" name="bd_keep_' + n + '" data-bd-keep="' + n + '" checked> ' + esc(p.split('/').pop()) + '</label>'; }).join('');
     }
     function draftThumbs() {
       var el = document.getElementById('bd-thumbs'); if (!el) return;

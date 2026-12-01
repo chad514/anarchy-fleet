@@ -50,7 +50,7 @@
   function online() { return navigator.onLine !== false; }
   function toast(msg) { var t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(function () { t.remove(); }, 4000); }
   var flashMsg = null, lastFlash = null;
-  function flash(type, msg) { flashMsg = { type: type, msg: msg }; }
+  function flash(type, msg) { flashMsg = { type: type, msg: msg }; if (type === 'ok') clearDraft(location.hash); }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
   function download(name, content, type) {
     var blob = new Blob([content], { type: type }); var a = document.createElement('a');
@@ -166,6 +166,7 @@
     // keep a just-shown message if the same page re-renders (e.g. fresh data arrived a moment later)
     var f = flashMsg || (lastFlash && lastFlash.hash === location.hash && Date.now() - lastFlash.t < 4000 ? lastFlash : null);
     if (flashMsg) lastFlash = { type: flashMsg.type, msg: flashMsg.msg, hash: location.hash, t: Date.now() };
+    if (flashMsg) flashedNow = true;
     flashMsg = null; dirty = false;
     var nav = user && !bare ? navHtml() : '';
     document.body.classList.toggle('has-nav', !!nav);
@@ -389,7 +390,7 @@
   function loadInvites() {
     sb.from('invites').select('*').order('created_at').then(function (r) {
       if (r.error) return; var before = JSON.stringify(S.meta.invites || []), now = JSON.stringify(r.data || []);
-      if (before !== now) S.setMeta('invites', r.data || []).then(function () { if (parseHash().path === '/users') render(); });
+      if (before !== now) S.setMeta('invites', r.data || []).then(function () { if (parseHash().path === '/users') bgRender(); });
     });
   }
   pages.user = function (q, id) {
@@ -536,7 +537,7 @@
   var PT = null; // draft photos + signature state for the form on screen
   pages.pretrip = function (q) {
     var kind = q.kind === 'post_trip' ? 'post_trip' : 'pre_trip';
-    PT = { photos: {}, sig: false };
+    PT = rerender && PT ? { photos: PT.photos, sig: false } : { photos: {}, sig: false };
     var units = DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); });
     var trucks = units.filter(function (u) { return u.type === 'truck'; }), trailers = units.filter(function (u) { return u.type === 'trailer'; });
     var eq = myEquipToday(), eqTruck = eq && eq.truck_id && S.get('units', eq.truck_id), eqTr = eq ? (eq.trailer_ids || []).filter(function (id) { return S.get('units', id); }) : [];
@@ -574,6 +575,7 @@
       '<label class="confirm"><input type="checkbox" name="certify"> ' + esc(CERT_TEXT) + '</label>' +
       '<div class="actions"><button class="big">Submit inspection</button><a class="btn sec" href="#/">Cancel</a></div><p class="muted">After you submit, the inspection can’t be changed.</p></div></form>');
     initPretripForm();
+    Object.keys(PT.photos).forEach(ptThumbs);
   };
   function ptForm() { return document.getElementById('pt-form'); }
   function ptUnits(f) { return ['unit_id', 'trailer1', 'trailer2'].map(function (n) { return f.elements[n].value; }).filter(Boolean); }
@@ -603,6 +605,7 @@
     c.addEventListener('pointermove', function (e) { if (!drawing) return; var p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; PT.sig = true; dirty = true; e.preventDefault(); });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { c.addEventListener(ev, function () { drawing = false; }); });
     c.style.touchAction = 'none';
+    c.addEventListener('sig-restored', function () { if (PT) PT.sig = true; });
   }
   // shrink a phone photo to ~1280 px JPEG at 70 % quality before keeping it
   function compressImage(file) {
@@ -802,7 +805,7 @@
     return { path: parts[0], q: q };
   }
   var UUID = '([0-9a-fA-F-]{36})';
-  function render() {
+  function route() {
     applyTheme();
     var r = parseHash(), p = r.path, m;
     if (!configured) return pages.setup();
@@ -883,7 +886,166 @@
   }
   function stopAutoSync() { if (timer) clearInterval(timer); timer = null; }
   function soonSync() { clearTimeout(debounce); debounce = setTimeout(function () { if (user && online()) S.sync(); }, 800); }
-  function safeRender() { if (!dirty) render(); }
+  function safeRender() { bgRender(); }
+
+
+  // ---------- keep the screen steady when data changes in the background ----------
+  // Background sync (timer, online, visibility, sign-in download) used to re-render the whole page and jump to the top.
+  // Now: (a) a re-render of the same page keeps the scroll position (window + inner scroll boxes), open <details> and focus;
+  // (b) while a form is being filled in, the menu is open or an edit panel is open, background data does NOT re-render the page;
+  //     a small "New data — tap to refresh" chip appears instead; (c) unsaved form input (and signatures) is autosaved per page
+  //     in sessionStorage and put back after any re-render or reload; (d) an app update shows a banner and never reloads by itself.
+  var lastSubmit = null, lastHash = null, rerender = false, flashedNow = false, pendingData = false, sigDrawn = {}, draftTimer = null;
+  var swReg = null, updateReady = false, wantReload = false, reloading = false;
+  function toArr(x) { return Array.prototype.slice.call(x || []); }
+  function elKey(el) {
+    if (el.id) return '#' + el.id;
+    var cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(function (c) { return c && !/^(on|open|is-|st-)/.test(c); }) : [];
+    var sel = el.tagName.toLowerCase() + cls.map(function (c) { return '.' + c.replace(/[^\w-]/g, '\\$&'); }).join('');
+    try { return sel + '@' + toArr(app.querySelectorAll(sel)).indexOf(el); } catch (e) { return null; }
+  }
+  function byKey(k) { if (!k) return null; if (k[0] === '#') return document.getElementById(k.slice(1)); var i = k.lastIndexOf('@'); try { return app.querySelectorAll(k.slice(0, i))[+k.slice(i + 1)] || null; } catch (e) { return null; } }
+  function formName(f) { return f.getAttribute('data-form') || f.id || 'form'; }
+  function formKey(f) { var n = formName(f); return n + ':' + toArr(app.querySelectorAll('main form')).filter(function (x) { return formName(x) === n; }).indexOf(f); }
+  function formByKey(k) { var i = k.lastIndexOf(':'), n = k.slice(0, i); return toArr(app.querySelectorAll('main form')).filter(function (x) { return formName(x) === n; })[+k.slice(i + 1)] || null; }
+  function fieldsOf(f) { return toArr(f.elements).filter(function (el) { return el.name && !el.disabled && !/^(hidden|submit|button|reset|file|password|image)$/.test(el.type) && el.tagName !== 'BUTTON' && el.tagName !== 'FIELDSET' && el.tagName !== 'OBJECT'; }); }
+  function sameName(f, el) { return toArr(f.elements).filter(function (x) { return x.name === el.name; }); }
+  function fieldDirty(el) {
+    if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+    if (el.tagName === 'SELECT') {
+      var opts = toArr(el.options); if (el.multiple) return opts.some(function (o) { return o.selected !== o.defaultSelected; });
+      var def = opts.findIndex(function (o) { return o.defaultSelected; }); if (def < 0) def = opts.length ? 0 : -1;
+      return el.selectedIndex !== def;
+    }
+    return el.value !== el.defaultValue;
+  }
+  function formDirty(f) { return fieldsOf(f).some(fieldDirty) || toArr(f.querySelectorAll('input[type=file]')).some(function (x) { return x.files && x.files.length; }); }
+  function drawnSigs() { return Object.keys(sigDrawn).filter(function (id) { var c = document.getElementById(id); return c && c.tagName === 'CANVAS' && app.contains(c); }); }
+  function menuOpen() { var n = document.getElementById('nav'); return !!(n && n.classList.contains('open') && window.matchMedia && !window.matchMedia('(min-width: 1000px)').matches); }
+  function isBusy() {
+    if (!user) return false;
+    if (dirty || menuOpen() || drawnSigs().length) return true;
+    var a = document.activeElement;
+    if (a && a.closest && a.closest('main form') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(submit|button|checkbox|radio)$/.test(a.type)) return true;
+    if (app.querySelector('main details[open] form')) return true;
+    return toArr(app.querySelectorAll('main form')).some(formDirty);
+  }
+  // --- drafts (sessionStorage, per signed-in user and page) ---
+  function draftKey(h) { return 'fleet-draft:' + (user ? user.id : '-') + ':' + (h || location.hash || '#/'); }
+  function clearDraft(h) { clearTimeout(draftTimer); try { sessionStorage.removeItem(draftKey(h)); } catch (e) { } sigDrawn = {}; }
+  function loadDraft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || 'null'); } catch (e) { return null; } }
+  function draftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDrafts, 250); }
+  function saveDrafts() {
+    clearTimeout(draftTimer);
+    if (!user || !app.querySelector('main')) return;
+    var d = { t: Date.now(), forms: {}, sigs: {} }, any = false;
+    toArr(app.querySelectorAll('main form')).forEach(function (f) {
+      if (!formDirty(f)) return;
+      d.forms[formKey(f)] = fieldsOf(f).map(function (el) {
+        return [el.name, sameName(f, el).indexOf(el), el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.tagName === 'SELECT' && el.multiple ? toArr(el.selectedOptions).map(function (o) { return o.value; }) : el.value];
+      });
+      any = true;
+    });
+    drawnSigs().forEach(function (id) { try { d.sigs[id] = document.getElementById(id).toDataURL('image/png'); any = true; } catch (e) { } });
+    try { if (any) sessionStorage.setItem(draftKey(), JSON.stringify(d)); else sessionStorage.removeItem(draftKey()); } catch (e) { }
+  }
+  function applyFields(f, list, fire) {
+    var els = toArr(f.elements), touched = [];
+    list.forEach(function (x) {
+      var el = els.filter(function (e) { return e.name === x[0]; })[x[1]]; if (!el || el.type === 'file' || el.type === 'password') return;
+      if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== !!x[2]) { el.checked = !!x[2]; touched.push(el); } }
+      else if (el.tagName === 'SELECT' && el.multiple) { toArr(el.options).forEach(function (o) { o.selected = x[2].indexOf(o.value) >= 0; }); touched.push(el); }
+      else if (el.value !== x[2]) {
+        if (el.tagName === 'SELECT' && !toArr(el.options).some(function (o) { return o.value === x[2]; })) return;
+        el.value = x[2]; touched.push(el);
+      }
+    });
+    if (fire) touched.forEach(function (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    return touched.length;
+  }
+  function restoreDrafts(silent) {
+    var d = loadDraft(); if (!d) return false;
+    var n = 0, firstForm = null;
+    Object.keys(d.forms || {}).forEach(function (k) {
+      var f = formByKey(k); if (!f) return;
+      var c = applyFields(f, d.forms[k], true); applyFields(f, d.forms[k], false);   // 2nd pass: undo side effects of change handlers
+      if (c) { n += c; firstForm = firstForm || f; }
+    });
+    Object.keys(d.sigs || {}).forEach(function (id) {
+      var c = document.getElementById(id); if (!c || c.tagName !== 'CANVAS') return;
+      var img = new Image();
+      img.onload = function () { var g = c.getContext('2d'); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(img, 0, 0, c.width, c.height); g.restore(); sigDrawn[id] = true; c.dispatchEvent(new Event('sig-restored')); };
+      img.src = d.sigs[id]; n++; firstForm = firstForm || c.closest('form');
+    });
+    if (!n) return false;
+    if (ptForm()) { ptRefreshUnits(); ptProgress(); }
+    if (typeof eqForm === 'function' && eqForm()) eqRefresh();
+    if (!silent && firstForm && !app.querySelector('.draft-note')) {
+      var note = document.createElement('div'); note.className = 'flash warn draft-note';
+      note.innerHTML = 'Your unsaved entries on this page were put back. <button type="button" class="btn sm sec" data-act="draft-discard">Discard them</button>';
+      firstForm.parentNode.insertBefore(note, firstForm);
+    }
+    return true;
+  }
+  // --- scroll / focus / open panels ---
+  function snapshot() {
+    var a = document.activeElement, focus = null;
+    if (a && a !== document.body && app.contains(a)) {
+      focus = a.form && a.name && a.closest('main') ? { form: formKey(a.form), name: a.name, i: sameName(a.form, a).indexOf(a) } : { el: elKey(a) };
+      try { if (typeof a.selectionStart === 'number') { focus.s = a.selectionStart; focus.e = a.selectionEnd; } } catch (e) { }
+    }
+    var inner = toArr(app.querySelectorAll('*')).filter(function (el) { return el.scrollTop > 0 || el.scrollLeft > 0; }).map(function (el) { return [elKey(el), el.scrollTop, el.scrollLeft]; });
+    return { hash: location.hash, x: window.scrollX, y: window.scrollY, inner: inner, focus: focus, open: toArr(app.querySelectorAll('main details[open]')).map(elKey), menu: menuOpen() };
+  }
+  function restoreView(v) {
+    v.open.forEach(function (k) { var d = byKey(k); if (d && d.tagName === 'DETAILS') d.open = true; });
+    if (v.menu) { var n = document.getElementById('nav'); if (n) n.classList.add('open'); }
+    v.inner.forEach(function (x) { var el = byKey(x[0]); if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } });
+    window.scrollTo(v.x, v.y);
+    if (v.focus) {
+      var el = null;
+      if (v.focus.form) { var f = formByKey(v.focus.form); if (f) el = toArr(f.elements).filter(function (x) { return x.name === v.focus.name; })[v.focus.i]; }
+      else el = byKey(v.focus.el);
+      if (el && el.focus) {
+        try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+        try { if (v.focus.s != null && el.setSelectionRange) el.setSelectionRange(v.focus.s, v.focus.e); } catch (e) { }
+      }
+      if (window.scrollY !== v.y) window.scrollTo(v.x, v.y);
+    }
+  }
+  function render() {
+    var v = snapshot(), same = !!user && v.hash === lastHash;
+    if (!same && lastSubmit && lastSubmit.hash === lastHash && Date.now() - lastSubmit.t < 60000) { clearDraft(lastHash); lastSubmit = null; }   // a form was sent and the app moved on: its draft is done
+    if (same && !(flashMsg && flashMsg.type === 'ok')) saveDrafts();   // what is on screen now wins over an older draft (not after a successful save)
+    rerender = same; flashedNow = false;
+    try { route(); } finally { rerender = false; }
+    lastHash = location.hash;
+    pendingData = false; showChip(false);
+    if (user) restoreDrafts(same);
+    if (same && !flashedNow) restoreView(v);
+    maybeShowUpdate();
+  }
+  // background data arrived: refresh the page only if it is safe to do so
+  function bgRender() {
+    if (!user) return render();
+    if (isBusy()) { pendingData = true; showChip(true); return; }
+    render();
+  }
+  function showChip(on) {
+    var c = document.getElementById('refresh-chip');
+    if (!on) { if (c) c.remove(); return; }
+    if (c) return;
+    c = document.createElement('button'); c.type = 'button'; c.id = 'refresh-chip'; c.className = 'refresh-chip'; c.setAttribute('data-act', 'refresh-now');
+    c.innerHTML = '⟳ New data — tap to refresh'; document.body.appendChild(c);
+  }
+  function maybeShowUpdate() {
+    var b = document.getElementById('update-banner'), on = updateReady && !reloading && !isBusy();
+    if (!on) { if (b) b.remove(); return; }
+    if (b) return;
+    b = document.createElement('div'); b.id = 'update-banner'; b.className = 'update-banner';
+    b.innerHTML = '<span>A new version of the app is ready.</span><button type="button" class="btn sm" data-act="sw-reload">Tap to reload</button>';
+    document.body.appendChild(b);
+  }
 
   // ---------- form handlers ----------
   var forms = {};
@@ -1008,6 +1170,14 @@
 
   // ---------- actions ----------
   var acts = {};
+  acts['draft-discard'] = function () { clearDraft(location.hash); lastHash = null; render(); };
+  acts['refresh-now'] = function () { saveDrafts(); render(); };
+  acts['sw-reload'] = function () {
+    saveDrafts(); wantReload = true;
+    var w = swReg && swReg.waiting;
+    if (w) w.postMessage({ type: 'SKIP_WAITING' }); else { reloading = true; location.reload(); return; }
+    setTimeout(function () { if (!reloading) { reloading = true; location.reload(); } }, 4000);
+  };
   acts.logout = function () { signOut(false); };
   acts.relogin = function () { var email = user && user.email; stopAutoSync(); user = null; go('#/?email=' + encodeURIComponent(email || '')); };
   acts.recheck = function () { sb.auth.getUser().then(function (r) { if (r.data && r.data.user) afterSignIn(r.data.user); else go('#/'); }); };
@@ -1248,6 +1418,7 @@
   document.addEventListener('submit', function (e) {
     var f = e.target, name = f.dataset.form; if (!name || !forms[name]) return;
     e.preventDefault();
+    lastSubmit = { hash: location.hash, t: Date.now() };
     var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; });
     forms[name](f, d);
   });
@@ -1255,7 +1426,15 @@
     var el = e.target.closest('[data-act]'); if (!el || !acts[el.dataset.act]) return;
     e.preventDefault(); acts[el.dataset.act](el);
   });
-  document.addEventListener('input', function (e) { if (e.target.closest('main form')) dirty = true; });
+  document.addEventListener('input', function (e) { if (e.target.closest('main form')) { dirty = true; draftSoon(); maybeShowUpdate(); } });
+  document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main form')) draftSoon(); });
+  document.addEventListener('pointerdown', function (e) { if (e.target.tagName === 'CANVAS' && e.target.id && e.target.closest('main')) { sigDrawn[e.target.id] = true; } });
+  document.addEventListener('pointerup', function (e) { if (e.target.tagName === 'CANVAS' && e.target.closest('main')) draftSoon(); });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-act]'); if (!a || !a.closest('main')) return;
+    if (/sig-clear$/.test(a.dataset.act)) delete sigDrawn[a.dataset.sig || 'sig'];
+    if (a.closest('form')) setTimeout(draftSoon, 0);   // e.g. 'Mark all OK', GPS
+  }, true);
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.id === 'logo-file') handleLogo(t.files[0]);
@@ -1266,12 +1445,30 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('online', function () { updateSyncBar(); if (user) S.sync(); });
   window.addEventListener('offline', function () { if (S) S.setPhase('offline'); });
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && user && online()) S.sync(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') { saveDrafts(); return; }
+    if (swReg) swReg.update().catch(function () { });
+    if (user && online()) S.sync();
+  });
+  window.addEventListener('pagehide', function () { saveDrafts(); });
 
   // ---------- start ----------
+  // a new version of the app never reloads by itself: it waits until you tap the banner (shown only when no form is being filled in)
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('service worker not registered', e); }); });
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        swReg = reg;
+        var watch = function (w) { if (!w) return; var chk = function () { if (w.state === 'installed' && navigator.serviceWorker.controller) { updateReady = true; maybeShowUpdate(); } }; chk(); w.addEventListener('statechange', chk); };
+        watch(reg.waiting); watch(reg.installing);
+        reg.addEventListener('updatefound', function () { watch(reg.installing); });
+      }).catch(function (e) { console.warn('service worker not registered', e); });
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (wantReload && !reloading) { reloading = true; location.reload(); }
+    });
+    setInterval(function () { if (swReg) swReg.update().catch(function () { }); }, 30 * 60 * 1000);
   }
+  setInterval(maybeShowUpdate, 3000);
   S = new window.FleetSync.SyncStore({ client: sb, dbName: 'fleet-sync' });
   // safety & compliance module (js/safety.js) plugs into the same pages / forms / actions
   var CTX = {
@@ -1281,7 +1478,7 @@
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
-    parseHash: parseHash, setDirty: function (v) { dirty = v; }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
+    parseHash: parseHash, setDirty: function (v) { dirty = v; }, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
     icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
@@ -1310,5 +1507,6 @@
   }).catch(function (e) {
     app.innerHTML = '<main class="bare"><div class="card"><h1>Storage problem</h1><p>This browser blocked offline storage (IndexedDB). Private/incognito mode can cause this.</p><p class="muted">' + esc(errText(e)) + '</p></div></main>';
   });
-  window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; }, get binder() { return BD; } }; // for debugging / tests
+  window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; }, get binder() { return BD; },
+    get updateReady() { return updateReady; }, get pendingRefresh() { return pendingData; }, busy: function () { return isBusy(); }, render: function () { render(); }, swCheck: function () { return swReg ? swReg.update() : Promise.resolve(); } }; // for debugging / tests
 })();

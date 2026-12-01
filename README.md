@@ -128,6 +128,14 @@ Then open it from the home-screen icon and log in once. After that it opens and 
 - Deleting is a "soft delete": the record is marked deleted so the delete reaches every phone.
 - If the server refuses a change (e.g. no permission), it appears under **Sync → Not accepted**.
 - **Log out** wipes the copy on that device (it warns you first if changes are still waiting).
+- **Sync never wipes what you are doing.** When new data arrives, the page you are on refreshes in place and keeps
+  its scroll position, open panels and the field you are typing in. While you are filling in a form (pre-trip, FLHA,
+  incident, binder item, unit edit, quiz, a signature…), have the menu open, or an *Edit / Add* panel open, the page is
+  **not** refreshed; a small **⟳ New data — tap to refresh** chip appears instead. Unsaved form entries (and signatures)
+  are also kept on the phone for that browser session, so even a refresh or reload puts them back
+  (“Your unsaved entries on this page were put back · Discard them”).
+- **App updates** never reload by themselves: a **“A new version of the app is ready · Tap to reload”** banner appears
+  (only when no form is being filled in) and the new version starts when you tap it.
 
 ## 6b. Driver portal and Pre-trip
 
@@ -259,7 +267,7 @@ This is a general guide — confirm with your safety officer, insurer or Alberta
 - Backups: the Supabase free plan has no backups you can restore yourself. Use *Settings → Download JSON copy* and the CSV
   exports now and then.
 - After changing app files (not just `config.js`), bump `VERSION` in `sw.js` so phones pick up the new version
-  (they update on the next open after that).
+  (they show the “Tap to reload” banner, or update the next time the app is fully closed and opened).
 
 ## Files
 
