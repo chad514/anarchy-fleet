@@ -134,10 +134,12 @@
       o.todo = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length;
       return o;
     }
+    var TILE_IC = { 'todo-docs': 'book', 'todo-bulletins': 'megaphone', 'todo-training': 'shield', 'todo-tickets': 'award', 'todo-actions': 'target', 'todo-flha': 'hardhat' };
+    function ic(n, cls) { return C.icon ? C.icon(n, cls) : ''; }
     function tile(href, n, label, id, kind) {
-      return '<a class="todo-tile ' + (n ? (kind || 't-due') : 't-done') + '" href="' + href + '" id="' + id + '"><b>' + (n ? n : '✓') + '</b><span>' + esc(label) + '</span></a>';
+      return '<a class="todo-tile ' + (n ? (kind || 't-due') : 't-done') + '" href="' + href + '" id="' + id + '">' + ic(TILE_IC[id] || 'check', 'tile-ic') + '<b>' + (n ? n : '✓') + '</b><span>' + esc(label) + '</span></a>';
     }
-    function todoTiles() {
+    function todoTiles(extra) {
       var t = todo(me().id);
       return '<h2>Things to do</h2><div class="todo-grid" id="todo">' +
         tile(t.docs.length ? '#/doc/' + t.docs[0].id : '#/library?cat=policy', t.docs.length, t.docs.length ? 'Policies to read & sign' : 'Policies signed', 'todo-docs') +
@@ -146,7 +148,7 @@
         tile('#/tickets', t.tickets, t.tickets ? 'Tickets / licence expiring' : 'Tickets current', 'todo-tickets') +
         (t.actions.length ? tile('#/actions', t.actions.length, 'Corrective actions for you', 'todo-actions') : '') +
         (t.flha.length ? tile('#/flha/' + t.flha[0].id, t.flha.length, 'Open FLHA to close out', 'todo-flha', 't-info') : '') +
-        '</div>';
+        (extra || '') + '</div>';
     }
     // admin dashboard: safety & people at a glance + people expiries
     function peopleExpiries() {
@@ -162,11 +164,11 @@
       var od = cas.filter(overdue), exp = peopleExpiries(), t = todo(me().id), mine = t.docs.length + t.bulletins.length + t.training.length + t.tickets;
       var w = C.windows();
       return '<h2 style="margin-top:0">Safety &amp; people</h2><div class="stats" id="safety-stats">' +
-        '<a class="stat s-comp" href="#/compliance"><b>' + avg + '%</b>Team compliance</a>' +
-        '<a class="stat s-inc" href="#/incidents?status=open" id="tile-incidents"><b>' + inc.length + '</b>Open incidents</a>' +
-        '<a class="stat s-ca" href="#/actions" id="tile-actions"><b>' + cas.length + '</b>Open corrective actions' + (od.length ? ' · ' + od.length + ' overdue' : '') + '</a>' +
-        '<a class="stat s-people" href="#/compliance" id="tile-people"><b>' + exp.filter(function (x) { return x.i.level === 'expired' || x.i.level === 'window1'; }).length + '</b>Tickets / licences expired or ≤ ' + w.w1 + ' days</a>' +
-        (mine ? '<a class="stat s-mine" href="#/portal"><b>' + mine + '</b>Things for you to do</a>' : '') + '</div>' +
+        '<a class="stat s-comp" href="#/compliance">' + ic('chart', 'stat-ic') + '<b>' + avg + '%</b>Team compliance</a>' +
+        '<a class="stat s-inc" href="#/incidents?status=open" id="tile-incidents">' + ic('siren', 'stat-ic') + '<b>' + inc.length + '</b>Open incidents</a>' +
+        '<a class="stat s-ca" href="#/actions" id="tile-actions">' + ic('target', 'stat-ic') + '<b>' + cas.length + '</b>Open corrective actions' + (od.length ? ' · ' + od.length + ' overdue' : '') + '</a>' +
+        '<a class="stat s-people" href="#/compliance" id="tile-people">' + ic('award', 'stat-ic') + '<b>' + exp.filter(function (x) { return x.i.level === 'expired' || x.i.level === 'window1'; }).length + '</b>Tickets / licences expired or ≤ ' + w.w1 + ' days</a>' +
+        (mine ? '<a class="stat s-mine" href="#/portal">' + ic('checkCircle', 'stat-ic') + '<b>' + mine + '</b>Things for you to do</a>' : '') + '</div>' +
         (exp.length ? '<div class="card table-wrap" id="people-expiries"><b>People expiries</b>' + expTable(exp.slice(0, 12)) + (exp.length > 12 ? '<p><a href="#/compliance">All ' + exp.length + ' →</a></p>' : '') + '</div>' : '');
     }
     function expTable(rows) {

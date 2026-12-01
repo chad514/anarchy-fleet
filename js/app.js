@@ -11,7 +11,8 @@
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null;
+  var icon = window.FleetIcons ? window.FleetIcons.icon : function () { return ''; };
 
   if (configured && window.supabase) {
     sb = window.supabase.createClient(CFG.supabaseUrl.trim().replace(/\/+$/, ''), CFG.supabaseAnonKey.trim(), {
@@ -169,34 +170,45 @@
     var nav = user && !bare ? navHtml() : '';
     document.body.classList.toggle('has-nav', !!nav);
     var i = syncInfo();
-    app.innerHTML = (bare ? '' : '<header class="topbar"><a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
-      (user ? '<button class="menu" data-act="menu" aria-label="Menu">☰</button>' : '') + nav + '</header>' +
+    app.innerHTML = (bare ? '' : '<header class="topbar">' + (user ? '<button class="menu" data-act="menu" aria-label="Menu">' + icon('menu') + '</button>' : '') +
+      '<a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
+      (user ? '<div class="top-right"><span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
       (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
       '<main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
-      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ')' : '') + '</footer>');
+      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ')' : '') + '</footer>') +
+      (nav ? tabBar() : '');
     window.scrollTo(0, 0);
     if (S) hydrateFiles();
   }
 
   // ---------- navigation (sections) ----------
+  function initials(n) { return String(n || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join(''); }
   function navHtml() {
-    var A = isAdmin(), n = SF ? SF.navCounts() : {}, h = location.hash || '#/';
-    var L = function (href, text, count, id) {
+    var A = isAdmin(), n = SF ? SF.navCounts() : {}, h = location.hash || '#/', bg = BD ? BD.myGaps() : 0;
+    var L = function (href, text, count, id, ic) {
       var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && h.split('?')[0] === href);
-      return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + esc(text) + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
+      return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
     };
     var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
     return '<nav id="nav" aria-label="Main menu">' +
-      sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home')]) +
-      sec('Equipment', A ? [L('#/units', 'Units'), L('#/inspections', 'Inspections'), L('#/?cat=maintenance', 'Maintenance'), L('#/inspections?defects=1', 'Defects'),
-        L('#/equipment', 'Current equipment'), L('#/pretrip?kind=pre_trip', 'Pre-trip'), L('#/portal', 'My units')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip'), L('#/inspections', 'Inspections'), L('#/units', 'Units'), L('#/dashboard', 'Expiries')]) +
-      sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy), L('#/library?cat=procedure', 'Safe job procedures', n.procedure), L('#/meetings', 'Safety meetings'),
-        L('#/flha', 'Hazard assessments'), L('#/incidents', 'Incidents', n.incidents), L('#/actions', 'Corrective actions', n.actions), L('#/bulletins', 'Bulletins', n.bulletins), L('#/sds', 'SDS (WHMIS)')]) +
-      sec('People', A ? [L('#/workers', 'Workers'), L('#/tickets', 'Tickets & certificates', n.tickets), L('#/training', 'Training', n.training), L('#/compliance', 'Compliance')]
-        : [L('#/me', 'My safety file'), L('#/tickets', 'My tickets', n.tickets), L('#/training', 'Training', n.training)]) +
-      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users'), L('#/settings', 'Settings')] : []).concat([L('#/sync', 'Sync'), L('#/account', 'My account'), '<button class="linkbtn" data-act="logout">Log out</button>'])) +
+      sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
+      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
+        L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+      sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
+        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
+      sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/compliance', 'Compliance', 0, '', 'chart')]
+        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield')]) +
+      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings')] : []).concat([L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
       '</nav>';
+  }
+  // phones: bottom tab bar with the most used pages (full menu under "Menu")
+  function tabBar() {
+    var A = isAdmin(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
+    var T = function (href, text, ic, id, count) { var on = href.split('?')[0] === h || (href === '#/' && (h === '#/' || h === '')); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text) + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
+    return '<div class="tabbar no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/compliance', 'Safety', 'shield')
+      : T('#/', 'Home', 'home', '', n.todo) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/inspector', 'Inspector', 'eye', 'tab-inspector') + T('#/flha', 'Safety', 'hardhat')) +
+      '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
 
   // ---------- pages ----------
@@ -239,12 +251,14 @@
     var inService = units.filter(function (u) { return u.status !== 'sold'; }).length;
     var defs = openDefects(), dnd = units.filter(function (u) { return u.status !== 'sold' && doNotDrive(u.id); }), nopt = DB.settings.hide_no_pretrip ? [] : noPretripToday();
     var b = function (h, l, on) { return '<a class="btn sm ' + (on ? '' : 'sec') + '" href="' + h + '">' + l + '</a>'; };
-    layout('Dashboard', '<h1>Reminders <span class="muted">as of ' + t + '</span></h1>' +
+    layout('Dashboard', '<div class="page-head"><div><div class="eyebrow">' + (isAdmin() ? 'Dashboard' : 'Expiries') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' +
       (units.length === 0 ? '<div class="flash warn">No units yet. ' + (isAdmin() ? '<a href="#/units/new">Add your first unit</a> or load EXAMPLE data in <a href="#/settings">Settings</a>.' : (S.state.lastSync ? 'Ask an admin to add units.' : 'Connect to the internet once to download the fleet.')) + '</div>' : '') +
-      '<div class="stats"><a class="stat s-expired" href="#/?level=expired"><b>' + count('expired') + '</b>Expired / overdue</a><a class="stat s-window1" href="#/?level=window1"><b>' + count('window1') + '</b>Due ≤ ' + w.w1 + ' days</a>' +
-      '<a class="stat s-window2" href="#/?level=window2"><b>' + count('window2') + '</b>Due ≤ ' + w.w2 + ' days</a><a class="stat s-units" href="#/units"><b>' + inService + '</b>Units in service</a>' +
-      '<a class="stat s-dnd" href="#dnd-list" id="tile-dnd"><b>' + dnd.length + '</b>Do not drive</a><a class="stat s-defects" href="#/inspections?defects=1" id="tile-defects"><b>' + defs.length + '</b>Open defects</a></div>' +
+      '<div class="stats"><a class="stat s-expired" href="#/?level=expired">' + icon('alert', 'stat-ic') + '<b>' + count('expired') + '</b>Expired / overdue</a><a class="stat s-window1" href="#/?level=window1">' + icon('clock', 'stat-ic') + '<b>' + count('window1') + '</b>Due ≤ ' + w.w1 + ' days</a>' +
+      '<a class="stat s-window2" href="#/?level=window2">' + icon('calendar', 'stat-ic') + '<b>' + count('window2') + '</b>Due ≤ ' + w.w2 + ' days</a><a class="stat s-units" href="#/units">' + icon('truck', 'stat-ic') + '<b>' + inService + '</b>Units in service</a>' +
+      '<a class="stat s-dnd" href="#dnd-list" id="tile-dnd">' + icon('stop', 'stat-ic') + '<b>' + dnd.length + '</b>Do not drive</a><a class="stat s-defects" href="#/inspections?defects=1" id="tile-defects">' + icon('wrench', 'stat-ic') + '<b>' + defs.length + '</b>Open defects</a>' +
+      (BD && isAdmin() ? BD.adminTile() : '') + '</div>' +
       (SF && isAdmin() ? SF.adminDash() : '') +
+      (BD && isAdmin() ? '<h2>Equipment paperwork</h2>' + BD.adminCard() : '') +
       (dnd.length ? '<div class="card dnd-card" id="dnd-list"><h2 style="margin-top:0">⛔ Do not drive</h2>' + dnd.map(function (u) { return '<div><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> ' + dndBadge(u.id) + ' <span class="muted">' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return esc(d.item_label) + (d.note ? ': ' + esc(d.note) : ''); }).join(' · ') + '</span></div>'; }).join('') + '</div>' : '') +
       '<h2>Current equipment</h2><div class="card table-wrap" id="current-equipment">' + equipTable(equipRows()) + '</div>' +
       '<h2 id="open-defects">Open defects (' + defs.length + ')</h2><div class="card">' + defectList(defs.sort(function (a, b) { return (a.severity === 'major' ? 0 : 1) - (b.severity === 'major' ? 0 : 1) || String(b.reported_at).localeCompare(String(a.reported_at)); }), { unit: true }) + '</div>' +
@@ -266,9 +280,9 @@
       select('Type', 'type', [['', 'All'], ['truck', 'Trucks'], ['trailer', 'Trailers']], q.type) + select('Status', 'status', [['', 'All'], ['active', 'Active'], ['out_of_service', 'Out of service'], ['sold', 'Sold']], q.status) +
       select('Show', 'mine', [['', 'All units'], ['1', 'Mine (assigned or picked)']], q.mine) + '<button>Filter</button></form>' +
       '<div class="actions">' + (isAdmin() ? '<a class="btn" href="#/units/new">+ Add unit</a>' : '') + '<button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div>' +
-      '<div class="card table-wrap"><table><thead><tr><th>Unit</th><th>Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th>Current equipment</th><th class="hide-sm">Odometer</th><th>Status</th><th>Alerts</th></tr></thead><tbody>' +
+      '<div class="card table-wrap"><table><thead><tr><th>Unit</th><th>Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th>Current equipment</th><th class="hide-sm">Odometer</th><th>Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
       (list.map(function (u) {
-        return '<tr><td><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + '</td><td>' + esc(u.type) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td></tr>';
+        return '<tr><td><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + '</td><td>' + esc(u.type) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
       }).join('') || '<tr><td colspan="8" class="muted">No units found.</td></tr>') + '</tbody></table></div>');
   };
   function unitForm(u) {
@@ -308,7 +322,7 @@
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(u.type) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + '</h1>' +
       (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
-      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
+      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
@@ -347,7 +361,7 @@
   pages.sync = function () {
     var items = Object.keys(S.outbox).map(function (k) { return S.outbox[k]; }).sort(function (a, b) { return a.seq - b.seq; }), rej = S.rejected();
     var label = function (t, id) { var r = (S.data[t] || {})[id]; if (r && t === 'driver_equipment') return equipUnits(r).map(unitNo).join(' + ') + ' (' + (driverName(r.driver_id) || '') + ')'; return r ? (r.unit_number || r.item_label || r.name || r.title || r.topic || r.job || r.ticket_type || (t === 'incidents' ? 'Incident report' : '') || r.work_done || (r.driver_name ? KIND_LABEL[r.kind] + ' by ' + r.driver_name : '') || r.company_name || id) : id; };
-    var tname = Object.assign({ units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment' }, SF ? SF.tableNames : {});
+    var tname = Object.assign({ binder_docs: 'Binder item', units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment' }, SF ? SF.tableNames : {});
     layout('Sync', '<h1>Sync</h1><div class="card"><p><b>' + esc(syncInfo().text) + '</b></p><p class="muted">Changes are saved on this device first and uploaded automatically when there is service (on start, when the connection comes back, and every ' + (CFG.syncIntervalSeconds || 60) + ' seconds).' +
       (S.state.lastSync ? ' Last successful sync: ' + esc(new Date(S.state.lastSync).toLocaleString('en-CA')) + '.' : '') + '</p>' +
       '<div class="actions"><button data-act="sync-now">⟳ Sync now</button><button class="sec" data-act="full-sync">Re-download everything</button></div></div>' +
@@ -497,9 +511,10 @@
     var mine = picked.concat(DB.units.filter(function (u) { return u.driver_id === user.id && u.status !== 'sold' && picked.indexOf(u) < 0; }).sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; }));
     var w = windows(), recent = inspections().filter(function (i) { return i.driver_id === user.id; }).slice(0, 8);
     layout('Home', '<h1>Hi ' + esc(String(user.name).split(' ')[0]) + '</h1>' +
-      '<div class="big-actions"><a class="btn big" href="#/pretrip?kind=pre_trip">✅ Start pre-trip</a><a class="btn big sec" href="#/pretrip?kind=post_trip">🏁 Post-trip</a>' +
-      '<a class="btn big sec" href="#/flha/new" id="go-flha">⚠️ Start FLHA</a><a class="btn big sec report-btn" href="#/incident/new" id="go-incident">🚨 Report incident</a></div>' +
-      (SF ? SF.todoTiles() : '') +
+      '<div class="big-actions"><a class="btn big" href="#/pretrip?kind=pre_trip">' + icon('checkCircle') + ' Start pre-trip</a><a class="btn big sec" href="#/pretrip?kind=post_trip">' + icon('flag') + ' Post-trip</a>' +
+      '<a class="btn big sec" href="#/flha/new" id="go-flha">' + icon('hardhat') + ' Start FLHA</a><a class="btn big sec report-btn" href="#/incident/new" id="go-incident">' + icon('siren') + ' Report incident</a>' +
+      '<a class="btn big sec inspector-btn" href="#/inspector" id="go-inspector">' + icon('eye') + ' Show inspector (binder)</a></div>' +
+      (SF ? SF.todoTiles(BD ? BD.todoTile() : '') : '') +
       equipCard() +
       '<h2>My units</h2>' + (mine.length ? mine.map(function (u) {
         var warn = reminders(u.id).filter(function (i) { return i.cat === 'document' && (i.level === 'expired' || i.level === 'window1' || i.level === 'window2'); });
@@ -508,7 +523,7 @@
           (dnd ? '<div class="dnd-msg">⛔ Major defect reported — do not drive this unit until it is repaired.</div>' : '') +
           (warn.length ? '<ul class="warn-list">' + warn.map(function (i) { return '<li>' + badge(i.level, w) + ' ' + esc(i.kind) + ' ' + esc(i.due_date) + ' <span class="muted">(' + ago(i.days_left) + ')</span></li>'; }).join('') + '</ul>' : '<div class="muted">Insurance, registration and CVIP are current.</div>') +
           (defs.length ? '<div class="muted" style="margin-top:.4rem"><b>Open defects:</b> ' + defs.map(function (d) { return esc(d.item_label) + ' (' + d.severity + ')'; }).join(', ') + '</div>' : '') +
-          '<div class="actions"><a class="btn sm sec" href="#/unit/' + u.id + '?log=1">📝 Log note / odometer</a><a class="btn sm sec" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip this unit</a></div></div>';
+          '<div class="actions">' + (BD ? BD.button(u, true) : '') + '<a class="btn sm sec" href="#/unit/' + u.id + '?log=1">📝 Log note / odometer</a><a class="btn sm sec" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip this unit</a></div></div>';
       }).join('') : '<div class="card muted">No units yet — pick your truck and trailers above.</div>') +
       '<h2>My recent inspections</h2><div class="card table-wrap"><table><tbody>' + (recent.map(function (i) {
         return '<tr><td><a href="#/inspection/' + i.id + '"><b>' + esc(KIND_LABEL[i.kind]) + '</b></a><div class="muted">' + esc(fmtDT(i.inspected_at)) + '</div></td><td>' + esc(unitNo(i.unit_id)) + ((i.trailer_ids || []).length ? '<div class="muted">+ ' + i.trailer_ids.map(unitNo).map(esc).join(', ') + '</div>' : '') + '</td><td>' + resultBadge(i.result) + '</td><td>' + syncTag(i) + '</td></tr>';
@@ -738,7 +753,7 @@
     var summary = t ? '<div class="eq-now" id="eq-now">✅ Running <b>' + esc(names(t)) + '</b> <span class="muted">· picked ' + esc(whenPicked(t.selected_at)) + '</span>' + pending('driver_equipment', t.id) + '</div>' :
       e && equipUnits(e).length ? '<div class="eq-now old" id="eq-now">Last picked: <b>' + esc(names(e)) + '</b> <span class="muted">(' + esc(fmtDT(e.selected_at)) + ')</span> — confirm or change it for today.</div>' :
       '<div class="eq-now old" id="eq-now">Pick the truck and trailer(s) you are running today.</div>';
-    return '<div class="card eq-card" id="eq-card"><h2 style="margin-top:0">🚛 My equipment today</h2>' + summary +
+    return '<div class="card eq-card" id="eq-card"><h2 style="margin-top:0">' + icon('truck') + ' My equipment today</h2>' + summary +
       '<form data-form="equip" id="eq-form">' + eqPicker('Truck / tractor *', 'eq_truck', 'truck', truck, '— choose your truck —') +
       '<div class="grid">' + eqPicker('Trailer 1', 'eq_trailer1', 'trailer', trs[0], '— no trailer —') + eqPicker('Trailer 2', 'eq_trailer2', 'trailer', trs[1], '— no 2nd trailer —') + '</div>' +
       '<div id="eq-warn"></div><div id="eq-err" class="flash err" hidden></div>' +
@@ -816,6 +831,7 @@
     if (p === '/account') return pages.account();
     if (p === '/sync') return pages.sync();
     if (p === '/equipment') return pages.equipment();
+    if (BD && BD.route(p, r.q)) return;
     if (SF && SF.route(p, r.q)) return;
     go('#/');
   }
@@ -1258,15 +1274,18 @@
   }
   S = new window.FleetSync.SyncStore({ client: sb, dbName: 'fleet-sync' });
   // safety & compliance module (js/safety.js) plugs into the same pages / forms / actions
-  if (window.FleetSafety) SF = window.FleetSafety({
+  var CTX = {
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin,
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
-    parseHash: parseHash, setDirty: function (v) { dirty = v; }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES
-  });
+    parseHash: parseHash, setDirty: function (v) { dirty = v; }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
+    icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
+  };
+  if (window.FleetSafety) SF = window.FleetSafety(CTX);
+  if (window.FleetBinder) BD = window.FleetBinder(CTX);
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }
@@ -1291,5 +1310,5 @@
   }).catch(function (e) {
     app.innerHTML = '<main class="bare"><div class="card"><h1>Storage problem</h1><p>This browser blocked offline storage (IndexedDB). Private/incognito mode can cause this.</p><p class="muted">' + esc(errText(e)) + '</p></div></main>';
   });
-  window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; } }; // for debugging / tests
+  window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; }, get binder() { return BD; } }; // for debugging / tests
 })();

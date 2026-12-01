@@ -7,20 +7,21 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'];
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', // parents before children
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', // parents before children
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
-  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/
-  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
+  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/
+  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'insurer', 'insurance_policy', 'insurance_expiry',
-      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
+      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'oversize', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
-    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'deleted', 'updated_at'],
+    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
     defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',
@@ -49,6 +50,8 @@
   };
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
+    binder_docs: { file_paths: [], in_vehicle: false, na: false },
+    settings: { binder_defaults: {} },
     worker_records: { licence_province: 'AB', air_brake: false },
     tickets: { photo_paths: [], verified: false },
     documents: { category: 'policy', version: 1, published: false, requires_signoff: false, audience: 'all', assigned_to: [] },
@@ -78,7 +81,7 @@
   // ---------- tiny IndexedDB wrapper ----------
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 4);
+      var r = indexedDB.open(name, 5);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });
@@ -132,7 +135,7 @@
       c.onsuccess = function () {
         var cur = c.result; if (!cur) return;
         var v = cur.value;
-        if (v.uploaded && Date.parse(v.created_at || 0) < old) { cur.delete(); drop.push(v.path); } // uploaded long ago: free space, it can be downloaded again
+        if (v.uploaded && Date.parse(v.created_at || 0) < old && v.path.indexOf('binder/') !== 0) { cur.delete(); drop.push(v.path); } // uploaded long ago: free space, it can be downloaded again
         else self.files[v.path] = { uploaded: !!v.uploaded, failed: !!v.failed };
         cur.continue();
       };

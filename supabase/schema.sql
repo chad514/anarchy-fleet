@@ -1118,4 +1118,100 @@ create policy safety_files_insert on storage.objects for insert to authenticated
 create policy safety_files_update on storage.objects for update to authenticated using (bucket_id = 'safety-files' and public.is_admin());
 create policy safety_files_delete on storage.objects for delete to authenticated using (bucket_id = 'safety-files' and public.is_admin());
 
+-- =====================================================================
+-- 10. Truck & trailer binder (paperwork carried in / kept for each unit)
+--     One row per unit + checklist item (the app makes the row id from the
+--     unit id + item key, so two phones filling the same item offline merge
+--     into one row). Files live in the private "safety-files" bucket under
+--     binder/<unit id>/...
+-- =====================================================================
+alter table public.units add column if not exists crosses_us       boolean;   -- null = use the company default (settings.binder_defaults)
+alter table public.units add column if not exists extra_provincial boolean;   -- runs outside Alberta (IRP / IFTA / federal ELD rules)
+alter table public.units add column if not exists hauls_dg         boolean;   -- carries dangerous goods (TDG)
+alter table public.units add column if not exists leased           boolean;   -- leased / owner-operator unit
+alter table public.units add column if not exists oversize         boolean;   -- runs on oversize / overweight permits
+alter table public.settings add column if not exists binder_defaults jsonb not null default '{}'::jsonb;
+
+create table if not exists public.binder_docs (
+  id          uuid primary key default gen_random_uuid(),
+  unit_id     uuid not null references public.units (id) on delete cascade,
+  item_key    text not null check (item_key ~ '^[a-z0-9_]{1,40}$'),
+  file_paths  text[] not null default '{}',
+  doc_number  text,
+  expires_on  date,
+  in_vehicle  boolean not null default false,   -- paper copy confirmed in the unit's binder
+  na          boolean not null default false,   -- admin: not needed for this unit
+  notes       text,
+  created_by  uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted     boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now()
+);
+create unique index if not exists binder_docs_item_uidx on public.binder_docs (unit_id, item_key) where not deleted;
+create index if not exists binder_docs_synced_idx on public.binder_docs (synced_at);
+create index if not exists binder_docs_created_by_idx on public.binder_docs (created_by);
+drop trigger if exists fleet_stamp on public.binder_docs;
+create trigger fleet_stamp before insert or update on public.binder_docs for each row execute function public.fleet_stamp();
+
+-- true when the signed-in driver has this unit picked (truck or trailer) or is its assigned driver
+create or replace function public.unit_is_mine(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.driver_equipment e where e.driver_id = auth.uid() and not e.deleted and (e.truck_id = u or u = any (e.trailer_ids)))
+      or exists (select 1 from public.units x where x.id = u and x.driver_id = auth.uid() and not x.deleted);
+$$;
+-- same check for a storage path folder name (text that may not be a uuid)
+create or replace function public.unit_folder_is_mine(folder text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if folder is null or folder !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+    return false;
+  end if;
+  return public.unit_is_mine(folder::uuid);
+end $$;
+revoke execute on function public.unit_is_mine(uuid), public.unit_folder_is_mine(text) from public, anon;
+grant execute on function public.unit_is_mine(uuid), public.unit_folder_is_mine(text) to authenticated;
+
+-- soft-deleting a unit also soft-deletes its binder rows
+create or replace function public.cascade_unit_binder() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.deleted and not old.deleted then
+    update public.binder_docs set deleted = true, updated_at = greatest(now(), updated_at) where unit_id = new.id and not deleted;
+  end if;
+  return new;
+end $$;
+drop trigger if exists cascade_unit_binder on public.units;
+create trigger cascade_unit_binder after update of deleted on public.units
+  for each row execute function public.cascade_unit_binder();
+revoke execute on function public.cascade_unit_binder() from public, anon, authenticated;
+
+alter table public.binder_docs enable row level security;
+do $$
+declare r record;
+begin
+  for r in select policyname from pg_policies where schemaname = 'public' and tablename = 'binder_docs' loop
+    execute format('drop policy if exists %I on public.binder_docs', r.policyname);
+  end loop;
+end $$;
+-- everyone approved can read (so a driver who swaps trucks has the papers); drivers add / update papers
+-- for units they picked or are assigned (never marking items N/A); admins do everything
+create policy binder_docs_read   on public.binder_docs for select to authenticated using (public.is_member());
+create policy binder_docs_insert on public.binder_docs for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and public.unit_is_mine(unit_id) and not na and not deleted));
+create policy binder_docs_update on public.binder_docs for update to authenticated
+  using (public.is_admin() or (public.is_member() and public.unit_is_mine(unit_id)))
+  with check (public.is_admin() or (public.is_member() and public.unit_is_mine(unit_id) and not na and not deleted));
+create policy binder_docs_delete on public.binder_docs for delete to authenticated using (public.is_admin());
+grant select, insert, update, delete on public.binder_docs to authenticated;
+revoke all on public.binder_docs from anon;
+
+-- binder files: binder/<unit id>/<item>-....  Everyone approved reads; admins and the unit's driver upload.
+drop policy if exists binder_files_read   on storage.objects;
+drop policy if exists binder_files_insert on storage.objects;
+create policy binder_files_read on storage.objects for select to authenticated using (
+  bucket_id = 'safety-files' and split_part(name, '/', 1) = 'binder' and public.is_member());
+create policy binder_files_insert on storage.objects for insert to authenticated with check (
+  bucket_id = 'safety-files' and split_part(name, '/', 1) = 'binder' and (public.is_admin() or (public.is_member() and public.unit_folder_is_mine(split_part(name, '/', 2)))));
+
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).

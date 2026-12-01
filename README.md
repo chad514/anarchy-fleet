@@ -196,6 +196,34 @@ The menu is now grouped: **Home · Equipment · Safety · People · Admin**. The
 Workers see a **Things to do** list on Home, with buttons to Start pre-trip, Start FLHA and Report incident.
 Files go to the private `safety-files` Storage bucket (10 MB max, JPEG/PNG/PDF).
 
+## 6e. Truck & trailer binder (paperwork for Alberta, CVSA roadside and US DOT)
+
+Every truck and trailer has a **Binder** button (Units list, unit page, driver Home, and *Equipment → Binders*).
+The binder is a checklist of the **paperwork** (not mechanical items) an Alberta peace officer, a CVSA roadside
+inspector or a US DOT officer expects, with a status per item: **On file**, **Missing**, **Expired**,
+**Expires ≤ 30 days**, **N/A** or **Each trip**.
+
+- Registration, insurance (pink card) and CVIP use the dates already on the unit. Entering a newer expiry in the binder (admins) also updates the unit.
+- Every item can have a **photo or PDF** (kept in `safety-files/binder/<unit id>/`), an expiry date, a document number, notes and a "paper copy is in the unit" tick.
+- **Where a unit runs** turns items on or off: *Runs outside Alberta* (IRP cab card, IFTA, ELD packet, blank logs), *Crosses into the US*
+  (USDOT/MC, MCS-90, UCR), *Hauls dangerous goods* (TDG shipping document, TDG certificate), *Leased* (lease copy), *Oversize* (permit).
+  Set company defaults on *Binders*, override per unit on its binder page. Admins can also mark any single item N/A for a unit.
+- **Drivers** see the binders of the units they picked (or are assigned), can add papers (e.g. today's bill of lading or a trip permit)
+  even with no service, and can't mark items N/A. **Admins** see and edit every unit.
+- **Show inspector** (driver Home, bottom tab, or a binder page): a large, plain screen with the carrier name, NSC/SFC number and USDOT,
+  each unit's plate and VIN, and one-tap buttons for each document. Files are saved on the phone when a binder is opened with service
+  (or with *Save for no service*), so they open at the roadside with no signal. Alberta accepts electronic IRP cab cards and IFTA licences
+  only if they open with no service — keep paper copies too.
+- Missing / expired binder items appear on the admin dashboard (*Units with binder gaps* tile and *Binder paperwork* card) and in each driver's *Things to do*.
+
+**Requirement list (Dec 2026)** — Truck: registration; insurance pink card; CVIP certificate/decal (accepted in the US for 49 CFR 396.17);
+Safety Fitness Certificate copy; NSC Standard 13 Schedule 1; IRP cab card*, IFTA licence* (*if runs outside AB); ELD packet + blank logs
+(15 days Canada / 8 days US) if outside AB or into the US; USDOT/MC, MCS-90 (49 CFR 387.7(f)), UCR receipt (recommended) if into the US;
+lease copy if leased; oversize permit if used. Trailer: registration; CVIP; insurance schedule (recommended); lease; oversize permit.
+Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 s.12), TDG shipping document if DG, trip permits.
+Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
+This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
+
 ## 7. Limits (please read)
 
 - The **first login on each device needs service**. After that, it works offline until you log out.
@@ -204,7 +232,7 @@ Files go to the private `safety-files` Storage bucket (10 MB max, JPEG/PNG/PDF).
 - Whole-record last-write-wins: two people editing different fields of the same unit offline → the later save wins for all fields.
 - If a phone is lost before it syncs, its waiting changes are lost. Sync when you can.
 - If someone clears the browser's data for the app, waiting (unsynced) changes on that phone are lost; synced data just downloads again.
-- No document attachments on units (pink slips, PDFs) — only inspection photos and no email/text reminders yet — reminders show in the app
+- Unit papers (pink slips, CVIP, registration PDFs) go in each unit's **Binder**. No email/text reminders yet — reminders show in the app
   (dashboard + a pop-up at login). The logo is stored in the database as a small image.
 - Inspection photos and signatures are on the phone that took them until they upload; other devices need service to
   view them the first time (then they are kept for offline viewing). Uploaded photos stay in Supabase Storage
@@ -229,6 +257,9 @@ sw.js                    service worker: keeps the app on the phone for offline 
 js/config.js             ← your Supabase URL + anon key go here
 js/app.js                screens and fleet logic (dashboard, driver portal, pre-trip, inspections, defects, units, logs, users, settings)
 js/sync.js               offline storage (IndexedDB), outbox and sync engine
+js/safety.js             safety & compliance module
+js/binder.js             truck & trailer binder (paperwork checklist, Show inspector)
+js/icons.js              inline SVG icon set (no CDN, works offline)
 js/vendor/supabase.js    Supabase client library v2.120.0 (bundled, no CDN needed; MIT licence)
 css/style.css            look & feel
 img/                     logo and app icons (192/512 px)
@@ -243,7 +274,9 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `maintenance_schedules`, `maintenance_logs`, `settings` (company name, colours, logo, reminder windows, hide "No pre-trip today"),
 `inspections` (pre/post-trip: units, driver, time, odometer, location, 23 checklist results, signature + photo paths, result, admin repair note),
 `driver_equipment` (one row per driver: picked truck, up to 2 trailers, when picked),
-`defects` (one per minor/major item: unit, severity, note, photos, open/repaired, repair date/cost/note, linked maintenance log).
+`defects` (one per minor/major item: unit, severity, note, photos, open/repaired, repair date/cost/note, linked maintenance log),
+`binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes). `units` also has the binder switches
+`extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`).
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).
