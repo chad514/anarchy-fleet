@@ -5,20 +5,63 @@
    updated_at (enforced by the database trigger); deletes are soft (deleted = true). */
 (function (root) {
   'use strict';
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment'];
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment']; // parents before children
+  var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
+    'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'];
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', // parents before children
+    'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
+    'corrective_actions', 'course_attempts', 'training_records'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
+  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/
+  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'insurer', 'insurance_policy', 'insurance_expiry',
       'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
-    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'deleted', 'updated_at'],
+    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
     defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',
-      'repair_cost', 'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at']
+      'repair_cost', 'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at'],
+    // ---- safety & compliance ----
+    worker_records: ['id', 'worker_id', 'position', 'phone', 'emergency_contact', 'emergency_phone', 'hire_date', 'licence_number', 'licence_class', 'licence_province',
+      'licence_expiry', 'air_brake', 'medical_expiry', 'abstract_date', 'notes', 'deleted', 'created_at', 'updated_at'],
+    tickets: ['id', 'worker_id', 'ticket_type', 'title', 'issuer', 'ticket_number', 'issued_on', 'expires_on', 'photo_paths', 'verified', 'verified_by', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    documents: ['id', 'category', 'title', 'code', 'body', 'file_path', 'link_url', 'version', 'revised_on', 'published', 'requires_signoff', 'audience', 'assigned_to',
+      'product', 'supplier', 'sds_revision', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    bulletins: ['id', 'title', 'body', 'priority', 'published', 'published_at', 'expires_on', 'requires_ack', 'audience', 'assigned_to', 'attachment_path', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    acknowledgements: ['id', 'kind', 'item_id', 'version', 'worker_id', 'signer_name', 'signed_at', 'signature_path', 'deleted', 'created_at', 'updated_at'],
+    meetings: ['id', 'meeting_type', 'held_at', 'topic', 'location', 'leader_id', 'leader_name', 'notes', 'hazards_discussed', 'attachment_paths', 'attendees', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    hazard_assessments: ['id', 'worker_id', 'done_at', 'job', 'location', 'latitude', 'longitude', 'unit_id', 'hazards', 'ppe', 'other_controls', 'crew', 'check_in_plan',
+      'signer_name', 'signature_path', 'status', 'closed_at', 'close_note', 'deleted', 'created_at', 'updated_at'],
+    incidents: ['id', 'reported_by', 'reported_at', 'occurred_at', 'incident_type', 'location', 'latitude', 'longitude', 'unit_id', 'worker_ids', 'other_people', 'description',
+      'injury', 'injury_detail', 'treatment', 'immediate_actions', 'witnesses', 'photo_paths', 'status', 'severity', 'investigated_by', 'root_cause', 'contributing_factors',
+      'investigation_notes', 'ohs_reportable', 'wcb_reported', 'closed_at', 'closed_by', 'deleted', 'created_at', 'updated_at'],
+    corrective_actions: ['id', 'source_type', 'source_id', 'title', 'description', 'owner_id', 'due_date', 'priority', 'status', 'completed_at', 'completion_note', 'closed_at', 'closed_by',
+      'created_by', 'deleted', 'created_at', 'updated_at'],
+    courses: ['id', 'title', 'description', 'content', 'link_url', 'file_path', 'questions', 'pass_mark', 'renewal_months', 'required', 'audience', 'assigned_to', 'published', 'version',
+      'created_by', 'deleted', 'created_at', 'updated_at'],
+    course_keys: ['id', 'answers', 'deleted', 'created_at', 'updated_at'],
+    course_attempts: ['id', 'course_id', 'version', 'worker_id', 'answers', 'submitted_at', 'deleted', 'created_at', 'updated_at'],
+    training_records: ['id', 'worker_id', 'course_id', 'title', 'completed_on', 'expires_on', 'score', 'attempt_id', 'source', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at']
+  };
+  // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
+  var DEFAULTS = {
+    worker_records: { licence_province: 'AB', air_brake: false },
+    tickets: { photo_paths: [], verified: false },
+    documents: { category: 'policy', version: 1, published: false, requires_signoff: false, audience: 'all', assigned_to: [] },
+    bulletins: { priority: 'info', published: false, requires_ack: true, audience: 'all', assigned_to: [] },
+    acknowledgements: { version: 1 },
+    meetings: { meeting_type: 'toolbox', attachment_paths: [], attendees: [] },
+    hazard_assessments: { hazards: [], ppe: [], status: 'open' },
+    incidents: { incident_type: 'near_miss', worker_ids: [], injury: false, treatment: 'none', photo_paths: [], status: 'reported', ohs_reportable: false, wcb_reported: false },
+    corrective_actions: { source_type: 'other', priority: 'medium', status: 'open' },
+    courses: { questions: [], pass_mark: 80, required: false, audience: 'all', assigned_to: [], published: false, version: 1 },
+    course_keys: { answers: [] },
+    course_attempts: { version: 1, answers: [] },
+    training_records: { source: 'manual' }
   };
   var OVERLAP_MS = 60000, PAGE = 1000, CHUNK = 200;
 
@@ -35,7 +78,7 @@
   // ---------- tiny IndexedDB wrapper ----------
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 3);
+      var r = indexedDB.open(name, 4);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });
@@ -124,7 +167,7 @@
     return this.getFile(path).then(function (f) {
       if (f) return (self.urls[path] = URL.createObjectURL(new Blob([f.data], { type: f.type })));
       if (!self.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
-      return self.client.storage.from(BUCKET).download(path).then(function (r) {
+      return self.client.storage.from(bucketFor(path)).download(path).then(function (r) {
         if (r.error || !r.data) return null;
         return r.data.arrayBuffer().then(function (buf) {
           self.files[path] = { uploaded: true };
@@ -140,7 +183,7 @@
       return p.then(function () {
         return self.getFile(path).then(function (f) {
           if (!f) { delete self.files[path]; return; }
-          return self.client.storage.from(BUCKET).upload(path, f.data, { contentType: f.type, upsert: false }).then(function (r) {
+          return self.client.storage.from(bucketFor(path)).upload(path, f.data, { contentType: f.type, upsert: false }).then(function (r) {
             var e = r.error, st = e ? (e.status || parseInt(e.statusCode, 10) || 0) : 0;
             var dup = e && (st === 409 || String(e.statusCode) === '409' || /exist|duplicate/i.test(e.message || ''));
             if (e && !dup) {
@@ -202,7 +245,12 @@
     return { kind: 'rejected', code: e.code, message: e.message || ('HTTP ' + st) };
   }
   function SyncError(c) { var e = new Error(c.message); e.kind = c.kind; return e; }
-  function payload(table, row) { var o = {}; COLUMNS[table].forEach(function (c) { o[c] = row[c] === undefined ? (c === 'deleted' ? false : null) : row[c]; }); return o; }
+  function payload(table, row) {
+    var o = {}, def = DEFAULTS[table] || {};
+    COLUMNS[table].forEach(function (c) { var v = row[c]; if (v == null && def[c] !== undefined) v = def[c]; o[c] = v === undefined ? (c === 'deleted' ? false : null) : v; });
+    if (o.created_at === null) delete o.created_at; // let the server fill it
+    return o;
+  }
 
   SyncStore.prototype.setPhase = function (phase, error) { this.state.phase = phase; this.state.error = error || null; this.emit('status'); };
 
@@ -251,8 +299,8 @@
         var items = Object.keys(self.outbox).map(function (k) { return self.outbox[k]; }).filter(function (i) { return i.table === table; }).sort(function (a, b) { return a.seq - b.seq; });
         if (!items.length) return;
         pushed[table] = items.map(function (i) { return i.id; });
-        var ins = items.filter(function (i) { return i.op === 'insert'; }), ups = items.filter(function (i) { return i.op !== 'insert'; });
-        return self.pushUpserts(table, ups).then(function () { return self.pushInserts(table, ins); });
+        var ins = items.filter(function (i) { return i.op === 'insert'; }), upd = items.filter(function (i) { return i.op === 'update'; }), ups = items.filter(function (i) { return i.op !== 'insert' && i.op !== 'update'; });
+        return self.pushUpserts(table, ups).then(function () { return self.pushInserts(table, ins); }).then(function () { return self.pushUpdates(table, upd); });
       });
     });
     // read back what we pushed: the server may have kept a newer version (last-write-wins) or changed related rows
@@ -303,6 +351,22 @@
       });
     }, Promise.resolve());
   };
+  // update-only (a row someone else created, e.g. a corrective action assigned to you): PATCH, never insert
+  SyncStore.prototype.pushUpdates = function (table, items) {
+    var self = this;
+    return items.reduce(function (p, it) {
+      return p.then(function () {
+        var r = self.data[table] && self.data[table][it.id]; if (!r) return self.dequeue([it]);
+        var body = payload(table, r); delete body.id; delete body.created_at;
+        return self.client.from(table).update(body).eq('id', it.id).then(function (res) {
+          var c = classify(res);
+          if (!c) return self.dequeue([it]);
+          if (c.kind !== 'rejected') throw SyncError(c);
+          return self.reject(it, c);
+        });
+      });
+    }, Promise.resolve());
+  };
   // remove from outbox, unless the row was edited again while uploading
   SyncStore.prototype.dequeue = function (items) {
     var self = this, gone = [];
@@ -313,7 +377,7 @@
   SyncStore.prototype.reject = function (it, c) {
     var self = this, row = this.data[it.table] && this.data[it.table][it.id];
     var list = (this.meta.rejected || []).concat([{ table: it.table, id: it.id, at: new Date().toISOString(), message: c.message, code: c.code || null,
-      label: row ? (row.unit_number || row.item_label || row.name || row.work_done || row.driver_name || row.company_name || it.id) : it.id }]).slice(-50);
+      label: row ? (row.unit_number || row.item_label || row.name || row.title || row.topic || row.job || row.ticket_type || row.work_done || row.driver_name || row.company_name || (it.table === 'incidents' ? 'Incident report' : '') || it.id) : it.id }]).slice(-50);
     return this.dequeue([it]).then(function () { return self.setMeta('rejected', list); });
   };
   SyncStore.prototype.clearRejected = function () { var s = this; return this.setMeta('rejected', []).then(function () { s.emit('status'); }); };
@@ -366,5 +430,5 @@
     }, Promise.resolve()).then(function () { return changed; });
   };
 
-  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, BUCKET: BUCKET };
+  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, bucketFor: bucketFor };
 })(typeof window !== 'undefined' ? window : globalThis);

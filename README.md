@@ -178,6 +178,24 @@ It adds the `inspections` and `defects` tables and a **private** Storage bucket 
   if nobody has picked anything yet today it falls back to all active units.
 - Security: drivers can only create or change **their own** pick; admins can change any.
 
+## 6d. Safety & compliance (People / Safety sections)
+
+The menu is now grouped: **Home · Equipment · Safety · People · Admin**. The equipment side is unchanged.
+
+- **Policies & safe job procedures**: library with versions. Admins publish and pick who must sign. Workers read and sign with a finger signature. A new version asks everyone to sign again.
+- **Safety meetings / toolbox talks**: topic, notes, attachments, and attendees who sign on the device.
+- **Hazard assessments (FLHA)**: hazards, controls, PPE, a working-alone check-in plan, and a close-out at end of shift. Works offline.
+- **Incidents & near misses**: report from the phone with photos, even offline. Admins investigate (root cause, notes) and add **corrective actions** with an owner and due date. An incident can only close once its root cause is recorded and every action is done.
+- **Bulletins**: notices that workers must acknowledge, with read receipts.
+- **SDS (WHMIS 2015)**: searchable library of safety data sheets that can be saved on the device. Sheets older than 3 years are flagged.
+- **Workers**: safety file per worker (licence class/expiry, medical, driver abstract, emergency contact).
+- **Tickets / certificates**: photo, issue and expiry dates (TDG, WHMIS, First Aid, H2S, etc.). Admins choose which tickets everyone must hold.
+- **Training**: courses with material, a quiz and a pass mark. The server grades the quiz (workers never see the answer key), and a pass issues a completion with a renewal date.
+- **Compliance dashboard**: % compliant per worker, plus what is missing, overdue or expiring within 30 days. Export to CSV or print.
+
+Workers see a **Things to do** list on Home, with buttons to Start pre-trip, Start FLHA and Report incident.
+Files go to the private `safety-files` Storage bucket (10 MB max, JPEG/PNG/PDF).
+
 ## 7. Limits (please read)
 
 - The **first login on each device needs service**. After that, it works offline until you log out.

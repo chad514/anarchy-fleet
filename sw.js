@@ -1,11 +1,11 @@
 /* Service worker: keeps the app itself (not your data) on the phone so it opens with no connection.
    Data lives in IndexedDB and is synced by js/sync.js. Bump VERSION when you change app files. */
-var VERSION = 'fleet-sync-v4';
-var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/app.js',
+var VERSION = 'fleet-sync-v5';
+var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/safety.js', './js/app.js',
   './img/logo.jpg', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {

@@ -11,7 +11,7 @@
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null;
 
   if (configured && window.supabase) {
     sb = window.supabase.createClient(CFG.supabaseUrl.trim().replace(/\/+$/, ''), CFG.supabaseAnonKey.trim(), {
@@ -166,8 +166,8 @@
     var f = flashMsg || (lastFlash && lastFlash.hash === location.hash && Date.now() - lastFlash.t < 4000 ? lastFlash : null);
     if (flashMsg) lastFlash = { type: flashMsg.type, msg: flashMsg.msg, hash: location.hash, t: Date.now() };
     flashMsg = null; dirty = false;
-    var nav = user ? '<nav id="nav">' + (isAdmin() ? '<a href="#/">Dashboard</a><a href="#/portal">My units</a>' : '<a href="#/">Home</a><a href="#/dashboard">Expiries</a>') + '<a href="#/pretrip?kind=pre_trip">Pre-trip</a><a href="#/inspections">Inspections</a><a href="#/units">Units</a>' +
-      (isAdmin() ? '<a href="#/users">Users</a><a href="#/settings">Settings</a>' : '') + '<a href="#/sync">Sync</a><a href="#/account">My account</a><button class="linkbtn" data-act="logout">Log out</button></nav>' : '';
+    var nav = user && !bare ? navHtml() : '';
+    document.body.classList.toggle('has-nav', !!nav);
     var i = syncInfo();
     app.innerHTML = (bare ? '' : '<header class="topbar"><a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
       (user ? '<button class="menu" data-act="menu" aria-label="Menu">☰</button>' : '') + nav + '</header>' +
@@ -176,6 +176,27 @@
       (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ')' : '') + '</footer>');
     window.scrollTo(0, 0);
     if (S) hydrateFiles();
+  }
+
+  // ---------- navigation (sections) ----------
+  function navHtml() {
+    var A = isAdmin(), n = SF ? SF.navCounts() : {}, h = location.hash || '#/';
+    var L = function (href, text, count, id) {
+      var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && h.split('?')[0] === href);
+      return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + esc(text) + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
+    };
+    var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
+    return '<nav id="nav" aria-label="Main menu">' +
+      sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home')]) +
+      sec('Equipment', A ? [L('#/units', 'Units'), L('#/inspections', 'Inspections'), L('#/?cat=maintenance', 'Maintenance'), L('#/inspections?defects=1', 'Defects'),
+        L('#/equipment', 'Current equipment'), L('#/pretrip?kind=pre_trip', 'Pre-trip'), L('#/portal', 'My units')]
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip'), L('#/inspections', 'Inspections'), L('#/units', 'Units'), L('#/dashboard', 'Expiries')]) +
+      sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy), L('#/library?cat=procedure', 'Safe job procedures', n.procedure), L('#/meetings', 'Safety meetings'),
+        L('#/flha', 'Hazard assessments'), L('#/incidents', 'Incidents', n.incidents), L('#/actions', 'Corrective actions', n.actions), L('#/bulletins', 'Bulletins', n.bulletins), L('#/sds', 'SDS (WHMIS)')]) +
+      sec('People', A ? [L('#/workers', 'Workers'), L('#/tickets', 'Tickets & certificates', n.tickets), L('#/training', 'Training', n.training), L('#/compliance', 'Compliance')]
+        : [L('#/me', 'My safety file'), L('#/tickets', 'My tickets', n.tickets), L('#/training', 'Training', n.training)]) +
+      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users'), L('#/settings', 'Settings')] : []).concat([L('#/sync', 'Sync'), L('#/account', 'My account'), '<button class="linkbtn" data-act="logout">Log out</button>'])) +
+      '</nav>';
   }
 
   // ---------- pages ----------
@@ -223,6 +244,7 @@
       '<div class="stats"><a class="stat s-expired" href="#/?level=expired"><b>' + count('expired') + '</b>Expired / overdue</a><a class="stat s-window1" href="#/?level=window1"><b>' + count('window1') + '</b>Due ≤ ' + w.w1 + ' days</a>' +
       '<a class="stat s-window2" href="#/?level=window2"><b>' + count('window2') + '</b>Due ≤ ' + w.w2 + ' days</a><a class="stat s-units" href="#/units"><b>' + inService + '</b>Units in service</a>' +
       '<a class="stat s-dnd" href="#dnd-list" id="tile-dnd"><b>' + dnd.length + '</b>Do not drive</a><a class="stat s-defects" href="#/inspections?defects=1" id="tile-defects"><b>' + defs.length + '</b>Open defects</a></div>' +
+      (SF && isAdmin() ? SF.adminDash() : '') +
       (dnd.length ? '<div class="card dnd-card" id="dnd-list"><h2 style="margin-top:0">⛔ Do not drive</h2>' + dnd.map(function (u) { return '<div><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> ' + dndBadge(u.id) + ' <span class="muted">' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return esc(d.item_label) + (d.note ? ': ' + esc(d.note) : ''); }).join(' · ') + '</span></div>'; }).join('') + '</div>' : '') +
       '<h2>Current equipment</h2><div class="card table-wrap" id="current-equipment">' + equipTable(equipRows()) + '</div>' +
       '<h2 id="open-defects">Open defects (' + defs.length + ')</h2><div class="card">' + defectList(defs.sort(function (a, b) { return (a.severity === 'major' ? 0 : 1) - (b.severity === 'major' ? 0 : 1) || String(b.reported_at).localeCompare(String(a.reported_at)); }), { unit: true }) + '</div>' +
@@ -324,8 +346,8 @@
   };
   pages.sync = function () {
     var items = Object.keys(S.outbox).map(function (k) { return S.outbox[k]; }).sort(function (a, b) { return a.seq - b.seq; }), rej = S.rejected();
-    var label = function (t, id) { var r = (S.data[t] || {})[id]; if (r && t === 'driver_equipment') return equipUnits(r).map(unitNo).join(' + ') + ' (' + (driverName(r.driver_id) || '') + ')'; return r ? (r.unit_number || r.item_label || r.name || r.work_done || (r.driver_name ? KIND_LABEL[r.kind] + ' by ' + r.driver_name : '') || r.company_name || id) : id; };
-    var tname = { units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment' };
+    var label = function (t, id) { var r = (S.data[t] || {})[id]; if (r && t === 'driver_equipment') return equipUnits(r).map(unitNo).join(' + ') + ' (' + (driverName(r.driver_id) || '') + ')'; return r ? (r.unit_number || r.item_label || r.name || r.title || r.topic || r.job || r.ticket_type || (t === 'incidents' ? 'Incident report' : '') || r.work_done || (r.driver_name ? KIND_LABEL[r.kind] + ' by ' + r.driver_name : '') || r.company_name || id) : id; };
+    var tname = Object.assign({ units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment' }, SF ? SF.tableNames : {});
     layout('Sync', '<h1>Sync</h1><div class="card"><p><b>' + esc(syncInfo().text) + '</b></p><p class="muted">Changes are saved on this device first and uploaded automatically when there is service (on start, when the connection comes back, and every ' + (CFG.syncIntervalSeconds || 60) + ' seconds).' +
       (S.state.lastSync ? ' Last successful sync: ' + esc(new Date(S.state.lastSync).toLocaleString('en-CA')) + '.' : '') + '</p>' +
       '<div class="actions"><button data-act="sync-now">⟳ Sync now</button><button class="sec" data-act="full-sync">Re-download everything</button></div></div>' +
@@ -340,7 +362,7 @@
       (pend.length ? '<h2>Waiting for approval</h2><div class="card table-wrap"><table><tbody>' + pend.map(function (u) { return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td><button class="sm" data-act="approve" data-id="' + u.id + '">Approve</button> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Status</th><th></th></tr></thead><tbody>' +
       users.slice().sort(function (a, b) { return (b.active - a.active) || String(a.name).localeCompare(String(b.name)); }).map(function (u) {
-        return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
+        return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
       field('Email *', 'email', '', { type: 'email', required: true, extra: 'autocapitalize="none"' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
@@ -440,6 +462,13 @@
   function photoTag(path, cls) { return '<img class="' + (cls || 'thumb') + '" data-file="' + esc(path) + '" alt="photo">'; }
   // fill <img data-file> from this device or Supabase Storage
   function hydrateFiles() {
+    document.querySelectorAll('a[data-file-link]:not([data-done])').forEach(function (a) {
+      a.setAttribute('data-done', '1');
+      S.fileUrl(a.getAttribute('data-file-link')).then(function (url) {
+        if (url) { a.href = url; a.target = '_blank'; a.classList.add('file-ready'); }
+        else { a.removeAttribute('href'); a.classList.add('file-missing'); a.insertAdjacentHTML('beforeend', ' <span class="muted">(not on this device yet — needs service)</span>'); }
+      });
+    });
     document.querySelectorAll('img[data-file]:not([data-done])').forEach(function (img) {
       img.setAttribute('data-done', '1');
       S.fileUrl(img.getAttribute('data-file')).then(function (url) {
@@ -468,7 +497,9 @@
     var mine = picked.concat(DB.units.filter(function (u) { return u.driver_id === user.id && u.status !== 'sold' && picked.indexOf(u) < 0; }).sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; }));
     var w = windows(), recent = inspections().filter(function (i) { return i.driver_id === user.id; }).slice(0, 8);
     layout('Home', '<h1>Hi ' + esc(String(user.name).split(' ')[0]) + '</h1>' +
-      '<div class="big-actions"><a class="btn big" href="#/pretrip?kind=pre_trip">✅ Start pre-trip</a><a class="btn big sec" href="#/pretrip?kind=post_trip">🏁 Post-trip</a></div>' +
+      '<div class="big-actions"><a class="btn big" href="#/pretrip?kind=pre_trip">✅ Start pre-trip</a><a class="btn big sec" href="#/pretrip?kind=post_trip">🏁 Post-trip</a>' +
+      '<a class="btn big sec" href="#/flha/new" id="go-flha">⚠️ Start FLHA</a><a class="btn big sec report-btn" href="#/incident/new" id="go-incident">🚨 Report incident</a></div>' +
+      (SF ? SF.todoTiles() : '') +
       equipCard() +
       '<h2>My units</h2>' + (mine.length ? mine.map(function (u) {
         var warn = reminders(u.id).filter(function (i) { return i.cat === 'document' && (i.level === 'expired' || i.level === 'window1' || i.level === 'window2'); });
@@ -744,6 +775,9 @@
   function currentEquipCell(u) {
     return runners(u.id).map(function (e) { return '<div class="' + (isToday(e.selected_at) ? '' : 'muted') + '">' + esc(driverName(e.driver_id)) + ' <span class="muted">· ' + esc(whenPicked(e.selected_at)) + '</span></div>'; }).join('') || '<span class="muted">—</span>';
   }
+  pages.equipment = function () {
+    layout('Current equipment', '<h1>Current equipment</h1><p class="muted">The truck and trailers each driver picked. Today’s picks are in bold.</p><div class="card table-wrap" id="current-equipment">' + equipTable(equipRows()) + '</div>');
+  };
   function denied() { layout('Forbidden', '<div class="card"><h1>Admins only</h1><p>You do not have permission for this page.</p><a href="#/">Back</a></div>'); }
 
   // ---------- router ----------
@@ -781,6 +815,8 @@
     if (p === '/settings') return pages.settings();
     if (p === '/account') return pages.account();
     if (p === '/sync') return pages.sync();
+    if (p === '/equipment') return pages.equipment();
+    if (SF && SF.route(p, r.q)) return;
     go('#/');
   }
 
@@ -1221,6 +1257,16 @@
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('service worker not registered', e); }); });
   }
   S = new window.FleetSync.SyncStore({ client: sb, dbName: 'fleet-sync' });
+  // safety & compliance module (js/safety.js) plugs into the same pages / forms / actions
+  if (window.FleetSafety) SF = window.FleetSafety({
+    pages: pages, forms: forms, acts: acts, DB: DB,
+    get S() { return S; }, get user() { return user; }, get sb() { return sb; },
+    esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin,
+    hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
+    windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
+    localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
+    parseHash: parseHash, setDirty: function (v) { dirty = v; }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES
+  });
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }

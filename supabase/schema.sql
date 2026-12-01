@@ -528,4 +528,594 @@ create index if not exists logs_created_by_idx           on public.maintenance_l
 create index if not exists logs_schedule_idx             on public.maintenance_logs (schedule_id);
 create index if not exists units_driver_idx              on public.units (driver_id);
 
+-- =====================================================================
+-- 9. Safety & compliance (workers): worker records, tickets, policies /
+--    procedures / SDS library with read-and-sign, bulletins, safety
+--    meetings, hazard assessments (FLHA), incidents, corrective actions,
+--    training courses with quizzes and completion records.
+--    Same sync rules as above: client-made UUIDs, soft delete, synced_at.
+-- =====================================================================
+alter table public.settings add column if not exists required_tickets text[];   -- ticket types every worker must hold (e.g. TDG, WHMIS 2015)
+
+-- One row per worker (the app uses the worker's own user id as the row id).
+create table if not exists public.worker_records (
+  id                 uuid primary key default gen_random_uuid(),
+  worker_id          uuid not null references public.profiles (id) on delete cascade,
+  position           text,
+  phone              text,
+  emergency_contact  text,
+  emergency_phone    text,
+  hire_date          date,
+  licence_number     text,
+  licence_class      text,
+  licence_province   text not null default 'AB',
+  licence_expiry     date,
+  air_brake          boolean not null default false,
+  medical_expiry     date,
+  abstract_date      date,           -- date of the last driver's abstract on file (reviewed yearly)
+  notes              text,
+  deleted            boolean not null default false,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  synced_at          timestamptz not null default now()
+);
+create unique index if not exists worker_records_worker_uidx on public.worker_records (worker_id) where not deleted;
+
+-- Tickets / certificates (TDG, WHMIS 2015, H2S Alive, First Aid ...)
+create table if not exists public.tickets (
+  id            uuid primary key default gen_random_uuid(),
+  worker_id     uuid not null references public.profiles (id) on delete cascade,
+  ticket_type   text not null,
+  title         text,
+  issuer        text,
+  ticket_number text,
+  issued_on     date,
+  expires_on    date,
+  photo_paths   text[] not null default '{}',
+  verified      boolean not null default false,   -- an admin checked the card / certificate
+  verified_by   uuid references public.profiles (id) on delete set null,
+  notes         text,
+  created_by    uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted       boolean not null default false,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz not null default now()
+);
+
+-- Policies, safe job procedures, SDS sheets and other documents.
+create table if not exists public.documents (
+  id                uuid primary key default gen_random_uuid(),
+  category          text not null default 'policy' check (category in ('policy', 'procedure', 'sds', 'form', 'other')),
+  title             text not null,
+  code              text,
+  body              text,
+  file_path         text,           -- PDF in the private "safety-files" bucket
+  link_url          text,
+  version           integer not null default 1 check (version > 0),
+  revised_on        date,
+  published         boolean not null default false,
+  requires_signoff  boolean not null default false,
+  audience          text not null default 'all' check (audience in ('all', 'employee', 'admin', 'selected')),
+  assigned_to       uuid[] not null default '{}',
+  product           text,           -- SDS: product name
+  supplier          text,           -- SDS: supplier / manufacturer
+  sds_revision      date,           -- SDS: revision date printed on the sheet
+  created_by        uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted           boolean not null default false,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  synced_at         timestamptz not null default now()
+);
+
+create table if not exists public.bulletins (
+  id               uuid primary key default gen_random_uuid(),
+  title            text not null,
+  body             text,
+  priority         text not null default 'info' check (priority in ('info', 'important', 'urgent')),
+  published        boolean not null default false,
+  published_at     timestamptz,
+  expires_on       date,
+  requires_ack     boolean not null default true,
+  audience         text not null default 'all' check (audience in ('all', 'employee', 'admin', 'selected')),
+  assigned_to      uuid[] not null default '{}',
+  attachment_path  text,
+  created_by       uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted          boolean not null default false,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  synced_at        timestamptz not null default now()
+);
+
+-- Read-and-sign of a document version, or acknowledgement of a bulletin.
+create table if not exists public.acknowledgements (
+  id              uuid primary key default gen_random_uuid(),
+  kind            text not null check (kind in ('document', 'bulletin')),
+  item_id         uuid not null,
+  version         integer not null default 1,
+  worker_id       uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  signer_name     text,
+  signed_at       timestamptz not null default now(),
+  signature_path  text,
+  deleted         boolean not null default false,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  synced_at       timestamptz not null default now()
+);
+create unique index if not exists acknowledgements_once_uidx on public.acknowledgements (kind, item_id, version, worker_id) where not deleted;
+
+-- Safety meetings / toolbox talks. attendees = [{worker_id, name, signature_path, signed_at}]
+create table if not exists public.meetings (
+  id                 uuid primary key default gen_random_uuid(),
+  meeting_type       text not null default 'toolbox' check (meeting_type in ('toolbox', 'safety_meeting', 'orientation', 'other')),
+  held_at            timestamptz not null default now(),
+  topic              text not null,
+  location           text,
+  leader_id          uuid references public.profiles (id) on delete set null,
+  leader_name        text,
+  notes              text,
+  hazards_discussed  text,
+  attachment_paths   text[] not null default '{}',
+  attendees          jsonb not null default '[]',
+  created_by         uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted            boolean not null default false,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  synced_at          timestamptz not null default now()
+);
+
+-- Field-level hazard assessments. hazards = [{key, label, control}]
+create table if not exists public.hazard_assessments (
+  id              uuid primary key default gen_random_uuid(),
+  worker_id       uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  done_at         timestamptz not null default now(),
+  job             text not null,
+  location        text,
+  latitude        double precision,
+  longitude       double precision,
+  unit_id         uuid references public.units (id) on delete set null,
+  hazards         jsonb not null default '[]',
+  ppe             text[] not null default '{}',
+  other_controls  text,
+  crew            text,
+  check_in_plan   text,
+  signer_name     text,
+  signature_path  text,
+  status          text not null default 'open' check (status in ('open', 'closed')),
+  closed_at       timestamptz,
+  close_note      text,
+  deleted         boolean not null default false,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  synced_at       timestamptz not null default now()
+);
+
+create table if not exists public.incidents (
+  id                    uuid primary key default gen_random_uuid(),
+  reported_by           uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  reported_at           timestamptz not null default now(),
+  occurred_at           timestamptz not null,
+  incident_type         text not null default 'near_miss' check (incident_type in ('injury', 'near_miss', 'vehicle_collision', 'property_damage', 'spill', 'fire', 'other')),
+  location              text,
+  latitude              double precision,
+  longitude             double precision,
+  unit_id               uuid references public.units (id) on delete set null,
+  worker_ids            uuid[] not null default '{}',
+  other_people          text,
+  description           text not null,
+  injury                boolean not null default false,
+  injury_detail         text,
+  treatment             text not null default 'none' check (treatment in ('none', 'first_aid', 'medical_aid', 'lost_time', 'fatality')),
+  immediate_actions     text,
+  witnesses             text,
+  photo_paths           text[] not null default '{}',
+  status                text not null default 'reported' check (status in ('reported', 'investigating', 'closed')),
+  severity              text check (severity in ('low', 'medium', 'high', 'critical')),
+  investigated_by       uuid references public.profiles (id) on delete set null,
+  root_cause            text,
+  contributing_factors  text,
+  investigation_notes   text,
+  ohs_reportable        boolean not null default false,
+  wcb_reported          boolean not null default false,
+  closed_at             timestamptz,
+  closed_by             uuid references public.profiles (id) on delete set null,
+  deleted               boolean not null default false,
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now(),
+  synced_at             timestamptz not null default now()
+);
+
+create table if not exists public.corrective_actions (
+  id               uuid primary key default gen_random_uuid(),
+  source_type      text not null default 'other' check (source_type in ('incident', 'inspection', 'hazard', 'meeting', 'audit', 'other')),
+  source_id        uuid,
+  title            text not null,
+  description      text,
+  owner_id         uuid references public.profiles (id) on delete set null,
+  due_date         date,
+  priority         text not null default 'medium' check (priority in ('low', 'medium', 'high')),
+  status           text not null default 'open' check (status in ('open', 'in_progress', 'done', 'closed')),
+  completed_at     timestamptz,
+  completion_note  text,
+  closed_at        timestamptz,
+  closed_by        uuid references public.profiles (id) on delete set null,
+  created_by       uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted          boolean not null default false,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  synced_at        timestamptz not null default now()
+);
+
+-- Training courses. questions = [{q, options: [..]}]; the right answers live in course_keys (admins only).
+create table if not exists public.courses (
+  id               uuid primary key default gen_random_uuid(),
+  title            text not null,
+  description      text,
+  content          text,
+  link_url         text,
+  file_path        text,
+  questions        jsonb not null default '[]',
+  pass_mark        integer not null default 80 check (pass_mark between 0 and 100),
+  renewal_months   integer check (renewal_months is null or renewal_months > 0),
+  required         boolean not null default false,
+  audience         text not null default 'all' check (audience in ('all', 'employee', 'admin', 'selected')),
+  assigned_to      uuid[] not null default '{}',
+  published        boolean not null default false,
+  version          integer not null default 1 check (version > 0),
+  created_by       uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted          boolean not null default false,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  synced_at        timestamptz not null default now()
+);
+create table if not exists public.course_keys (
+  id          uuid primary key references public.courses (id) on delete cascade,   -- = course id
+  answers     integer[] not null default '{}',
+  deleted     boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  synced_at   timestamptz not null default now()
+);
+create table if not exists public.course_attempts (
+  id            uuid primary key default gen_random_uuid(),
+  course_id     uuid not null references public.courses (id) on delete cascade,
+  version       integer not null default 1,
+  worker_id     uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  answers       integer[] not null default '{}',
+  submitted_at  timestamptz not null default now(),
+  score         integer,          -- set by the server
+  passed        boolean,          -- set by the server
+  deleted       boolean not null default false,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz not null default now()
+);
+create table if not exists public.training_records (
+  id            uuid primary key default gen_random_uuid(),
+  worker_id     uuid not null references public.profiles (id) on delete cascade,
+  course_id     uuid references public.courses (id) on delete set null,
+  title         text not null,
+  completed_on  date not null,
+  expires_on    date,
+  score         integer,
+  attempt_id    uuid references public.course_attempts (id) on delete set null,
+  source        text not null default 'manual' check (source in ('course', 'manual')),
+  notes         text,
+  created_by    uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted       boolean not null default false,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz not null default now()
+);
+create unique index if not exists training_records_attempt_uidx on public.training_records (attempt_id) where attempt_id is not null;
+
+-- sync cursor + foreign-key indexes
+create index if not exists worker_records_synced_idx      on public.worker_records (synced_at);
+create index if not exists tickets_synced_idx             on public.tickets (synced_at);
+create index if not exists tickets_worker_idx             on public.tickets (worker_id);
+create index if not exists tickets_verified_by_idx        on public.tickets (verified_by);
+create index if not exists tickets_created_by_idx         on public.tickets (created_by);
+create index if not exists documents_synced_idx           on public.documents (synced_at);
+create index if not exists documents_created_by_idx       on public.documents (created_by);
+create index if not exists bulletins_synced_idx           on public.bulletins (synced_at);
+create index if not exists bulletins_created_by_idx       on public.bulletins (created_by);
+create index if not exists acknowledgements_synced_idx    on public.acknowledgements (synced_at);
+create index if not exists acknowledgements_worker_idx    on public.acknowledgements (worker_id);
+create index if not exists meetings_synced_idx            on public.meetings (synced_at);
+create index if not exists meetings_leader_idx            on public.meetings (leader_id);
+create index if not exists meetings_created_by_idx        on public.meetings (created_by);
+create index if not exists hazard_assessments_synced_idx  on public.hazard_assessments (synced_at);
+create index if not exists hazard_assessments_worker_idx  on public.hazard_assessments (worker_id);
+create index if not exists hazard_assessments_unit_idx    on public.hazard_assessments (unit_id);
+create index if not exists incidents_synced_idx           on public.incidents (synced_at);
+create index if not exists incidents_reported_by_idx      on public.incidents (reported_by);
+create index if not exists incidents_unit_idx             on public.incidents (unit_id);
+create index if not exists incidents_investigated_by_idx  on public.incidents (investigated_by);
+create index if not exists incidents_closed_by_idx        on public.incidents (closed_by);
+create index if not exists corrective_actions_synced_idx  on public.corrective_actions (synced_at);
+create index if not exists corrective_actions_owner_idx   on public.corrective_actions (owner_id);
+create index if not exists corrective_actions_closed_by_idx  on public.corrective_actions (closed_by);
+create index if not exists corrective_actions_created_by_idx on public.corrective_actions (created_by);
+create index if not exists courses_synced_idx             on public.courses (synced_at);
+create index if not exists courses_created_by_idx         on public.courses (created_by);
+create index if not exists course_keys_synced_idx         on public.course_keys (synced_at);
+create index if not exists course_attempts_synced_idx     on public.course_attempts (synced_at);
+create index if not exists course_attempts_course_idx     on public.course_attempts (course_id);
+create index if not exists course_attempts_worker_idx     on public.course_attempts (worker_id);
+create index if not exists training_records_synced_idx    on public.training_records (synced_at);
+create index if not exists training_records_worker_idx    on public.training_records (worker_id);
+create index if not exists training_records_course_idx    on public.training_records (course_id);
+create index if not exists training_records_created_by_idx on public.training_records (created_by);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments',
+                           'incidents', 'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'] loop
+    execute format('drop trigger if exists fleet_stamp on public.%I', t);
+    execute format('create trigger fleet_stamp before insert or update on public.%I for each row execute function public.fleet_stamp()', t);
+  end loop;
+end $$;
+
+-- ---- server-side rules (so they also hold if someone calls the API directly) ----
+-- Only admins can mark a ticket as verified; a worker's own change clears the check.
+create or replace function public.ticket_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not public.is_admin() then
+    new.verified := false; new.verified_by := null;
+    if tg_op = 'UPDATE' then new.worker_id := old.worker_id; new.created_by := old.created_by; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists ticket_guard on public.tickets;
+create trigger ticket_guard before insert or update on public.tickets for each row execute function public.ticket_guard();
+
+-- A worker's incident report starts as "reported"; only admins fill in the investigation.
+create or replace function public.incident_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not public.is_admin() then
+    new.status := 'reported'; new.severity := null; new.investigated_by := null; new.root_cause := null;
+    new.contributing_factors := null; new.investigation_notes := null; new.ohs_reportable := false;
+    new.wcb_reported := false; new.closed_at := null; new.closed_by := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists incident_guard on public.incidents;
+create trigger incident_guard before insert on public.incidents for each row execute function public.incident_guard();
+
+-- The person a corrective action is assigned to may only move it along (open / in progress / done)
+-- and add a completion note. Closing (verifying) it is for admins.
+create or replace function public.corrective_action_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not public.is_admin() then
+    if new.status = 'closed' and old.status <> 'closed' then
+      raise exception 'Only an admin can close a corrective action' using errcode = '42501';
+    end if;
+    new.source_type := old.source_type; new.source_id := old.source_id; new.title := old.title;
+    new.description := old.description; new.owner_id := old.owner_id;   new.due_date := old.due_date;
+    new.priority := old.priority;       new.closed_at := old.closed_at; new.closed_by := old.closed_by;
+    new.created_by := old.created_by;   new.deleted := old.deleted;     new.created_at := old.created_at;
+  end if;
+  return new;
+end $$;
+drop trigger if exists corrective_action_guard on public.corrective_actions;
+create trigger corrective_action_guard before update on public.corrective_actions for each row execute function public.corrective_action_guard();
+
+-- A signed hazard assessment can only be closed out by its author afterwards.
+create or replace function public.hazard_lock() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not public.is_admin() then
+    new.worker_id := old.worker_id; new.done_at := old.done_at; new.job := old.job; new.location := old.location;
+    new.latitude := old.latitude;   new.longitude := old.longitude; new.unit_id := old.unit_id; new.hazards := old.hazards;
+    new.ppe := old.ppe; new.other_controls := old.other_controls; new.crew := old.crew; new.check_in_plan := old.check_in_plan;
+    new.signer_name := old.signer_name; new.signature_path := old.signature_path; new.deleted := old.deleted; new.created_at := old.created_at;
+  end if;
+  return new;
+end $$;
+drop trigger if exists hazard_lock on public.hazard_assessments;
+create trigger hazard_lock before update on public.hazard_assessments for each row execute function public.hazard_lock();
+
+-- Quiz marking happens on the server (workers never download the answer key).
+create or replace function public.grade_attempt() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  c public.courses%rowtype;
+  k integer[];
+  n integer; right_answers integer := 0; i integer;
+begin
+  select * into c from public.courses where id = new.course_id;
+  select answers into k from public.course_keys where id = new.course_id and not deleted;
+  n := jsonb_array_length(coalesce(c.questions, '[]'::jsonb));
+  if n = 0 then
+    new.score := 100;
+  else
+    for i in 1 .. n loop
+      if k is not null and coalesce(array_length(new.answers, 1), 0) >= i and new.answers[i] is not distinct from k[i] then right_answers := right_answers + 1; end if;
+    end loop;
+    new.score := round(100.0 * right_answers / n);
+  end if;
+  new.passed := c.id is not null and new.score >= coalesce(c.pass_mark, 80);
+  new.version := coalesce(c.version, new.version);
+  return new;
+end $$;
+drop trigger if exists grade_attempt on public.course_attempts;
+create trigger grade_attempt before insert on public.course_attempts for each row execute function public.grade_attempt();
+
+-- A passed quiz issues the completion record (with its renewal date).
+create or replace function public.issue_completion() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare c public.courses%rowtype; done date;
+begin
+  if new.passed and not new.deleted then
+    select * into c from public.courses where id = new.course_id;
+    done := (new.submitted_at at time zone 'America/Edmonton')::date;
+    insert into public.training_records (worker_id, course_id, title, completed_on, expires_on, score, attempt_id, source, created_by)
+    values (new.worker_id, new.course_id, c.title, done,
+            case when c.renewal_months is null then null else (done + make_interval(months => c.renewal_months))::date end,
+            new.score, new.id, 'course', new.worker_id)
+    on conflict do nothing;
+  end if;
+  return new;
+end $$;
+drop trigger if exists issue_completion on public.course_attempts;
+create trigger issue_completion after insert on public.course_attempts for each row execute function public.issue_completion();
+
+-- ---- Row Level Security for the safety & compliance tables ----
+--  * everyone approved reads published content (documents, bulletins, courses) and all meetings
+--  * workers read their own records (worker record, tickets, sign-offs, FLHAs, incidents they reported,
+--    corrective actions assigned to them, quiz attempts, training records); admins read everything
+--  * workers can create their own FLHAs, incidents, signatures, quiz attempts and acknowledgements
+--  * admins can do everything
+do $$
+declare t text;
+begin
+  foreach t in array array['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments',
+                           'incidents', 'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'] loop
+    execute format('alter table public.%I enable row level security', t);
+  end loop;
+end $$;
+do $$
+declare r record;
+begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public'
+           and tablename in ('worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments',
+                             'incidents', 'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records') loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+
+-- worker records: own row or admin
+create policy worker_records_read   on public.worker_records for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy worker_records_insert on public.worker_records for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy worker_records_update on public.worker_records for update to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())))
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy worker_records_delete on public.worker_records for delete to authenticated using (public.is_admin());
+
+-- tickets: workers add and update their own (an admin verifies them)
+create policy tickets_read   on public.tickets for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy tickets_insert on public.tickets for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy tickets_update on public.tickets for update to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())))
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy tickets_delete on public.tickets for delete to authenticated using (public.is_admin());
+
+-- published library content
+create policy documents_read  on public.documents for select to authenticated using (public.is_admin() or (public.is_member() and published));
+create policy documents_admin_insert on public.documents for insert to authenticated with check (public.is_admin());
+create policy documents_admin_update on public.documents for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy documents_admin_delete on public.documents for delete to authenticated using (public.is_admin());
+
+create policy bulletins_read  on public.bulletins for select to authenticated using (public.is_admin() or (public.is_member() and published));
+create policy bulletins_admin_insert on public.bulletins for insert to authenticated with check (public.is_admin());
+create policy bulletins_admin_update on public.bulletins for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy bulletins_admin_delete on public.bulletins for delete to authenticated using (public.is_admin());
+
+create policy courses_read  on public.courses for select to authenticated using (public.is_admin() or (public.is_member() and published));
+create policy courses_admin_insert on public.courses for insert to authenticated with check (public.is_admin());
+create policy courses_admin_update on public.courses for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy courses_admin_delete on public.courses for delete to authenticated using (public.is_admin());
+
+create policy course_keys_admin_read   on public.course_keys for select to authenticated using (public.is_admin());
+create policy course_keys_admin_insert on public.course_keys for insert to authenticated with check (public.is_admin());
+create policy course_keys_admin_update on public.course_keys for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy course_keys_admin_delete on public.course_keys for delete to authenticated using (public.is_admin());
+
+-- signatures / acknowledgements: add your own, never change them
+create policy acknowledgements_read   on public.acknowledgements for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy acknowledgements_insert on public.acknowledgements for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid()) and not deleted));
+create policy acknowledgements_update on public.acknowledgements for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy acknowledgements_delete on public.acknowledgements for delete to authenticated using (public.is_admin());
+
+-- meetings: anyone approved can run a toolbox talk and see the records; the person who started it can update it (sign-ins)
+create policy meetings_read   on public.meetings for select to authenticated using (public.is_member());
+create policy meetings_insert on public.meetings for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and created_by = (select auth.uid())));
+create policy meetings_update on public.meetings for update to authenticated
+  using (public.is_admin() or (public.is_member() and created_by = (select auth.uid())))
+  with check (public.is_admin() or (public.is_member() and created_by = (select auth.uid())));
+create policy meetings_delete on public.meetings for delete to authenticated using (public.is_admin());
+
+-- hazard assessments: your own (close-out only after signing, see hazard_lock)
+create policy hazard_assessments_read   on public.hazard_assessments for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy hazard_assessments_insert on public.hazard_assessments for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid()) and not deleted));
+create policy hazard_assessments_update on public.hazard_assessments for update to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())))
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy hazard_assessments_delete on public.hazard_assessments for delete to authenticated using (public.is_admin());
+
+-- incidents: report your own; admins investigate
+create policy incidents_read   on public.incidents for select to authenticated
+  using (public.is_admin() or (public.is_member() and reported_by = (select auth.uid())));
+create policy incidents_insert on public.incidents for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and reported_by = (select auth.uid()) and not deleted));
+create policy incidents_update on public.incidents for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy incidents_delete on public.incidents for delete to authenticated using (public.is_admin());
+
+-- corrective actions: admins assign; the owner sees and progresses their own
+create policy corrective_actions_read   on public.corrective_actions for select to authenticated
+  using (public.is_admin() or (public.is_member() and owner_id = (select auth.uid())));
+create policy corrective_actions_insert on public.corrective_actions for insert to authenticated with check (public.is_admin());
+create policy corrective_actions_update on public.corrective_actions for update to authenticated
+  using (public.is_admin() or (public.is_member() and owner_id = (select auth.uid())))
+  with check (public.is_admin() or (public.is_member() and owner_id = (select auth.uid())));
+create policy corrective_actions_delete on public.corrective_actions for delete to authenticated using (public.is_admin());
+
+-- quiz attempts: add your own (the server marks them); training records come from passed quizzes or an admin
+create policy course_attempts_read   on public.course_attempts for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy course_attempts_insert on public.course_attempts for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and worker_id = (select auth.uid()) and not deleted));
+create policy course_attempts_update on public.course_attempts for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy course_attempts_delete on public.course_attempts for delete to authenticated using (public.is_admin());
+
+create policy training_records_read   on public.training_records for select to authenticated
+  using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+create policy training_records_insert on public.training_records for insert to authenticated with check (public.is_admin());
+create policy training_records_update on public.training_records for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy training_records_delete on public.training_records for delete to authenticated using (public.is_admin());
+
+grant select, insert, update, delete on public.worker_records, public.tickets, public.documents, public.bulletins, public.acknowledgements,
+  public.meetings, public.hazard_assessments, public.incidents, public.corrective_actions, public.courses, public.course_keys,
+  public.course_attempts, public.training_records to authenticated;
+revoke all on public.worker_records, public.tickets, public.documents, public.bulletins, public.acknowledgements,
+  public.meetings, public.hazard_assessments, public.incidents, public.corrective_actions, public.courses, public.course_keys,
+  public.course_attempts, public.training_records from anon;
+
+revoke execute on function public.ticket_guard(), public.incident_guard(), public.corrective_action_guard(), public.hazard_lock(),
+  public.grade_attempt(), public.issue_completion() from public, anon, authenticated;
+
+-- ---- Private Storage bucket for safety files (10 MB, photos and PDFs) ----
+--  docs/<id>/...                 policies, SDS, course and bulletin PDFs (admins upload, everyone approved reads)
+--  meetings/<meeting id>/...     meeting attachments and sign-in signatures (everyone approved)
+--  incidents|tickets|flha|sig/<user id>/...   a worker's own files (that worker and admins)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('safety-files', 'safety-files', false, 10485760, array['image/jpeg', 'image/png', 'application/pdf'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists safety_files_read   on storage.objects;
+drop policy if exists safety_files_insert on storage.objects;
+drop policy if exists safety_files_update on storage.objects;
+drop policy if exists safety_files_delete on storage.objects;
+create policy safety_files_read on storage.objects for select to authenticated using (
+  bucket_id = 'safety-files' and (public.is_admin() or (public.is_member() and (
+    split_part(name, '/', 1) in ('docs', 'meetings') or split_part(name, '/', 2) = (select auth.uid())::text))));
+create policy safety_files_insert on storage.objects for insert to authenticated with check (
+  bucket_id = 'safety-files' and (public.is_admin() or (public.is_member() and (
+    split_part(name, '/', 1) = 'meetings' or
+    (split_part(name, '/', 1) in ('incidents', 'tickets', 'flha', 'sig') and split_part(name, '/', 2) = (select auth.uid())::text)))));
+create policy safety_files_update on storage.objects for update to authenticated using (bucket_id = 'safety-files' and public.is_admin());
+create policy safety_files_delete on storage.objects for delete to authenticated using (bucket_id = 'safety-files' and public.is_admin());
+
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).
