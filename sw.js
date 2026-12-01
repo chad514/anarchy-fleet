@@ -1,6 +1,6 @@
 /* Service worker: keeps the app itself (not your data) on the phone so it opens with no connection.
    Data lives in IndexedDB and is synced by js/sync.js. Bump VERSION when you change app files. */
-var VERSION = 'fleet-sync-v6';
+var VERSION = 'fleet-sync-v7';
 var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/icons.js', './js/safety.js', './js/binder.js', './js/app.js',
   './img/logo.jpg', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
 

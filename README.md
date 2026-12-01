@@ -205,21 +205,34 @@ inspector or a US DOT officer expects, with a status per item: **On file**, **Mi
 
 - Registration, insurance (pink card) and CVIP use the dates already on the unit. Entering a newer expiry in the binder (admins) also updates the unit.
 - Every item can have a **photo or PDF** (kept in `safety-files/binder/<unit id>/`), an expiry date, a document number, notes and a "paper copy is in the unit" tick.
-- **Where a unit runs** turns items on or off: *Runs outside Alberta* (IRP cab card, IFTA, ELD packet, blank logs), *Crosses into the US*
-  (USDOT/MC, MCS-90, UCR), *Hauls dangerous goods* (TDG shipping document, TDG certificate), *Leased* (lease copy), *Oversize* (permit).
+- **Where a unit runs** turns items on or off: *Runs outside Alberta* (ELD packet, blank logs, trip permits), *Crosses into the US*
+  (MCS-90, ELD packet, blank logs, trip permits), *Hauls dangerous goods* (TDG shipping document, TDG certificate), *Leased* (lease copy), *Oversize* (permit).
   Set company defaults on *Binders*, override per unit on its binder page. Admins can also mark any single item N/A for a unit.
+- **IRP cab card, IFTA licence, USDOT number and UCR receipt are switched off** (not needed by Anarchy right now): they are hidden
+  from binders, the requirement list, Show inspector, dashboard counts and Things to do, whatever the unit switches say. To bring
+  them back, tick *Show IRP / IFTA / USDOT / UCR items* under *Binders → Company defaults* (stored as `settings.binder_defaults.show_optional`).
+- **Tank trailers:** an admin sets *Tank trailer* (and optionally the tank spec, e.g. TC406 / TC407 / TC412 / TC331 / MC306) on the trailer's
+  binder page. The trailer binder then shows the periodic tank tests marked on the tank — **V** external visual, **K** leakage, **I** internal
+  visual, **P** pressure, **UC** upper coupler area — each with the date done, the facility registration number, a report upload, and an
+  interval admins can change per trailer. Next due = date done + interval; due ≤ 30 days, overdue and missing feed the binder status, dashboard,
+  Things to do and Show inspector (which also prints the last marking, e.g. "12/25 V K").
+  Default intervals (CSA B620 Table 7.1 / 49 CFR 180.407(c)): V 1 year, K 1 year, I 5 years, P 5 years, UC 5 years. Spec changes:
+  TC/MC 338 no K or I; TC 423 I yearly; TC 350 V 6 months, I yearly, P 2 years. Change the interval for vacuum-loaded tanks with full-opening
+  rear heads (V 6 months, P 2 years), corrosive service (I yearly; US UC 2 years), chlorine (K, P 2 years) or crude (B620: V, K 2.5 years).
+- **Hose certificates:** any number of product / transfer hoses per trailer — hose ID / serial, test or cert date, interval (default yearly,
+  per 49 CFR 180.416 for MC 330/331 delivery hoses; admins can change it), next due and a photo / PDF of the certificate.
 - **Drivers** see the binders of the units they picked (or are assigned), can add papers (e.g. today's bill of lading or a trip permit)
   even with no service, and can't mark items N/A. **Admins** see and edit every unit.
-- **Show inspector** (driver Home, bottom tab, or a binder page): a large, plain screen with the carrier name, NSC/SFC number and USDOT,
+- **Show inspector** (driver Home, bottom tab, or a binder page): a large, plain screen with the carrier name, NSC/SFC number (USDOT only when the hidden items are on),
   each unit's plate and VIN, and one-tap buttons for each document. Files are saved on the phone when a binder is opened with service
   (or with *Save for no service*), so they open at the roadside with no signal. Alberta accepts electronic IRP cab cards and IFTA licences
   only if they open with no service — keep paper copies too.
 - Missing / expired binder items appear on the admin dashboard (*Units with binder gaps* tile and *Binder paperwork* card) and in each driver's *Things to do*.
 
 **Requirement list (Dec 2026)** — Truck: registration; insurance pink card; CVIP certificate/decal (accepted in the US for 49 CFR 396.17);
-Safety Fitness Certificate copy; NSC Standard 13 Schedule 1; IRP cab card*, IFTA licence* (*if runs outside AB); ELD packet + blank logs
-(15 days Canada / 8 days US) if outside AB or into the US; USDOT/MC, MCS-90 (49 CFR 387.7(f)), UCR receipt (recommended) if into the US;
-lease copy if leased; oversize permit if used. Trailer: registration; CVIP; insurance schedule (recommended); lease; oversize permit.
+Safety Fitness Certificate copy; NSC Standard 13 Schedule 1; ELD packet + blank logs
+(15 days Canada / 8 days US) if outside AB or into the US; MCS-90 (49 CFR 387.7(f)) if into the US; [hidden by default: IRP cab card, IFTA licence, USDOT/MC, UCR];
+lease copy if leased; oversize permit if used. Trailer: registration; CVIP; insurance schedule (recommended); lease; oversize permit; tank tests V K I P UC if a tank trailer; hose certificates.
 Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 s.12), TDG shipping document if DG, trip permits.
 Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
 This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
@@ -275,8 +288,9 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `inspections` (pre/post-trip: units, driver, time, odometer, location, 23 checklist results, signature + photo paths, result, admin repair note),
 `driver_equipment` (one row per driver: picked truck, up to 2 trailers, when picked),
 `defects` (one per minor/major item: unit, severity, note, photos, open/repaired, repair date/cost/note, linked maintenance log),
-`binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes). `units` also has the binder switches
-`extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`).
+`binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes; tank tests `tank_v/k/i/p/uc` and hoses
+`hose_<id>` also use `done_on`, `interval_months`, `facility_reg`, with `expires_on` = next due). `units` also has the binder switches
+`extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`), `tank_trailer` and `tank_spec`.
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).

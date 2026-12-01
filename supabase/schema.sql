@@ -1214,4 +1214,26 @@ create policy binder_files_read on storage.objects for select to authenticated u
 create policy binder_files_insert on storage.objects for insert to authenticated with check (
   bucket_id = 'safety-files' and split_part(name, '/', 1) = 'binder' and (public.is_admin() or (public.is_member() and public.unit_folder_is_mine(split_part(name, '/', 2)))));
 
+-- 11. Tank trailer periodic tests (CSA B620 / TDG Part 5 / 49 CFR 180.407: V K I P UC) and hose certificates
+--     Stored as binder_docs rows: item_key tank_v / tank_k / tank_i / tank_p / tank_uc, and hose_<id> (one row per hose).
+--     next due (expires_on) = done_on + interval_months, worked out by the app.
+alter table public.units add column if not exists tank_trailer boolean;   -- null/false = not a tank trailer
+alter table public.units add column if not exists tank_spec    text;      -- e.g. TC406, TC407, TC412, TC331, MC306
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'units_tank_spec_len') then
+    alter table public.units add constraint units_tank_spec_len check (tank_spec is null or char_length(tank_spec) <= 40);
+  end if;
+end $$;
+alter table public.binder_docs add column if not exists done_on         date;   -- date the test / inspection / hose test was done
+alter table public.binder_docs add column if not exists interval_months integer; -- per trailer; null = default for the tank spec
+alter table public.binder_docs add column if not exists facility_reg    text;   -- test facility registration number (TC / DOT)
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'binder_docs_interval_chk') then
+    alter table public.binder_docs add constraint binder_docs_interval_chk check (interval_months is null or interval_months between 1 and 240);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'binder_docs_facility_len') then
+    alter table public.binder_docs add constraint binder_docs_facility_len check (facility_reg is null or char_length(facility_reg) <= 40);
+  end if;
+end $$;
+
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).
