@@ -1,0 +1,370 @@
+/* Fleet Manager — local store (IndexedDB) + outbox + sync engine for Supabase.
+   Every change is written to IndexedDB first and queued in the "outbox".
+   sync(): push the outbox (oldest first), then pull everything that changed on the
+   server since the last sync (server column synced_at). Conflicts: last-write-wins on
+   updated_at (enforced by the database trigger); deletes are soft (deleted = true). */
+(function (root) {
+  'use strict';
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment'];
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment']; // parents before children
+  var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
+  var COLUMNS = {
+    driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
+    units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'insurer', 'insurance_policy', 'insurance_expiry',
+      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'deleted', 'updated_at'],
+    inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
+      'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
+    defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',
+      'repair_cost', 'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at']
+  };
+  var OVERLAP_MS = 60000, PAGE = 1000, CHUNK = 200;
+
+  function uuid() {
+    if (root.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.from(b).map(function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  // monotonic ISO timestamp (two quick edits never get the same updated_at)
+  var lastStamp = 0;
+  function stamp() { var t = Date.now(); if (t <= lastStamp) t = lastStamp + 1; lastStamp = t; return new Date(t).toISOString(); }
+
+  // ---------- tiny IndexedDB wrapper ----------
+  function idb(name) {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open(name, 3);
+      r.onupgradeneeded = function () {
+        var d = r.result;
+        TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });
+        if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'key' });
+        if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'k' });
+        if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'path' }); // photos/signatures: {path, data: ArrayBuffer, type, uploaded}
+      };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function tx(db, stores, mode, fn) {
+    return new Promise(function (res, rej) {
+      var t = db.transaction(stores, mode), out;
+      t.oncomplete = function () { res(out); }; t.onerror = function () { rej(t.error); }; t.onabort = function () { rej(t.error || new Error('IndexedDB aborted')); };
+      out = fn(t);
+    });
+  }
+  function getAll(db, store) {
+    return new Promise(function (res, rej) { var r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; });
+  }
+
+  function SyncStore(opts) {
+    this.dbName = opts.dbName || 'fleet-sync';
+    this.client = opts.client || null;           // supabase-js client (or a stub with the same API)
+    this.listeners = [];
+    this.data = {}; this.outbox = {}; this.meta = {}; this.files = {}; this.urls = {};
+    this.state = { phase: 'idle', error: null, lastSync: null };
+    this.syncing = null;
+  }
+  SyncStore.prototype.init = function () {
+    var self = this;
+    return idb(this.dbName).then(function (db) {
+      self.db = db;
+      return Promise.all(TABLES.concat(['outbox', 'meta']).map(function (t) { return getAll(db, t).then(function (rows) { return [t, rows]; }); }));
+    }).then(function (all) {
+      all.forEach(function (p) {
+        if (p[0] === 'outbox') p[1].forEach(function (o) { self.outbox[o.key] = o; });
+        else if (p[0] === 'meta') p[1].forEach(function (m) { self.meta[m.k] = m.v; });
+        else { var m = {}; p[1].forEach(function (r) { m[r.id] = r; }); self.data[p[0]] = m; }
+      });
+      self.state.lastSync = self.meta.lastSync || null;
+      return self.loadFileMeta();
+    }).then(function () { return self; });
+  };
+  // remember which photo files are on this device and which still need uploading (file bytes stay in IndexedDB)
+  SyncStore.prototype.loadFileMeta = function () {
+    var self = this, old = Date.now() - 30 * 864e5, drop = [];
+    return new Promise(function (res, rej) {
+      var t = self.db.transaction('files', 'readwrite'), c = t.objectStore('files').openCursor();
+      c.onsuccess = function () {
+        var cur = c.result; if (!cur) return;
+        var v = cur.value;
+        if (v.uploaded && Date.parse(v.created_at || 0) < old) { cur.delete(); drop.push(v.path); } // uploaded long ago: free space, it can be downloaded again
+        else self.files[v.path] = { uploaded: !!v.uploaded, failed: !!v.failed };
+        cur.continue();
+      };
+      t.oncomplete = function () { res(); }; t.onerror = function () { rej(t.error); };
+    });
+  };
+  SyncStore.prototype.on = function (fn) { this.listeners.push(fn); };
+  SyncStore.prototype.emit = function (what) { var s = this; this.listeners.forEach(function (fn) { try { fn(what, s); } catch (e) { console.error(e); } }); };
+  // live (not deleted) rows of a table
+  SyncStore.prototype.list = function (t) { var m = this.data[t] || {}; return Object.keys(m).map(function (k) { return m[k]; }).filter(function (r) { return !r.deleted; }); };
+  SyncStore.prototype.get = function (t, id) { var r = (this.data[t] || {})[id]; return r && !r.deleted ? r : null; };
+  SyncStore.prototype.setMeta = function (k, v) { this.meta[k] = v; var db = this.db; return tx(db, 'meta', 'readwrite', function (t) { if (v === undefined) t.objectStore('meta').delete(k); else t.objectStore('meta').put({ k: k, v: v }); }); };
+  SyncStore.prototype.pendingFiles = function () { var f = this.files; return Object.keys(f).filter(function (p) { return !f[p].uploaded && !f[p].failed; }); };
+  SyncStore.prototype.pendingCount = function () { return Object.keys(this.outbox).length + this.pendingFiles().length; };
+  // keep a photo/signature on the device until it is uploaded
+  SyncStore.prototype.putFile = function (path, blob) {
+    var self = this;
+    return blob.arrayBuffer().then(function (buf) {
+      self.files[path] = { uploaded: false };
+      self.urls[path] = URL.createObjectURL(blob);
+      return tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').put({ path: path, data: buf, type: blob.type || 'image/jpeg', uploaded: false, created_at: new Date().toISOString() }); });
+    }).then(function () { self.emit('local'); return path; });
+  };
+  SyncStore.prototype.getFile = function (path) {
+    var db = this.db;
+    return new Promise(function (res, rej) { var r = db.transaction('files').objectStore('files').get(path); r.onsuccess = function () { res(r.result || null); }; r.onerror = function () { rej(r.error); }; });
+  };
+  // a URL for an <img>: from this device if we have it, otherwise downloaded (and kept) when online
+  SyncStore.prototype.fileUrl = function (path) {
+    var self = this;
+    if (this.urls[path]) return Promise.resolve(this.urls[path]);
+    return this.getFile(path).then(function (f) {
+      if (f) return (self.urls[path] = URL.createObjectURL(new Blob([f.data], { type: f.type })));
+      if (!self.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
+      return self.client.storage.from(BUCKET).download(path).then(function (r) {
+        if (r.error || !r.data) return null;
+        return r.data.arrayBuffer().then(function (buf) {
+          self.files[path] = { uploaded: true };
+          return tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').put({ path: path, data: buf, type: r.data.type || 'image/jpeg', uploaded: true, created_at: new Date().toISOString() }); })
+            .then(function () { return (self.urls[path] = URL.createObjectURL(r.data)); });
+        });
+      }).catch(function () { return null; });
+    });
+  };
+  SyncStore.prototype.pushFiles = function () {
+    var self = this;
+    return this.pendingFiles().reduce(function (p, path) {
+      return p.then(function () {
+        return self.getFile(path).then(function (f) {
+          if (!f) { delete self.files[path]; return; }
+          return self.client.storage.from(BUCKET).upload(path, f.data, { contentType: f.type, upsert: false }).then(function (r) {
+            var e = r.error, st = e ? (e.status || parseInt(e.statusCode, 10) || 0) : 0;
+            var dup = e && (st === 409 || String(e.statusCode) === '409' || /exist|duplicate/i.test(e.message || ''));
+            if (e && !dup) {
+              if (!st || st >= 500 || st === 408 || st === 429) throw SyncError({ kind: 'network', message: e.message || 'Upload failed' });
+              if (st === 401) throw SyncError({ kind: 'auth', message: e.message });
+              f.failed = true; self.files[path] = { uploaded: false, failed: true };
+              var list = (self.meta.rejected || []).concat([{ table: 'photo', id: path, at: new Date().toISOString(), message: e.message, label: path }]).slice(-50);
+              return tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').put(f); }).then(function () { return self.setMeta('rejected', list); });
+            }
+            f.uploaded = true; self.files[path] = { uploaded: true };
+            return tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').put(f); }).then(function () { self.emit('status'); });
+          }, function (e) { throw SyncError({ kind: 'network', message: e.message }); });
+        });
+      });
+    }, Promise.resolve());
+  };
+  SyncStore.prototype.rejected = function () { return this.meta.rejected || []; };
+
+  // Save a local change (insert/update/soft delete) and queue it for upload.
+  // op: 'upsert' (default) or 'insert' (insert-only, used for employees' log entries).
+  SyncStore.prototype.save = function (table, row, op) {
+    var self = this;
+    row = Object.assign({}, row);
+    if (!row.id) row.id = uuid();
+    if (row.deleted == null) row.deleted = false;
+    if (!row.created_at && table !== 'settings') row.created_at = new Date().toISOString();
+    row.updated_at = stamp();
+    (this.data[table] = this.data[table] || {})[row.id] = row;
+    var key = table + ':' + row.id, prev = this.outbox[key];
+    var item = { key: key, table: table, id: row.id, op: prev && prev.op === 'insert' ? 'insert' : (op || 'upsert'), at: row.updated_at, seq: prev ? prev.seq : Date.now() + Math.random() };
+    this.outbox[key] = item;
+    return tx(this.db, [table, 'outbox'], 'readwrite', function (t) { t.objectStore(table).put(row); t.objectStore('outbox').put(item); })
+      .then(function () { self.emit('local'); return row; });
+  };
+  // Change a row locally only (no upload) — used for effects the server applies itself (e.g. a log moving a schedule's "last done").
+  SyncStore.prototype.saveLocal = function (table, row) {
+    (this.data[table] = this.data[table] || {})[row.id] = row;
+    return tx(this.db, table, 'readwrite', function (t) { t.objectStore(table).put(row); });
+  };
+  SyncStore.prototype.remove = function (table, id) { var r = this.data[table] && this.data[table][id]; if (!r) return Promise.resolve(); return this.save(table, Object.assign({}, r, { deleted: true })); };
+
+  // Wipe everything on this device (used on log out / account switch).
+  SyncStore.prototype.clearAll = function () {
+    var self = this;
+    this.data = {}; this.outbox = {}; this.meta = {}; this.files = {}; this.state.lastSync = null;
+    Object.keys(this.urls).forEach(function (k) { URL.revokeObjectURL(self.urls[k]); }); this.urls = {};
+    var all = TABLES.concat(['outbox', 'meta', 'files']);
+    return tx(this.db, all, 'readwrite', function (t) { all.forEach(function (s) { t.objectStore(s).clear(); }); })
+      .then(function () { self.emit('change'); });
+  };
+
+  // ---------- sync ----------
+  function classify(res) {
+    var e = res.error, st = res.status || 0;
+    if (!e) return null;
+    var msg = (e.message || '') + ' ' + (e.details || '');
+    if (!st || st >= 500 || st === 408 || st === 429 || /fetch|network|load failed|timed? ?out/i.test(msg)) return { kind: 'network', message: e.message || 'Network error' };
+    if (st === 401 || e.code === 'PGRST301' || e.code === 'PGRST303' || /jwt/i.test(msg)) return { kind: 'auth', message: e.message };
+    return { kind: 'rejected', code: e.code, message: e.message || ('HTTP ' + st) };
+  }
+  function SyncError(c) { var e = new Error(c.message); e.kind = c.kind; return e; }
+  function payload(table, row) { var o = {}; COLUMNS[table].forEach(function (c) { o[c] = row[c] === undefined ? (c === 'deleted' ? false : null) : row[c]; }); return o; }
+
+  SyncStore.prototype.setPhase = function (phase, error) { this.state.phase = phase; this.state.error = error || null; this.emit('status'); };
+
+  SyncStore.prototype.sync = function (opts) {
+    var self = this; opts = opts || {};
+    if (this.syncing) return this.syncing;
+    if (!this.client) { this.setPhase('unconfigured'); return Promise.resolve(false); }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { this.setPhase('offline'); return Promise.resolve(false); }
+    this.setPhase('syncing');
+    this.syncing = this.ensureSession()
+      .then(function () { return self.pushFiles(); })
+      .then(function () { return self.push(); })
+      .then(function () { return self.pull(opts.full); })
+      .then(function (changed) {
+        var now = new Date().toISOString(); self.state.lastSync = now;
+        return self.setMeta('lastSync', now).then(function () { self.setPhase('synced'); if (changed) self.emit('change'); return true; });
+      })
+      .catch(function (e) {
+        console.warn('sync failed:', e && e.message);
+        self.setPhase(e.kind === 'auth' ? 'auth' : e.kind === 'network' ? 'offline' : 'error', e.message);
+        return false;
+      })
+      .then(function (r) { self.syncing = null; return r; });
+    return this.syncing;
+  };
+  SyncStore.prototype.ensureSession = function () {
+    var c = this.client;
+    return c.auth.getSession().then(function (r) {
+      var s = r && r.data && r.data.session;
+      if (r && r.error) { var st = r.error.status; throw SyncError(!st || st >= 500 ? { kind: 'network', message: r.error.message } : { kind: 'auth', message: r.error.message }); }
+      if (!s) throw SyncError({ kind: 'auth', message: 'Not signed in' });
+      // token expired (e.g. after days offline): refresh now that we are online
+      if (s.expires_at && s.expires_at * 1000 < Date.now() + 30000) {
+        return c.auth.refreshSession().then(function (rr) {
+          if (rr.error) throw SyncError(/fetch|network/i.test(rr.error.message) || !rr.error.status ? { kind: 'network', message: rr.error.message } : { kind: 'auth', message: rr.error.message });
+        });
+      }
+    }, function (e) { throw SyncError({ kind: 'network', message: e.message }); });
+  };
+
+  SyncStore.prototype.push = function () {
+    var self = this, pushed = {};
+    var seq = Promise.resolve();
+    PUSH_ORDER.forEach(function (table) {
+      seq = seq.then(function () {
+        var items = Object.keys(self.outbox).map(function (k) { return self.outbox[k]; }).filter(function (i) { return i.table === table; }).sort(function (a, b) { return a.seq - b.seq; });
+        if (!items.length) return;
+        pushed[table] = items.map(function (i) { return i.id; });
+        var ins = items.filter(function (i) { return i.op === 'insert'; }), ups = items.filter(function (i) { return i.op !== 'insert'; });
+        return self.pushUpserts(table, ups).then(function () { return self.pushInserts(table, ins); });
+      });
+    });
+    // read back what we pushed: the server may have kept a newer version (last-write-wins) or changed related rows
+    return seq.then(function () {
+      var s2 = Promise.resolve();
+      Object.keys(pushed).forEach(function (t) { s2 = s2.then(function () { return self.refetch(t, pushed[t]); }); });
+      return s2;
+    });
+  };
+  SyncStore.prototype.pushUpserts = function (table, items) {
+    var self = this, chunks = [];
+    for (var i = 0; i < items.length; i += CHUNK) chunks.push(items.slice(i, i + CHUNK));
+    return chunks.reduce(function (p, ch) {
+      return p.then(function () {
+        var rows = ch.map(function (it) { var r = self.data[table] && self.data[table][it.id]; return r ? payload(table, r) : null; });
+        var live = ch.filter(function (_, k) { return rows[k]; }); rows = rows.filter(Boolean);
+        if (!rows.length) return self.dequeue(ch);
+        return self.client.from(table).upsert(rows, { onConflict: 'id' }).then(function (res) {
+          var c = classify(res);
+          if (!c) return self.dequeue(live);
+          if (c.kind !== 'rejected') throw SyncError(c);
+          // one bad row: retry one by one so the good ones still go through
+          return live.reduce(function (p2, it) {
+            return p2.then(function () {
+              return self.client.from(table).upsert([payload(table, self.data[table][it.id])], { onConflict: 'id' }).then(function (r1) {
+                var c1 = classify(r1);
+                if (!c1) return self.dequeue([it]);
+                if (c1.kind !== 'rejected') throw SyncError(c1);
+                return self.reject(it, c1);
+              });
+            });
+          }, Promise.resolve());
+        });
+      });
+    }, Promise.resolve());
+  };
+  SyncStore.prototype.pushInserts = function (table, items) {
+    var self = this;
+    return items.reduce(function (p, it) {
+      return p.then(function () {
+        var r = self.data[table] && self.data[table][it.id]; if (!r) return self.dequeue([it]);
+        return self.client.from(table).insert([payload(table, r)]).then(function (res) {
+          var c = classify(res);
+          if (!c || (c.kind === 'rejected' && c.code === '23505')) return self.dequeue([it]); // 23505 = already uploaded earlier (reply was lost)
+          if (c.kind !== 'rejected') throw SyncError(c);
+          return self.reject(it, c);
+        });
+      });
+    }, Promise.resolve());
+  };
+  // remove from outbox, unless the row was edited again while uploading
+  SyncStore.prototype.dequeue = function (items) {
+    var self = this, gone = [];
+    items.forEach(function (it) { var cur = self.outbox[it.key]; if (cur && cur.at === it.at) { delete self.outbox[it.key]; gone.push(it.key); } });
+    if (!gone.length) return Promise.resolve();
+    return tx(this.db, 'outbox', 'readwrite', function (t) { gone.forEach(function (k) { t.objectStore('outbox').delete(k); }); }).then(function () { self.emit('status'); });
+  };
+  SyncStore.prototype.reject = function (it, c) {
+    var self = this, row = this.data[it.table] && this.data[it.table][it.id];
+    var list = (this.meta.rejected || []).concat([{ table: it.table, id: it.id, at: new Date().toISOString(), message: c.message, code: c.code || null,
+      label: row ? (row.unit_number || row.item_label || row.name || row.work_done || row.driver_name || row.company_name || it.id) : it.id }]).slice(-50);
+    return this.dequeue([it]).then(function () { return self.setMeta('rejected', list); });
+  };
+  SyncStore.prototype.clearRejected = function () { var s = this; return this.setMeta('rejected', []).then(function () { s.emit('status'); }); };
+
+  SyncStore.prototype.refetch = function (table, ids) {
+    var self = this, chunks = [];
+    for (var i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
+    return chunks.reduce(function (p, ch) {
+      return p.then(function () {
+        return self.client.from(table).select('*').in('id', ch).then(function (res) {
+          var c = classify(res); if (c) { if (c.kind === 'rejected') return; throw SyncError(c); }
+          var found = {}; (res.data || []).forEach(function (r) { found[r.id] = 1; });
+          // rows the server refused and does not have: drop the local copy
+          var missing = ch.filter(function (id) { return !found[id] && !self.outbox[table + ':' + id]; });
+          return self.merge(table, (res.data || []).concat(missing.map(function (id) { return { id: id, deleted: true, _gone: true }; })));
+        });
+      });
+    }, Promise.resolve());
+  };
+  // apply server rows locally; rows with a pending local change are left alone (they will be pushed)
+  SyncStore.prototype.merge = function (table, rows) {
+    var self = this, put = [], del = [];
+    rows.forEach(function (r) {
+      if (self.outbox[table + ':' + r.id]) return;
+      var m = self.data[table] = self.data[table] || {};
+      if (r.deleted) { if (m[r.id]) { delete m[r.id]; del.push(r.id); } }
+      else { m[r.id] = r; put.push(r); }
+    });
+    if (!put.length && !del.length) return Promise.resolve(0);
+    return tx(this.db, table, 'readwrite', function (t) { var s = t.objectStore(table); put.forEach(function (r) { s.put(r); }); del.forEach(function (id) { s.delete(id); }); })
+      .then(function () { return put.length + del.length; });
+  };
+  SyncStore.prototype.pull = function (full) {
+    var self = this, changed = 0;
+    return TABLES.reduce(function (p, table) {
+      return p.then(function () {
+        var cur = full ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
+        var page = function (off) {
+          var q = self.client.from(table).select('*');
+          if (since) q = q.gt('synced_at', since);
+          return q.order('synced_at', { ascending: true }).order('id', { ascending: true }).range(off, off + PAGE - 1).then(function (res) {
+            var c = classify(res); if (c) throw SyncError(c);
+            var rows = res.data || [];
+            rows.forEach(function (r) { if (!max || r.synced_at > max) max = r.synced_at; });
+            return self.merge(table, rows).then(function (n) { changed += n; if (rows.length === PAGE) return page(off + PAGE); });
+          });
+        };
+        return page(0).then(function () { if (max && max !== cur) return self.setMeta('cursor:' + table, max); });
+      });
+    }, Promise.resolve()).then(function () { return changed; });
+  };
+
+  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, BUCKET: BUCKET };
+})(typeof window !== 'undefined' ? window : globalThis);
