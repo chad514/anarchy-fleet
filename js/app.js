@@ -622,13 +622,14 @@
       (pend.length ? '<h2>Waiting for approval</h2><div class="card table-wrap"><table><tbody>' + pend.map(function (u) { return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td><button class="sm" data-act="approve" data-id="' + u.id + '">Approve</button> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>'; }).join('') + '</tbody></table></div>' : '') +
       '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Status</th><th></th></tr></thead><tbody>' +
       users.slice().sort(function (a, b) { return (b.active - a.active) || String(a.name).localeCompare(String(b.name)); }).map(function (u) {
-        return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
+        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
-      field('Email *', 'email', '', { type: 'email', required: true, extra: 'autocapitalize="none"' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
-      field('Temporary password (min 8, optional)', 'password', '', { type: 'password', extra: 'minlength="8" autocomplete="new-password"', hint: 'Leave blank to email them a sign-in invite. Or set a temporary password and give it to them yourself.' }) + '</div>' +
-      '<div class="actions"><button>Add employee</button></div><p class="muted">Leave the password blank to email them a sign-in invite. If the email cannot be sent, a copyable sign-in link is shown. ' +
-      'With a temporary password: the account is created now — give them the email and password; they can change it under My account. They can also open the app and tap “Create an account” if they were pre-approved.</p></form>' +
+      field('Email (optional)', 'email', '', { type: 'email', extra: 'autocapitalize="none"', hint: 'You can leave this blank and add their email later under Edit, then Send sign-in email.' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
+      field('Temporary password (min 8, optional)', 'password', '', { type: 'password', extra: 'minlength="8" autocomplete="new-password"', hint: 'Leave blank to email them a sign-in invite (needs an email). Or set a temporary password and give it to them yourself.' }) + '</div>' +
+      '<div class="actions"><button>Add employee</button></div><p class="muted">No email yet? Add them now and put the email in later under Edit, then tap Send sign-in email. ' +
+      'With an email and a blank password: they are emailed a sign-in invite (a copyable link is shown if the email cannot be sent). ' +
+      'With a temporary password: the account is created now — give them the email and password; they can change it under My account.</p></form>' +
       inviteLinkBox() +
       (S.meta.invites && S.meta.invites.length ? '<h2>Pre-approved emails (not signed up yet)</h2><div class="card"><ul>' + S.meta.invites.map(function (i) {
         return '<li>' + esc(i.email) + ' — ' + esc(i.full_name || '') + ' (' + esc(i.role) + ') ' +
@@ -654,7 +655,7 @@
   }
   function callInvite(action, email, extra) {
     extra = extra || {};
-    return sb.functions.invoke('invite-employee', { body: { action: action, email: email, full_name: extra.full_name || extra.name || null, role: extra.role === 'admin' ? 'admin' : 'employee', redirectTo: appRedirect() } }).then(function (r) {
+    return sb.functions.invoke('invite-employee', { body: { action: action, email: email, full_name: extra.full_name || extra.name || null, role: extra.role === 'admin' ? 'admin' : 'employee', redirectTo: appRedirect(), profile_id: extra.profile_id || extra.id || null } }).then(function (r) {
       var data = r.data;
       if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = { ok: false, error: data }; } }
       data = data || {};
@@ -689,13 +690,18 @@
   }
   pages.user = function (q, id) {
     if (!isAdmin()) return denied(); var u = byId(DB.users, id); if (!u) return go('#/users');
-    layout('Edit user', '<h1>Edit user ' + esc(u.email) + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
+    layout('Edit user', '<h1>Edit user — ' + esc(u.name || u.email || 'employee') + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
+      field('Email', 'email', u.email || '', { type: 'email', extra: 'autocapitalize="none"', hint: u.email ? '' : 'Add their email, Save, then use Send sign-in email below to create their login.' }) +
       select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], u.role) + select('Status', 'active', [['1', 'Active'], ['0', 'Disabled (cannot see data)']], u.active ? '1' : '0') +
       '</div><div class="actions"><button>Save</button><a class="btn sec" href="#/users">Back</a></div></form>' +
       inviteLinkBox() +
-      '<div class="card"><h2 style="margin-top:0">Sign-in email</h2><p class="muted">Send them a sign-in email, or copy a link if the email cannot be delivered. The built-in mailer only sends to project team members unless custom SMTP is set up.</p>' +
-      '<div class="actions"><button type="button" class="btn" data-act="resend-invite" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '">Send sign-in email</button>' +
-      '<button type="button" class="btn sec" data-act="copy-invite-link" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '">Copy sign-in link</button></div></div>' +
+      '<div class="card" id="user-login-box"><h2 style="margin-top:0">Create login / Send sign-in email</h2>' +
+      (u.email
+        ? ('<p class="muted">This creates their login if they do not have one yet, then sends a sign-in email (or you can copy a link if the email cannot be delivered). The built-in mailer only sends to project team members unless custom SMTP is set up.</p>' +
+           '<div class="actions"><button type="button" class="btn" data-act="resend-invite" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '" data-profile-id="' + u.id + '">Send sign-in email</button>' +
+           '<button type="button" class="btn sec" data-act="copy-invite-link" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '" data-profile-id="' + u.id + '">Copy sign-in link</button></div>')
+        : '<p class="muted">No email on file yet. Enter their email above, tap Save, then come back here to send a sign-in email or copy a sign-in link.</p>') +
+      '</div>' +
       '<p class="muted">To put them on hold, set Status to Disabled — they cannot sign in or see data, and history keeps their name. To reset a password, use “Forgot password?” on the login screen, or the sign-in link above.</p>' +
       userDeleteBox(u));
   };
@@ -1515,9 +1521,21 @@
   forms['user-new'] = function (f, d) {
     if (!isAdmin() || needOnline()) return;
     var email = String(d.email || '').trim().toLowerCase(), name = str(d.name), role = d.role === 'admin' ? 'admin' : 'employee';
-    if (!name || !email) { flash('err', 'Name and email are required.'); return render(); }
+    if (!name) { flash('err', 'A name is required.'); return render(); }
+    if (d.password && !email) { flash('err', 'Add an email to set a temporary password, or leave the password blank and add the email later.'); return render(); }
     if (d.password && d.password.length < 8) { flash('err', 'The temporary password must be 8+ characters.'); return render(); }
-    if (DB.users.some(function (u) { return String(u.email).toLowerCase() === email; })) { flash('err', 'That email already has an account.'); return render(); }
+    if (email && DB.users.some(function (u) { return u.email && String(u.email).toLowerCase() === email; })) { flash('err', 'That email already has an account.'); return render(); }
+    if (!email) {
+      return sb.rpc('admin_create_worker', { p_full_name: name, p_role: role }).then(function (r) {
+        if (r.error) throw r.error;
+        var row = r.data;
+        flash('ok', 'Added ' + name + ' without a login. Open Edit to add their email, then tap Send sign-in email.');
+        return (row ? S.saveLocal('profiles', row) : Promise.resolve()).then(function () {
+          if (row && row.id) go('#/user/' + row.id);
+          else return S.sync().then(render);
+        });
+      }).catch(function (e) { flash('err', 'Could not add the employee: ' + errText(e)); render(); });
+    }
     sb.from('invites').upsert({ email: email, full_name: name, role: role, invited_by: user.id }).then(function (r) {
       if (r.error) throw r.error;
       if (!d.password) {
@@ -1538,7 +1556,9 @@
   forms['user-edit'] = function (f, d) {
     if (!isAdmin() || needOnline()) return; var id = f.dataset.id;
     var role = d.role === 'admin' ? 'admin' : 'employee', active = d.active !== '0';
-    sb.from('profiles').update({ full_name: str(d.name), role: role, active: active, updated_at: new Date().toISOString() }).eq('id', id).select().then(function (r) {
+    var email = String(d.email || '').trim().toLowerCase();
+    if (email && DB.users.some(function (u) { return u.id !== id && u.email && String(u.email).toLowerCase() === email; })) { flash('err', 'That email already has an account.'); return render(); }
+    sb.from('profiles').update({ full_name: str(d.name), email: email || null, role: role, active: active, updated_at: new Date().toISOString() }).eq('id', id).select().then(function (r) {
       if (r.error) { flash('err', /last active admin/i.test(r.error.message) ? 'You cannot remove the last active admin.' : r.error.message); return render(); }
       if (!r.data || !r.data.length) { flash('err', 'Not saved (no permission?).'); return render(); }
       return S.saveLocal('profiles', r.data[0]).then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); });
@@ -1647,7 +1667,7 @@
 
   acts['resend-invite'] = function (el) {
     if (!isAdmin() || needOnline()) return;
-    callInvite('resend', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role }).then(function (data) {
+    callInvite('resend', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role, profile_id: el.dataset.profileId }).then(function (data) {
       showInviteResult(data, el.dataset.email); loadInvites(); render();
     }).catch(function (e) { flash('err', 'Could not send the invite: ' + errText(e)); render(); });
   };
@@ -1656,7 +1676,7 @@
     if (lastInvite && lastInvite.link && (!el.dataset.email || String(el.dataset.email).toLowerCase() === String(lastInvite.email).toLowerCase())) return copyInviteLink(lastInvite.link);
     if (!isAdmin() || needOnline()) return;
     if (!el.dataset.email) { flash('err', 'No sign-in link to copy.'); return render(); }
-    callInvite('link', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role }).then(function (data) {
+    callInvite('link', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role, profile_id: el.dataset.profileId }).then(function (data) {
       if (data && data.link) { lastInvite = { email: data.email || el.dataset.email, link: data.link }; copyInviteLink(data.link); }
       else flash('err', (data && data.error) || 'Could not create a sign-in link.');
       loadInvites(); render();

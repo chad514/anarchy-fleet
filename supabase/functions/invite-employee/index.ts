@@ -128,12 +128,25 @@ Deno.serve(async (req: Request) => {
   const role = body.role === "admin" ? "admin" : "employee";
   const redirect = redirectTo(body);
   const sendMail = action !== "link";
+  const profileId = String(body.profile_id || "").trim();
 
-  // Upsert the pre-approval row first so the new-user trigger can apply name/role.
+  let targetProfile: { id: string; email: string | null; full_name: string | null; role: string } | null = null;
+  if (profileId) {
+    const { data, error } = await admin.from("profiles").select("id, email, full_name, role").eq("id", profileId).maybeSingle();
+    if (error) return json(req, 500, { ok: false, error: "Could not load that employee." });
+    if (!data) return json(req, 404, { ok: false, error: "That employee was not found." });
+    targetProfile = data;
+  }
+  if (!targetProfile) {
+    const { data } = await admin.from("profiles").select("id, email, full_name, role").eq("email", email).eq("deleted", false).maybeSingle();
+    if (data) targetProfile = data;
+  }
+
+  // Upsert the pre-approval row so a brand-new invite still activates on first sign-up.
   const { error: invErr } = await admin.from("invites").upsert({
     email,
-    full_name: fullName || null,
-    role,
+    full_name: fullName || targetProfile?.full_name || null,
+    role: role || targetProfile?.role || "employee",
     invited_by: userData.user.id,
   });
   if (invErr) return json(req, 400, { ok: false, error: invErr.message });
@@ -141,6 +154,37 @@ Deno.serve(async (req: Request) => {
   let existing = null;
   try { existing = await findUserByEmail(admin, email); } catch (e) {
     return json(req, 500, { ok: false, error: mailHint(e).message, code: mailHint(e).code });
+  }
+
+  // Link a worker who was added before their email was known: attach this
+  // email to their existing auth row (same profile id) instead of inviting
+  // a second account. Does not send mail by itself.
+  if (!existing && targetProfile) {
+    try {
+      const got = await admin.auth.admin.getUserById(targetProfile.id);
+      existing = got.data?.user || null;
+    } catch {
+      existing = null;
+    }
+    if (!existing) {
+      const created = await admin.auth.admin.createUser({
+        id: targetProfile.id,
+        email,
+        email_confirm: true,
+        user_metadata: { full_name: fullName || targetProfile.full_name || "" },
+      });
+      if (created.error) return json(req, 400, { ok: false, error: created.error.message });
+      existing = created.data?.user || null;
+    } else if (normalizeEmail(existing.email) !== email) {
+      const upd = await admin.auth.admin.updateUserById(targetProfile.id, {
+        email,
+        email_confirm: true,
+        user_metadata: { full_name: fullName || targetProfile.full_name || "" },
+      });
+      if (upd.error) return json(req, 400, { ok: false, error: upd.error.message });
+      existing = upd.data?.user || existing;
+    }
+    await admin.from("profiles").update({ email, updated_at: new Date().toISOString() }).eq("id", targetProfile.id);
   }
 
   let emailed = false;
