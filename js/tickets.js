@@ -286,8 +286,11 @@
 
     // ---------- filtering + totals ----------
     function readFilter(q) {
-      var m = q.month === 'all' || /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0();
-      return { month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '' };
+      var view = q.view === 'month' ? 'month' : 'all';
+      var m;
+      if (view === 'month') m = q.month === 'all' || /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0();
+      else m = (q.month === 'all' || !q.month) ? 'all' : (/^\d{4}-\d{2}$/.test(q.month) ? q.month : 'all');
+      return { view: view, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim() };
     }
     function applyFilter(f) {
       return sortT(all().filter(function (t) {
@@ -296,6 +299,10 @@
         if (f.driver && t.driver_id !== f.driver) return false;
         if (f.customer && (t.customer || '').toLowerCase() !== f.customer.toLowerCase()) return false;
         if (f.status && t.status !== f.status) return false;
+        if (f.q) {
+          var n = f.q.toLowerCase();
+          if (((t.customer || '') + ' ' + (t.ticket_number || '')).toLowerCase().indexOf(n) < 0) return false;
+        }
         return true;
       }));
     }
@@ -327,8 +334,26 @@
     function datalist(id, values) { return '<datalist id="' + id + '">' + values.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>'; }
     function qs(f, over) {
       var o = Object.assign({}, f, over || {});
-      var s = ['month', 'unit', 'driver', 'customer', 'status'].filter(function (k) { return o[k]; }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
+      var s = ['month', 'unit', 'driver', 'customer', 'status', 'q', 'view'].filter(function (k) {
+        if (k === 'view' && (!o.view || o.view === 'all')) return false;
+        return !!o[k];
+      }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
       return '#/loads' + (s ? '?' + s : '');
+    }
+    function listReturn(t) {
+      var h = C.parentHash && C.parentHash('#/load/' + ((t && t.id) || 'new'));
+      return (h && String(h).indexOf('#/loads') === 0) ? h : '#/loads';
+    }
+    function qtyText(t) {
+      var bits = [];
+      if (+t.volume_m3) bits.push(n2(t.volume_m3) + ' m³');
+      if (+t.hours) bits.push(n2(t.hours) + ' h');
+      return bits.join(' · ') || '—';
+    }
+    function viewTabs(f) {
+      var allH = qs(Object.assign({}, f, { view: 'all' })), monH = qs(Object.assign({}, f, { view: 'month', month: f.month === 'all' ? month0() : f.month }));
+      return '<div class="lt-views" id="lt-views" role="tablist"><a class="btn sm' + (f.view === 'all' ? '' : ' sec') + '" href="' + allH + '" id="lt-view-all" role="tab" aria-selected="' + (f.view === 'all' ? 'true' : 'false') + '">Overview</a>' +
+        '<a class="btn sm' + (f.view === 'month' ? '' : ' sec') + '" href="' + monH + '" id="lt-view-month" role="tab" aria-selected="' + (f.view === 'month' ? 'true' : 'false') + '">By month / unit</a></div>';
     }
     function totTable(title, rows, id, link) {
       var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
@@ -340,46 +365,66 @@
 
     // ---------- list page ----------
     function pageList(q) {
-      var f = readFilter(q), A = admin(), list = applyFilter(f), tot = sum(list);
+      var f = readFilter(q), A = admin(), list = applyFilter(f), tot = sum(list), monthView = f.view === 'month';
       var unitOpts = [['', 'All units']].concat(liveUnits().map(function (u) { return [u.id, u.unit_number + ' (' + u.type + ')']; }));
       var drivers = {}; all().forEach(function (t) { drivers[t.driver_id] = 1; });
       S().list('profiles').forEach(function (p) { if (p.active) drivers[p.id] = 1; });
       var driverOpts = [['', 'All drivers']].concat(Object.keys(drivers).map(function (id) { return [id, driverLabel(id)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }));
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
-      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? 'All units and drivers' : 'My loads') + '</div><h1>Load tickets <span class="muted">' + esc(monthLabel(f.month)) + '</span></h1></div>' +
+      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? 'All units and drivers' : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
         '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
         '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button></div></div>';
-      var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter">' +
+      var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter"><input type="hidden" name="view" value="' + (monthView ? 'month' : 'all') + '">' +
         '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, -1) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
         C.field('Month', 'month', f.month === 'all' ? '' : f.month, { type: 'month', extra: 'data-lt-auto' }) +
         '<a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, 1) }) + '" id="lt-next" aria-label="Next month">›</a>' +
         '<a class="btn sm ' + (f.month === 'all' ? '' : 'sec') + '" href="' + qs(f, { month: 'all' }) + '" id="lt-allmonths">All months</a></div>' +
         C.select('Unit', 'unit', unitOpts, f.unit).replace('<select', '<select data-lt-auto') +
-        (A ? C.select('Driver', 'driver', driverOpts, f.driver).replace('<select', '<select data-lt-auto') : '') +
-        C.select('Customer', 'customer', custOpts, f.customer).replace('<select', '<select data-lt-auto') +
+        (monthView && A ? C.select('Driver', 'driver', driverOpts, f.driver).replace('<select', '<select data-lt-auto') : '') +
+        (monthView ? C.select('Customer', 'customer', custOpts, f.customer).replace('<select', '<select data-lt-auto') : '') +
         C.select('Status', 'status', [['', 'Any status'], ['submitted', 'Submitted'], ['approved', 'Approved']], f.status).replace('<select', '<select data-lt-auto') +
-        '<noscript><button class="btn sm">Filter</button></noscript>' + ((f.unit || f.driver || f.customer || f.status) ? '<a class="btn sm sec" href="' + qs({ month: f.month }) + '">Clear filters</a>' : '') + '</form>';
+        C.field('Search', 'q', f.q, { placeholder: 'Customer or ticket #', extra: 'id="lt-search"' }) +
+        '<button class="btn sm" id="lt-filter-go">Filter</button>' + ((f.unit || f.driver || f.customer || f.status || f.q || (f.month !== 'all' && !monthView)) ? '<a class="btn sm sec" href="' + qs({ view: f.view, month: monthView ? f.month : 'all' }) + '">Clear filters</a>' : '') + '</form>';
       var stats = '<div class="stats lt-stats" id="lt-stats"><div class="stat s-units">' + icon('fileText', 'stat-ic') + '<b>' + tot.n + '</b>Tickets</div>' +
         '<div class="stat s-comp">' + icon('flask', 'stat-ic') + '<b>' + n2(tot.m3) + '</b>m³ hauled</div><div class="stat s-mine">' + icon('clock', 'stat-ic') + '<b>' + n2(tot.hours) + '</b>Hours</div>' +
-        '<div class="stat s-window2">' + icon('stop', 'stat-ic') + '<b>' + n2(tot.wait) + '</b>Wait hours</div><div class="stat s-ca">' + icon('wrench', 'stat-ic') + '<b>' + tot.chain + '</b>Chain-ups</div>' +
+        (monthView ? '<div class="stat s-window2">' + icon('stop', 'stat-ic') + '<b>' + n2(tot.wait) + '</b>Wait hours</div><div class="stat s-ca">' + icon('wrench', 'stat-ic') + '<b>' + tot.chain + '</b>Chain-ups</div>' : '') +
         (A ? '<div class="stat s-loads" id="lt-amount">' + icon('chart', 'stat-ic') + '<b>' + money(tot.amt) + '</b>Billed</div>' : '') + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
-      var totals = '<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(list), 'lt-by-unit', unitLink) +
-        (A ? totTable('By driver', byDriver(list), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(list), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(list), 'lt-by-lane') + totTable('By axles', byAxles(list), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(list), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>';
-      var table = '<h2>Tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
-        '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
-        (list.length ? list.map(function (t) {
-          return '<tr data-lt="' + t.id + '"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
-            (A ? '<td>' + esc(driverLabel(t.driver_id)) + '</td>' : '') +
-            '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
-            '<td class="hide-sm">' + esc(t.customer || '') + (t.po_afe ? '<div class="muted">' + esc(t.po_afe) + '</div>' : '') + '</td>' +
-            '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td><td class="hide-sm hide-md">' + esc(t.product || '') + '</td>' +
-            '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
-            (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
-        }).join('') : '<tr><td colspan="' + (A ? 12 : 10) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
-        '<p class="muted">Volumes are in cubic metres (m³). Export gives every ticket in this filter with all fields, plus a Totals sheet' + (A ? ' (by month, unit, driver and customer, with dollar amounts).' : ' (by month, unit and customer).') + '</p>';
-      C.layout('Load tickets', (skippedBanner() || '') + head + filt + stats + totals + table);
+      var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(list), 'lt-by-unit', unitLink) +
+        (A ? totTable('By driver', byDriver(list), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(list), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(list), 'lt-by-lane') + totTable('By axles', byAxles(list), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(list), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
+      var table;
+      if (monthView) {
+        table = '<h2>Tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
+          '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num hide-sm">Axles</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
+          (list.length ? list.map(function (t) {
+            return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
+              (A ? '<td>' + esc(driverLabel(t.driver_id)) + '</td>' : '') +
+              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
+              '<td class="hide-sm">' + esc(t.customer || '') + (t.po_afe ? '<div class="muted">' + esc(t.po_afe) + '</div>' : '') + '</td>' +
+              '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td><td class="hide-sm hide-md">' + esc(t.product || '') + '</td>' +
+              '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
+              '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
+              (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
+          }).join('') : '<tr><td colspan="' + (A ? 13 : 11) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
+          '<p class="muted">Volumes are in cubic metres (m³). Export gives every ticket in this filter with all fields, plus a Totals sheet' + (A ? ' (by month, unit, driver and customer, with dollar amounts).' : ' (by month, unit and customer).') + '</p>';
+      } else {
+        table = '<h2>All tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
+          '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th><th>Unit</th>' + (A ? '<th>Driver</th>' : '') + '<th>Customer</th><th class="hide-sm">From → To</th><th class="num hide-sm">Axles</th><th>m³ / hours</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
+          (list.length ? list.map(function (t) {
+            return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
+              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
+              (A ? '<td>' + esc(driverLabel(t.driver_id)) + '</td>' : '') +
+              '<td>' + esc(t.customer || '') + '</td>' +
+              '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td>' +
+              '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
+              '<td>' + esc(qtyText(t)) + '</td>' +
+              (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
+              '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
+          }).join('') : '<tr><td colspan="' + (A ? 10 : 8) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
+          '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', newest first. Export uses the filters on this screen.</p>';
+      }
+      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + stats + totals + table);
     }
 
     // ---------- add / edit form ----------
@@ -407,7 +452,7 @@
       var drivers = S().list('profiles').filter(function (p) { return p.active || p.id === t.driver_id; }).map(function (p) { return [p.id, p.full_name || p.email]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); });
       var keepHtml = DRAFT.keep.length ? '<div class="muted" style="margin-top:.4rem">Photos on file (untick to remove):</div><div class="lt-photos">' + DRAFT.keep.map(function (p, n) {
         return '<label class="check"><input type="checkbox" name="lt_keep_' + n + '" data-lt-keep="' + n + '" checked> ' + C.photoTag(p) + '</label>'; }).join('') + '</div>' : '';
-      C.layout(title, '<div class="page-head"><div><div class="eyebrow"><a href="#/loads?month=' + String(t.ticket_date).slice(0, 7) + '">Load tickets</a></div><h1>' + esc(title) + '</h1></div>' + (t.id ? '<div>' + statusPill(t) + ' ' + syncTag(t) + '</div>' : '') + '</div>' +
+      C.layout(title, '<div class="page-head"><div><div class="eyebrow"><a href="' + listReturn(t) + '">Load tickets</a></div><h1>' + esc(title) + '</h1></div>' + (t.id ? '<div>' + statusPill(t) + ' ' + syncTag(t) + '</div>' : '') + '</div>' +
         '<form data-form="lt" data-id="' + (t.id || '') + '" class="card" id="lt-form"><input type="hidden" name="again" value="">' +
         '<div class="grid">' +
         C.field('Date *', 'ticket_date', t.ticket_date || C.today(), { type: 'date', required: true }) +
@@ -483,7 +528,7 @@
     }
     function pageView(t) {
       var row = function (l, v) { return v === '' || v == null ? '' : '<tr><th>' + esc(l) + '</th><td>' + esc(v) + '</td></tr>'; };
-      C.layout('Load ticket', '<div class="page-head"><div><div class="eyebrow"><a href="#/loads?month=' + String(t.ticket_date).slice(0, 7) + '">Load tickets</a></div><h1>Load ticket ' + esc(t.ticket_number || t.ticket_date) + '</h1></div><div>' + statusPill(t) + '</div></div>' +
+      C.layout('Load ticket', '<div class="page-head"><div><div class="eyebrow"><a href="' + listReturn(t) + '">Load tickets</a></div><h1>Load ticket ' + esc(t.ticket_number || t.ticket_date) + '</h1></div><div>' + statusPill(t) + '</div></div>' +
         '<div class="flash ok" id="lt-locked">Approved by the office' + (t.approved_by ? ' (' + esc(C.driverName(t.approved_by)) + ')' : '') + ' — this ticket is locked. Ask the office if something needs changing.</div>' +
         '<div class="card table-wrap"><table class="tbl lt-kv">' + row('Date', t.ticket_date) + row('Ticket #', t.ticket_number) + row('Truck', unitLabel(t.unit_id)) + row('Trailer', unitLabel(t.trailer_id)) + row('Customer', t.customer) + row('PO / AFE', t.po_afe) +
         row('From', t.from_location) + row('To', t.to_location) + row('Product', t.product) + row('Volume (m³)', n2(t.volume_m3)) + row('Axles', t.axles != null ? t.axles + ' axles' : '') + row('Hours', n2(t.hours)) + row('Wait hours', n2(t.wait_hours)) + row('Chain-ups', t.chain_ups ? t.chain_ups : '') + row('Notes', t.notes) + '</table>' +
@@ -614,11 +659,11 @@
       DRAFT = null;
       if (C.clearDraft) C.clearDraft(location.hash);
       C.setDirty(false);
-      if (isNew) { C.flash('ok', 'Ticket discarded.'); C.go('#/loads?month=' + (f.elements.ticket_date && C.dt(f.elements.ticket_date.value) || month0())); }
+      if (isNew) { C.flash('ok', 'Ticket discarded.'); C.go(listReturn()); }
       else { C.flash('ok', 'Changes discarded.'); C.render(); }
     };
 
-    C.forms['lt-filter'] = function (f, d) { C.go(qs({ month: d.month || month0(), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status })); };
+    C.forms['lt-filter'] = function (f, d) { var view = d.view === 'month' ? 'month' : 'all'; C.go(qs({ view: view, month: d.month || (view === 'month' ? month0() : 'all'), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q })); };
     C.forms.lt = function (f, d) {
       var A = admin(), uid = me().id, id = f.dataset.id || null, old = id ? S().get('load_tickets', id) : null, again = d.again === '1';
       f.elements.again.value = '';
@@ -669,7 +714,7 @@
       }).then(function (row) {
         DRAFT = null;
         C.flash('ok', 'Ticket saved' + (row.ticket_number ? ' (# ' + row.ticket_number + ')' : '') + '.');
-        C.go(again ? '#/load/new?copy=' + row.id : '#/loads?month=' + row.ticket_date.slice(0, 7));
+        C.go(again ? '#/load/new?copy=' + row.id : listReturn(row));
       }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
     };
     // when a ticket is approved, copy the rates it is charged at onto it (later rate changes then leave it alone)
@@ -733,7 +778,7 @@
       var files = (t.photo_paths || []).slice();
       S().remove('load_tickets', t.id).then(function () { return S().remove('load_ticket_rates', t.id).catch(function () { }); }).then(function () {
         return (S().removeFiles ? S().removeFiles(files) : Promise.resolve());
-      }).then(function () { DRAFT = null; C.flash('ok', 'Ticket deleted.'); C.go('#/loads?month=' + String(t.ticket_date).slice(0, 7)); });
+      }).then(function () { DRAFT = null; C.flash('ok', 'Ticket deleted.'); C.go(listReturn(t)); });
     };
 
     // ---------- customer rates (admin) ----------
@@ -1201,7 +1246,7 @@
       // totals sheet
       var desc = ['Month: ' + monthLabel(f.month)];
       if (f.unit) desc.push('Unit: ' + unitLabel(f.unit)); if (f.driver) desc.push('Driver: ' + driverLabel(f.driver));
-      if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status);
+      if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status); if (f.q) desc.push('Search: ' + f.q);
       if (!A) desc.push('Driver: ' + me().name);
       var T = [[(C.DB.settings.company_name || 'Fleet') + ' — load ticket totals'], [desc.join(' · ')], ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name], []], moneyRows = [];
       var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.af), r2(x.ao), r2(x.amt)]); return l; };
@@ -1223,6 +1268,7 @@
       if (f.customer) bits.push(f.customer);
       return bits.join('-').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(0, 120) + '.xlsx';
     }
+    C.acts['lt-open'] = function (el) { var id = el.getAttribute('data-lt'); if (id) C.go('#/load/' + id); };
     C.acts['lt-export'] = function () {
       var f = readFilter(C.parseHash().q), list = applyFilter(f);
       if (!list.length) return C.toast('No tickets in this filter to export.');
@@ -1235,7 +1281,7 @@
 
     // ---------- tiles for home / dashboard ----------
     function monthSum(uid) { var m = month0(); return sum(all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); })); }
-    function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
+    function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?view=month" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
     function driverCard() {
       var s = monthSum(me().id);
       return '<div class="card lt-mine" id="lt-mine"><div class="card-h"><b>' + icon('fileText') + ' My loads — ' + esc(monthLabel(month0())) + '</b><a href="#/loads">All my tickets →</a></div>' +
