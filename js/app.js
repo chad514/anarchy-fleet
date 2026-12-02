@@ -45,6 +45,14 @@
   function daysBetween(a, b) { return Math.round((Date.parse(b) - Date.parse(a)) / 864e5); }
   function km(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA') + ' km'; }
   function cad(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
+  function logCost(id) { var c = S.get('maintenance_log_costs', id); return c && !c.deleted ? c.cost : null; }
+  function saveLogCost(logId, cost) {
+    if (cost == null || cost === '') {
+      var cur = S.get('maintenance_log_costs', logId);
+      return cur && !cur.deleted ? S.remove('maintenance_log_costs', logId) : Promise.resolve();
+    }
+    return S.save('maintenance_log_costs', { id: logId, cost: Number(cost) });
+  }
   function int(v) { if (v == null || String(v).trim() === '') return null; var n = parseInt(String(v).replace(/[ ,]/g, ''), 10); return isNaN(n) ? null : n; }
   function num(v) { if (v == null || String(v).trim() === '') return null; var n = parseFloat(String(v).replace(/[ ,$]/g, '')); return isNaN(n) ? null : n; }
   function str(v) { if (v == null) return null; var s = String(v).trim(); return s === '' ? null : s; }
@@ -536,7 +544,7 @@
     var w = windows(), items = reminders(u.id), admin = isAdmin(), showPay = adminView();
     var scheds = DB.schedules.filter(function (s) { return s.unit_id === u.id; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
     var logs = DB.logs.filter(function (l) { return l.unit_id === u.id; }).sort(function (a, b) { return b.date.localeCompare(a.date) || String(b.created_at).localeCompare(String(a.created_at)); });
-    var total = logs.reduce(function (s, l) { return s + (Number(l.cost) || 0); }, 0);
+    var total = logs.reduce(function (s, l) { return s + (Number(logCost(l.id)) || 0); }, 0);
     var schedForm = function (s, act) {
       s = s || {};
       return '<form data-form="schedule" data-unit="' + u.id + '" data-id="' + (s.id || '') + '" class="grid" style="margin-top:.5rem">' + field('Service name *', 'name', s.name, { required: true, placeholder: 'e.g. Oil change, PM-A, PM-B' }) +
@@ -577,7 +585,7 @@
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
           return '<a class="btn sm sec" data-file-link="' + esc(p) + '">📄 ' + (l.file_paths.length > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') + '</a>';
         }).join(' ') + '</div>' : '';
-        return '<tr data-log="' + l.id + '"><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(l.work_done) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(l.cost) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
+        return '<tr data-log="' + l.id + '"><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(l.work_done) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="' + (5 + (showPay ? 1 : 0) + (admin ? 1 : 0)) + '" class="muted">No entries yet.</td></tr>') + '</tbody></table></div>');
   };
@@ -1480,10 +1488,11 @@
     if (!date || !work) { flash('err', 'Date and work done are required.'); return render(); }
     var odo = int(d.odometer), sc = d.schedule_id ? S.get('maintenance_schedules', d.schedule_id) : null;
     if (sc && sc.unit_id !== u.id) sc = null;
-    var row = { unit_id: u.id, schedule_id: sc ? sc.id : null, entry_type: ['maintenance', 'inspection', 'note'].indexOf(d.entry_type) >= 0 ? d.entry_type : 'maintenance', date: date, odometer: odo, work_done: work, cost: adminView() ? num(d.cost) : null, shop: str(d.shop), created_by: user.id, created_by_name: user.name };
+    var row = { unit_id: u.id, schedule_id: sc ? sc.id : null, entry_type: ['maintenance', 'inspection', 'note'].indexOf(d.entry_type) >= 0 ? d.entry_type : 'maintenance', date: date, odometer: odo, work_done: work, shop: str(d.shop), created_by: user.id, created_by_name: user.name };
     // employees may only ADD entries (insert); the server then moves the schedule's "last done" and the odometer.
-    S.save('maintenance_logs', row, isAdmin() ? 'upsert' : 'insert').then(function () {
+    S.save('maintenance_logs', row, isAdmin() ? 'upsert' : 'insert').then(function (saved) {
       var jobs = [];
+      if (adminView()) jobs.push(saveLogCost(saved.id, num(d.cost)));
       // show the same effect right away on this device
       if (sc && (!sc.last_done_date || date >= sc.last_done_date)) {
         var ns = Object.assign({}, sc, { last_done_date: date }); if (odo != null && (sc.last_done_km == null || odo >= sc.last_done_km)) ns.last_done_km = odo; jobs.push(S.saveLocal('maintenance_schedules', ns));
@@ -1657,7 +1666,7 @@
     deleteUnitLocal(u).then(function () { flash('ok', 'Unit deleted.'); go('#/units'); });
   };
   acts['delete-schedule'] = function (el) { if (!isAdmin() || !confirm('Delete this schedule?')) return; S.remove('maintenance_schedules', el.dataset.id).then(function () { flash('ok', 'Schedule deleted.'); render(); }); };
-  acts['delete-log'] = function (el) { if (!isAdmin() || !confirm('Delete this entry?')) return; S.remove('maintenance_logs', el.dataset.id).then(function () { flash('ok', 'Entry deleted.'); render(); }); };
+  acts['delete-log'] = function (el) { if (!isAdmin() || !confirm('Delete this entry?')) return; var id = el.dataset.id; S.remove('maintenance_logs', id).then(function () { return S.get('maintenance_log_costs', id) ? S.remove('maintenance_log_costs', id) : Promise.resolve(); }).then(function () { flash('ok', 'Entry deleted.'); render(); }); };
   acts['delete-inspection'] = function (el) {
     var i = S.get('inspections', el.dataset.id); if (!i) return;
     if (!(isAdmin() || (user && i.driver_id === user.id))) return toast('You can only delete your own inspections.');
@@ -1721,11 +1730,11 @@
               return Promise.all([
                 S.save('maintenance_schedules', { unit_id: u.id, name: 'PM-A service', interval_km: 40000, interval_days: 180, last_done_date: d(u.unit_number === 'EX-102' ? -200 : -150), last_done_km: u.odometer - 30000, notes: 'EXAMPLE — grease, filters, brake check', created_by: me }),
                 S.save('maintenance_schedules', { unit_id: u.id, name: 'PM-B service', interval_km: 120000, interval_days: 365, last_done_date: d(-300), last_done_km: u.odometer - 90000, notes: 'EXAMPLE — full inspection, fluids', created_by: me }),
-                S.save('maintenance_logs', { unit_id: u.id, schedule_id: oil.id, entry_type: 'maintenance', date: d(-60), odometer: oilKm, work_done: 'EXAMPLE: Oil & filter change, 15W-40', cost: 485.5, shop: 'Example Truck Service, Edmonton AB', created_by: me })]);
+                S.save('maintenance_logs', { unit_id: u.id, schedule_id: oil.id, entry_type: 'maintenance', date: d(-60), odometer: oilKm, work_done: 'EXAMPLE: Oil & filter change, 15W-40', shop: 'Example Truck Service, Edmonton AB', created_by: me }).then(function (l) { return saveLogCost(l.id, 485.5); })]);
             });
           }
           return Promise.all([S.save('maintenance_schedules', { unit_id: u.id, name: 'Trailer PM / brake inspection', interval_km: null, interval_days: 90, last_done_date: d(u.unit_number === 'EX-T201' ? -80 : -20), last_done_km: null, notes: 'EXAMPLE schedule', created_by: me }),
-            S.save('maintenance_logs', { unit_id: u.id, schedule_id: null, entry_type: 'inspection', date: d(-20), odometer: null, work_done: 'EXAMPLE: Lights, tires and brakes checked — OK', cost: 0, shop: 'In-house', created_by: me })]);
+            S.save('maintenance_logs', { unit_id: u.id, schedule_id: null, entry_type: 'inspection', date: d(-20), odometer: null, work_done: 'EXAMPLE: Lights, tires and brakes checked — OK', shop: 'In-house', created_by: me })]);
         });
       });
     }, Promise.resolve()).then(function () { flash('ok', 'EXAMPLE data loaded: 3 trucks and 2 trailers.'); go('#/'); });
@@ -1805,8 +1814,8 @@
     if (!when || !note) { flash('err', 'Repair date and what was done are required.'); return render(); }
     var o = Object.assign({}, df, { status: 'repaired', repaired_at: when, repair_note: note, repair_cost: cost, repaired_by: user.id });
     var p = Promise.resolve();
-    if (d.add_log) p = S.save('maintenance_logs', { unit_id: df.unit_id, schedule_id: null, entry_type: 'maintenance', date: when, odometer: null, work_done: 'Defect repaired — ' + df.item_label + ': ' + note + (df.note ? ' (reported: ' + df.note + ')' : ''), cost: cost, shop: str(d.shop), created_by: user.id })
-      .then(function (l) { o.log_id = l.id; });
+    if (d.add_log) p = S.save('maintenance_logs', { unit_id: df.unit_id, schedule_id: null, entry_type: 'maintenance', date: when, odometer: null, work_done: 'Defect repaired — ' + df.item_label + ': ' + note + (df.note ? ' (reported: ' + df.note + ')' : ''), shop: str(d.shop), created_by: user.id })
+      .then(function (l) { o.log_id = l.id; return saveLogCost(l.id, cost); });
     p.then(function () { return S.save('defects', o); }).then(function () {
       flash('ok', 'Defect marked repaired' + (doNotDrive(df.unit_id) ? '.' : ' — ' + unitNo(df.unit_id) + ' has no open major defects.')); go('#/');
     });
