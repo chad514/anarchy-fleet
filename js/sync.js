@@ -239,6 +239,24 @@
     return tx(this.db, table, 'readwrite', function (t) { t.objectStore(table).put(row); });
   };
   SyncStore.prototype.remove = function (table, id) { var r = this.data[table] && this.data[table][id]; if (!r) return Promise.resolve(); return this.save(table, Object.assign({}, r, { deleted: true })); };
+  // drop photos/PDFs that belonged to a just-deleted record (local copy now; storage when online)
+  SyncStore.prototype.removeFiles = function (paths) {
+    var self = this, list = (paths || []).filter(Boolean);
+    if (!list.length) return Promise.resolve();
+    return list.reduce(function (p, path) {
+      return p.then(function () {
+        if (self.urls[path]) { try { URL.revokeObjectURL(self.urls[path]); } catch (e) { } delete self.urls[path]; }
+        delete self.files[path];
+        var local = tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').delete(path); });
+        var remote = Promise.resolve();
+        if (self.client && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          remote = self.client.storage.from(bucketFor(path)).remove([path]).catch(function () { });
+        }
+        return Promise.all([local, remote]);
+      });
+    }, Promise.resolve()).then(function () { self.emit('local'); });
+  };
+
 
   // Wipe everything on this device (used on log out / account switch).
   SyncStore.prototype.clearAll = function () {

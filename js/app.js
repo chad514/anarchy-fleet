@@ -51,7 +51,108 @@
   function toast(msg) { var t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(function () { t.remove(); }, 4000); }
   var flashMsg = null, lastFlash = null;
   function flash(type, msg) { flashMsg = { type: type, msg: msg }; if (type === 'ok') clearDraft(location.hash); }
-  function go(h) { if (location.hash === h) render(); else location.hash = h; }
+
+  // ---- back button + scroll memory (so opening a record does not lose your place in the list) ----
+  var scrollMem = {}, scrollTimer = 0, ignoreHash = false, navReady = false;
+  try { scrollMem = JSON.parse(sessionStorage.getItem('fleet-scroll-mem') || '{}') || {}; } catch (e) { scrollMem = {}; }
+  function normHash(h) {
+    h = String(h == null ? (location.hash || '#/') : h);
+    if (!h || h === '#') h = '#/';
+    if (h.charAt(0) !== '#') h = '#' + h;
+    return h;
+  }
+  function hashPath(h) { return (normHash(h).slice(1).split('?')[0] || '/'); }
+  function isTopScreen(h) {
+    var p = hashPath(h), A = isAdmin();
+    if (p === '/' || p === '/dashboard' || p === '/portal') return true;
+    if (p === '/loads' || p === '/pretrip' || p === '/inspector') return true;
+    if (p === '/units' || p === '/binders' || p === '/compliance') return !!A;
+    if (p === '/flha') return !A;
+    return false;
+  }
+  function parentHash(h) {
+    var p = hashPath(h), m, U = '([0-9a-fA-F-]{36})';
+    function last(prefix) {
+      var keys = Object.keys(scrollMem).filter(function (k) { return hashPath(k) === prefix; })
+        .sort(function (a, b) { return (scrollMem[b].t || 0) - (scrollMem[a].t || 0); });
+      return keys[0] || ('#' + prefix);
+    }
+    if (p === '/load/new' || new RegExp('^/load/' + U + '$').test(p)) return last('/loads');
+    if (/^\/load-(rate|lane|axle)\//.test(p)) return '#/load-rates';
+    if (p === '/load-rates') return '#/';
+    if ((m = p.match(new RegExp('^/unit/' + U + '/edit$')))) return '#/unit/' + m[1];
+    if ((m = p.match(new RegExp('^/unit/' + U + '$')))) return last('/units');
+    if (p === '/units/new' || p === '/units') return p === '/units' ? '#/' : '#/units';
+    if ((m = p.match(new RegExp('^/inspection/' + U + '/print$')))) return '#/inspection/' + m[1];
+    if ((m = p.match(new RegExp('^/inspection/' + U + '$'))) || p === '/inspections') return p === '/inspections' ? '#/' : last('/inspections');
+    if ((m = p.match(new RegExp('^/defect/' + U + '$')))) return '#/inspections?defects=1';
+    if ((m = p.match(new RegExp('^/binder/' + U + '/item/')))) return '#/binder/' + m[1];
+    if ((m = p.match(new RegExp('^/binder/' + U + '$'))) || p === '/binders') return p === '/binders' ? '#/' : '#/binders';
+    if ((m = p.match(new RegExp('^/doc/' + U + '/edit$')))) return '#/doc/' + m[1];
+    if ((m = p.match(new RegExp('^/doc/' + U + '$'))) || p === '/doc/new') return '#/library';
+    if (/^\/bulletin(\/|$)/.test(p)) return p === '/bulletins' ? '#/' : '#/bulletins';
+    if (/^\/meeting(\/|$)/.test(p)) return p === '/meetings' ? '#/' : '#/meetings';
+    if (/^\/flha(\/|$)/.test(p)) return p === '/flha' ? '#/' : '#/flha';
+    if (/^\/incident(\/|$)/.test(p)) return p === '/incidents' ? '#/' : '#/incidents';
+    if (/^\/action(\/|$)/.test(p)) return p === '/actions' ? '#/' : '#/actions';
+    if (p === '/training/record/new' || /^\/course(\/|$)/.test(p)) return '#/training';
+    if (/^\/ticket(\/|$)/.test(p) && p !== '/tickets') return '#/tickets';
+    if ((m = p.match(new RegExp('^/worker/' + U + '/edit$')))) return '#/worker/' + m[1];
+    if ((m = p.match(new RegExp('^/worker/' + U + '$'))) || p === '/workers' || p === '/me') return p.indexOf('/worker/') === 0 ? '#/workers' : '#/';
+    return '#/';
+  }
+  function urlFor(h) { return location.href.replace(/#.*$/, '') + normHash(h); }
+  function saveScroll(h) {
+    h = normHash(h);
+    try {
+      scrollMem[h] = { x: window.scrollX, y: window.scrollY, t: Date.now() };
+      var keys = Object.keys(scrollMem);
+      if (keys.length > 40) keys.sort(function (a, b) { return (scrollMem[a].t || 0) - (scrollMem[b].t || 0); }).slice(0, keys.length - 40).forEach(function (k) { delete scrollMem[k]; });
+      sessionStorage.setItem('fleet-scroll-mem', JSON.stringify(scrollMem));
+    } catch (e) { }
+  }
+  function restoreSavedScroll(h) {
+    var m = scrollMem[normHash(h)];
+    if (!m) return false;
+    window.scrollTo(m.x, m.y);
+    return true;
+  }
+  function headerOffset() { var t = document.querySelector('.topbar'), s = document.getElementById('syncbar'); return (t ? t.getBoundingClientRect().bottom : 0) + (s ? 4 : 0) + 8; }
+  function scrollToForm() {
+    var el = document.querySelector('main form.card, main form, main h1');
+    if (!el) { window.scrollTo(0, 0); return; }
+    var y = el.getBoundingClientRect().top + window.scrollY - headerOffset();
+    window.scrollTo(0, Math.max(0, y));
+  }
+  function afterPaint(fn) { requestAnimationFrame(function () { requestAnimationFrame(fn); }); }
+  function bootHistory() {
+    if (navReady) return;
+    navReady = true;
+    var hash = normHash(location.hash), chain = [], h = hash, guard = 0;
+    while (h && guard++ < 8) { chain.unshift(h); if (isTopScreen(h)) break; var p = parentHash(h); if (!p || p === h) break; h = p; }
+    history.replaceState({ fleet: 1, depth: 0, hash: chain[0] }, '', urlFor(chain[0]));
+    for (var i = 1; i < chain.length; i++) history.pushState({ fleet: 1, depth: i, hash: chain[i] }, '', urlFor(chain[i]));
+  }
+  function goBack() {
+    saveScroll(location.hash);
+    var st = history.state, can = st && st.fleet && (st.depth > 0 || (typeof history.length === 'number' && history.length > 1));
+    if (can && !isTopScreen()) { history.back(); return; }
+    go(parentHash(location.hash) || '#/');
+  }
+  function go(h, replace) {
+    h = normHash(h);
+    saveScroll(location.hash);
+    if (normHash(location.hash) === h) { render(); return; }
+    var depth = (history.state && history.state.depth) || 0;
+    ignoreHash = true;
+    try {
+      if (replace) history.replaceState({ fleet: 1, depth: depth, hash: h }, '', urlFor(h));
+      else history.pushState({ fleet: 1, depth: depth + 1, hash: h }, '', urlFor(h));
+    } catch (e) { location.hash = h; ignoreHash = false; return; }
+    render();
+    setTimeout(function () { ignoreHash = false; }, 0);
+  }
+
   function download(name, content, type) {
     var blob = new Blob([content], { type: type }); var a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
@@ -171,14 +272,13 @@
     var nav = user && !bare ? navHtml() : '';
     document.body.classList.toggle('has-nav', !!nav);
     var i = syncInfo();
-    app.innerHTML = (bare ? '' : '<header class="topbar">' + (user ? '<button class="menu" data-act="menu" aria-label="Menu">' + icon('menu') + '</button>' : '') +
+    app.innerHTML = (bare ? '' : '<header class="topbar">' + (user && !isTopScreen() ? '<button type="button" class="back" data-act="back" id="app-back" aria-label="Back" title="Back">' + icon('chevronLeft') + '</button>' : '') +(user ? '<button class="menu" data-act="menu" aria-label="Menu">' + icon('menu') + '</button>' : '') +
       '<a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
       (user ? '<div class="top-right"><span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
       (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
       '<main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
       (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ')' : '') + '</footer>') +
       (nav ? tabBar() : '');
-    window.scrollTo(0, 0);
     if (S) hydrateFiles();
     if (window.FleetTimer) { FleetTimer.attach(user && !bare ? user.id : null, toast); timerLabels(); }
   }
@@ -665,9 +765,10 @@
     var i = S.get('inspections', id); if (!i) { flash('err', 'Inspection not found on this device.'); return go('#/inspections'); }
     var defs = S.list('defects').filter(function (d) { return d.inspection_id === i.id; });
     var stCls = { ok: 'b-ok', minor: 'b-window1', major: 'b-dnd', na: 'b-unknown' };
+    var canDelInsp = isAdmin() || (user && i.driver_id === user.id);
     layout('Inspection', '<h1>' + esc(KIND_LABEL[i.kind]) + ' inspection <span class="muted">' + esc(unitNo(i.unit_id)) + '</span></h1>' +
       (defs.some(function (d) { return d.severity === 'major' && d.status === 'open'; }) ? '<div class="dnd-msg big">⛔ Major defect — ' + esc(unitNo(defs.filter(function (d) { return d.severity === 'major' && d.status === 'open'; })[0].unit_id)) + ' must not be driven until repaired.</div>' : '') +
-      '<div class="actions"><a class="btn" href="#/inspection/' + i.id + '/print">🖨 Printable / PDF</a><a class="btn sec" href="#/inspections">All inspections</a>' + syncTag(i) + '</div>' +
+      '<div class="actions"><a class="btn" href="#/inspection/' + i.id + '/print">🖨 Printable / PDF</a><a class="btn sec" href="#/inspections">All inspections</a>' + syncTag(i) + (canDelInsp ? '<button type="button" class="btn sec danger" data-act="delete-inspection" data-id="' + i.id + '" id="insp-delete">Delete</button>' : '') + '</div>' +
       '<div class="card"><dl class="kv"><dt>Date / time</dt><dd>' + esc(fmtDT(i.inspected_at)) + '</dd><dt>Driver</dt><dd>' + esc(i.driver_name) + '</dd><dt>Truck / tractor</dt><dd><a href="#/unit/' + i.unit_id + '">' + esc(unitNo(i.unit_id)) + '</a></dd>' +
       '<dt>Trailer(s)</dt><dd>' + (((i.trailer_ids || []).map(unitNo).map(esc).join(', ')) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(i.odometer) || '—') + '</dd>' +
       '<dt>Location</dt><dd>' + esc(i.location || '—') + (i.latitude != null ? ' <span class="muted">(' + Number(i.latitude).toFixed(5) + ', ' + Number(i.longitude).toFixed(5) + ')</span>' : '') + '</dd><dt>Result</dt><dd>' + resultBadge(i.result) + '</dd></dl></div>' +
@@ -1029,7 +1130,20 @@
     lastHash = location.hash;
     pendingData = false; showChip(false);
     if (user) restoreDrafts(same);
-    if (same && !flashedNow) restoreView(v);
+    if (same) {
+      restoreView(v);
+    } else {
+      // do not keep the previous page's scroll for even one frame (that is the jump-to-top / stuck-mid-list bug)
+      if (!restoreSavedScroll(location.hash)) window.scrollTo(0, 0);
+      var placedX = window.scrollX, placedY = window.scrollY;
+      afterPaint(function () {
+        if (normHash(location.hash) !== lastHash) return;
+        // A later scroll (the user, or a same-hash restore) already moved us — don't yank back to 0 / stale memory.
+        if (Math.abs(window.scrollY - placedY) > 2 || Math.abs(window.scrollX - placedX) > 2) return;
+        if (scrollMem[normHash(location.hash)]) { restoreSavedScroll(location.hash); return; }
+        if (!isTopScreen(location.hash)) scrollToForm();
+      });
+    }
     maybeShowUpdate();
   }
   // background data arrived: refresh the page only if it is safe to do so
@@ -1197,6 +1311,7 @@
   acts['full-sync'] = function () { if (needOnline()) return; S.sync({ full: true }).then(function () { flash('ok', 'Everything downloaded again.'); render(); }); };
   acts['clear-rejected'] = function () { S.clearRejected().then(render); };
   acts.menu = function () { document.getElementById('nav').classList.toggle('open'); };
+  acts.back = function () { goBack(); };
   // floating timer (js/timer.js): on/off from the menu and from the ticket form; remembered on this device
   function timerLabel() { return 'Timer: ' + (window.FleetTimer && FleetTimer.isOn() ? 'on' : 'off'); }
   function timerLabels() {
@@ -1228,6 +1343,19 @@
   };
   acts['delete-schedule'] = function (el) { if (!isAdmin() || !confirm('Delete this schedule?')) return; S.remove('maintenance_schedules', el.dataset.id).then(function () { flash('ok', 'Schedule deleted.'); render(); }); };
   acts['delete-log'] = function (el) { if (!isAdmin() || !confirm('Delete this entry?')) return; S.remove('maintenance_logs', el.dataset.id).then(function () { flash('ok', 'Entry deleted.'); render(); }); };
+  acts['delete-inspection'] = function (el) {
+    var i = S.get('inspections', el.dataset.id); if (!i) return;
+    if (!(isAdmin() || (user && i.driver_id === user.id))) return toast('You can only delete your own inspections.');
+    var label = (KIND_LABEL[i.kind] || 'inspection') + (i.unit_id ? ' of ' + unitNo(i.unit_id) : '') + (i.inspected_at ? ' on ' + fmtDT(i.inspected_at) : '');
+    if (!confirm('Delete this ' + label + '?')) return;
+    var files = (i.photo_paths || []).concat(i.signature_path ? [i.signature_path] : []);
+    var defs = S.list('defects').filter(function (d) { return d.inspection_id === i.id; });
+    defs.forEach(function (d) { (d.photo_paths || []).forEach(function (p) { files.push(p); }); });
+    defs.reduce(function (p, d) { return p.then(function () { return S.remove('defects', d.id); }); }, Promise.resolve())
+      .then(function () { return S.remove('inspections', i.id); })
+      .then(function () { return S.removeFiles ? S.removeFiles(files) : Promise.resolve(); })
+      .then(function () { flash('ok', 'Inspection deleted.'); go('#/inspections'); });
+  };
   acts['remove-logo'] = function () { var s = DB.settings; s.logo = 'none'; saveSettings(s, 'Logo hidden.'); };
   acts['default-logo'] = function () { var s = DB.settings; s.logo = ''; saveSettings(s, 'Built-in logo restored.'); };
   acts['csv-units'] = function () {
@@ -1460,7 +1588,24 @@
       var exp = t.form.elements.cvip_expiry; if (exp && (!exp.value || exp.dataset.suggested === exp.value)) { exp.value = addYear(t.value); exp.dataset.suggested = exp.value; }
     }
   });
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', function () {
+    if (ignoreHash) { ignoreHash = false; return; }
+    if (!history.state || !history.state.fleet) {
+      try { history.replaceState({ fleet: 1, depth: ((history.state && history.state.depth) || 0) + 1, hash: location.hash }, '', location.href); } catch (e) { }
+    }
+    render();
+  });
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a) return;
+    var href = a.getAttribute('href');
+    if (!href || href.charAt(0) !== '#' || a.target === '_blank' || a.hasAttribute('download')) return;
+    e.preventDefault();
+    go(href);
+  }, true);
+  window.addEventListener('scroll', function () { clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true });
+
   window.addEventListener('online', function () { updateSyncBar(); if (user) S.sync(); });
   window.addEventListener('offline', function () { if (S) S.setPhase('offline'); });
   document.addEventListener('visibilitychange', function () {
@@ -1496,7 +1641,7 @@
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
-    parseHash: parseHash, setDirty: function (v) { dirty = v; }, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
+    parseHash: parseHash, setDirty: function (v) { dirty = v; }, isDirty: function () { return dirty; }, formDirty: formDirty, clearDraft: clearDraft, goBack: goBack, isTopScreen: isTopScreen, parentHash: parentHash, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
     icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
@@ -1507,6 +1652,7 @@
     else if (what === 'local') { updateSyncBar(); soonSync(); }
     else if (what === 'change') { refreshIdentity(); updateSyncBar(); if (user) safeRender(); }
   });
+  bootHistory();
   S.init().then(function () {
     var id = S.meta.identity;
     // signed in before on this device: open straight away, even with no service

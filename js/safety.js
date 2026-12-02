@@ -379,7 +379,7 @@
         chk('Published (workers can see it)', 'published', d.published) +
         (isNew ? '' : chk('<b>This is a new version</b> — everyone it applies to must sign again (now version ' + ((d.version || 1) + 1) + ')', 'new_version', false)) +
         '<div class="actions"><button>Save</button></div></form>' +
-        (isNew ? '' : '<div class="card"><b>Remove</b><p class="muted">Removes it from the library for everyone. Signatures already collected are kept.</p><button class="danger" data-act="sf-del" data-t="documents" data-id="' + d.id + '" data-back="' + (cat === 'sds' ? '#/sds' : '#/library?cat=' + cat) + '">Remove</button></div>'));
+        (isNew ? '' : '<div class="card"><b>Remove</b><p class="muted">Removes it from the library for everyone. Signatures already collected are kept.</p><button class="danger" data-act="sf-del" data-t="documents" data-id="' + d.id + '" data-name="' + esc(d.title || 'document') + '" data-back="' + (cat === 'sds' ? '#/sds' : '#/library?cat=' + cat) + '">Delete</button></div>'));
       var sel = document.querySelector('[data-form=sf-doc] [name=category]'); if (sel) sel.addEventListener('change', function () { document.querySelector('.sds-only').hidden = sel.value !== 'sds'; });
     };
     forms['sf-doc'] = function (f, dd) {
@@ -398,8 +398,14 @@
         .catch(function (e) { done(); errBox(f, ['Could not save: ' + C.errText(e)]); });
     };
     acts['sf-del'] = function (el) {
-      if (!confirm('Remove this for everyone?')) return;
-      S().remove(el.dataset.t, el.dataset.id).then(function () { C.flash('ok', 'Removed.'); C.go(el.dataset.back || '#/'); });
+      var t = el.dataset.t, id = el.dataset.id, row = t && id ? get(t, id) : null;
+      var label = el.dataset.name || (row && (row.title || row.topic || row.job || row.ticket_type || row.product)) || 'this item';
+      if (!confirm('Delete "' + label + '"?')) return;
+      var files = [];
+      if (row) ['photo_paths', 'attachment_paths', 'file_paths'].forEach(function (k) { (row[k] || []).forEach(function (p) { files.push(p); }); });
+      if (row && row.signature_path) files.push(row.signature_path);
+      if (row && row.attachment_path) files.push(row.attachment_path);
+      S().remove(t, id).then(function () { return S().removeFiles ? S().removeFiles(files) : Promise.resolve(); }).then(function () { C.flash('ok', 'Deleted.'); C.go(el.dataset.back || '#/'); });
     };
 
     // ---------- SDS library (WHMIS 2015) ----------
@@ -470,7 +476,7 @@
         field('Title *', 'title', b.title, { required: true }) + select('Priority', 'priority', [['info', 'Info'], ['important', 'Important'], ['urgent', 'Urgent']], b.priority) + field('Show until (optional)', 'expires_on', b.expires_on, { type: 'date' }) + '</div>' +
         field('Message *', 'body', b.body, { type: 'textarea', required: true }) + '<label>Attachment (photo or PDF, optional)</label>' + fileInput('att', 'doc') +
         chk('Workers must acknowledge it', 'requires_ack', b.requires_ack) + audienceFields(b) + chk('Published', 'published', b.published) + '<div class="actions"><button>Save</button></div></form>' +
-        (isNew ? '' : '<div class="card"><button class="danger" data-act="sf-del" data-t="bulletins" data-id="' + b.id + '" data-back="#/bulletins">Remove bulletin</button></div>'));
+        (isNew ? '' : '<div class="card"><button class="danger" data-act="sf-del" data-t="bulletins" data-id="' + b.id + '" data-name="' + esc(b.title || 'bulletin') + '" data-back="#/bulletins" id="sf-bulletin-delete">Delete</button></div>'));
     };
     forms['sf-bulletin'] = function (f, d) {
       if (!admin()) return;
@@ -553,7 +559,7 @@
         ((m.attachment_paths || []).length ? '<h2>Attachments</h2><div class="actions">' + fileLinks(m.attachment_paths) + '</div>' : '') + '</div>' +
         '<h2>Attendance (' + (m.attendees || []).length + ')</h2><div class="card"><table><tbody>' + (m.attendees || []).map(function (a) { return '<tr><td>' + esc(a.name) + (a.worker_id ? '' : ' <span class="muted">(visitor)</span>') + '</td><td>' + (a.signature_path ? C.photoTag(a.signature_path, 'sig-img sm') : '') + '</td><td class="muted">' + esc(C.fmtDT(a.signed_at)) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
         (canAdd ? '<form data-form="sf-meeting-add" data-id="' + m.id + '">' + attendeeWidget() + '<div class="actions"><button>Save new sign-ins</button></div></form>' : '') +
-        (admin() ? '<div class="actions"><a class="btn sec" href="#/action/new?src=meeting&sid=' + m.id + '">+ Corrective action from this meeting</a><button class="btn sec" onclick="window.print()">🖨 Print</button></div>' : ''));
+        ((admin() || m.created_by === me().id) ? '<div class="actions">' + (admin() ? '<a class="btn sec" href="#/action/new?src=meeting&sid=' + m.id + '">+ Corrective action from this meeting</a><button class="btn sec" onclick="window.print()">🖨 Print</button>' : '') + '<button type="button" class="btn sec danger" data-act="sf-del" data-t="meetings" data-id="' + m.id + '" data-name="' + esc(m.topic || 'meeting') + '" data-back="#/meetings" id="sf-meeting-delete">Delete</button></div>' : ''));
       if (canAdd) initSig('sig-att');
     };
     forms['sf-meeting-add'] = function (f) {
@@ -625,7 +631,8 @@
         '<div><b>Signed:</b> ' + esc(h.signer_name || '') + '<div>' + (h.signature_path ? C.photoTag(h.signature_path, 'sig-img') : '') + '</div></div></div>' +
         (h.status === 'closed' ? '<div class="card"><b>Close-out:</b> ' + esc(h.close_note || '') + '</div>' : (mine || admin()) ? '<form class="card" data-form="sf-flha-close" data-id="' + h.id + '"><h2 style="margin-top:0">Close out (job done)</h2>' +
           field('How did it go? *', 'close_note', '', { type: 'textarea', required: true, placeholder: 'e.g. Job complete, hazards stayed controlled, site left clean, no incidents' }) +
-          '<div class="actions"><button>Close FLHA</button><a class="btn sec" href="#/incident/new">🚨 Report an incident / near miss</a></div></form>' : ''));
+          '<div class="actions"><button>Close FLHA</button><a class="btn sec" href="#/incident/new">🚨 Report an incident / near miss</a></div></form>' : '') +
+        ((mine || admin()) ? '<div class="actions"><button type="button" class="btn sec danger" data-act="sf-del" data-t="hazard_assessments" data-id="' + h.id + '" data-name="' + esc(h.job || 'FLHA') + '" data-back="#/flha" id="sf-flha-delete">Delete</button></div>' : ''));
     };
     forms['sf-flha-close'] = function (f, d) {
       var h = get('hazard_assessments', f.dataset.id); if (!h) return;
@@ -692,7 +699,7 @@
         (i.status !== 'reported' || A ? '<h2>Investigation</h2>' : '') + (A ? investigationForm(i, openCas) : i.status !== 'reported' ? '<div class="card">' + (i.root_cause ? '<b>Root cause:</b> ' + esc(i.root_cause) : 'Being investigated.') + '</div>' : '') +
         (A ? '<h2>Corrective actions (' + cas.length + ')</h2><div class="card" id="incident-actions">' + actionTable(cas) +
           '<form data-form="sf-action" data-src="incident" data-sid="' + i.id + '" data-back="#/incident/' + i.id + '" class="inline-ca"><b>Add a corrective action</b><div class="grid">' + field('What needs to be done? *', 'title', '', { required: true }) +
-          select('Owner', 'owner_id', workerOptions('— choose —'), '') + field('Due date', 'due_date', C.addDays(today(), 14), { type: 'date' }) + select('Priority', 'priority', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], 'medium') + '</div><div class="actions"><button class="sm">Add action</button></div></form></div>' : ''));
+          select('Owner', 'owner_id', workerOptions('— choose —'), '') + field('Due date', 'due_date', C.addDays(today(), 14), { type: 'date' }) + select('Priority', 'priority', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], 'medium') + '</div><div class="actions"><button class="sm">Add action</button></div></form></div>' : '') + ((A || i.reported_by === me().id) ? '<div class="actions"><button type="button" class="btn sec danger" data-act="sf-del" data-t="incidents" data-id="' + i.id + '" data-name="' + esc((INC_TYPES[i.incident_type] || 'Incident') + (i.location ? ' at ' + i.location : '')) + '" data-back="#/incidents" id="sf-incident-delete">Delete</button></div>' : ''));
     };
     function investigationForm(i, openCas) {
       return '<form class="card" data-form="sf-investigate" data-id="' + i.id + '"><div class="grid">' + select('Status', 'status', Object.keys(INC_STATUS).map(function (k) { return [k, INC_STATUS[k]]; }), i.status) +
@@ -761,7 +768,7 @@
         (a.closed_at ? '<dt>Closed</dt><dd>' + esc(C.fmtDT(a.closed_at)) + ' by ' + esc(name(a.closed_by)) + '</dd>' : '') + '</dl>' + (a.description ? '<div class="doc-text">' + nl2br(a.description) + '</div>' : '') + stamp(a.id, 'corrective_actions') + '</div>' +
         ((mine || A) && a.status !== 'closed' ? '<form class="card" data-form="sf-action-update" data-id="' + a.id + '"><h2 style="margin-top:0">Update</h2><div class="grid">' + select('Status', 'status', [['open', 'Open'], ['in_progress', 'In progress'], ['done', 'Done']].concat(A ? [['closed', 'Closed (verified)']] : []), a.status) + '</div>' +
           field('What was done', 'completion_note', a.completion_note, { type: 'textarea' }) + '<div class="actions"><button>Save</button></div></form>' : '') +
-        (A && a.status === 'closed' ? '<div class="actions"><button class="btn sec" data-act="sf-ca-reopen" data-id="' + a.id + '">Reopen</button></div>' : ''));
+        (A && a.status === 'closed' ? '<div class="actions"><button class="btn sec" data-act="sf-ca-reopen" data-id="' + a.id + '">Reopen</button></div>' : '') + (A ? '<div class="actions"><button type="button" class="btn sec danger" data-act="sf-del" data-t="corrective_actions" data-id="' + a.id + '" data-name="' + esc(a.title || 'corrective action') + '" data-back="#/actions" id="sf-action-delete">Delete</button></div>' : ''));
     };
     forms['sf-action-update'] = function (f, d) {
       var a = get('corrective_actions', f.dataset.id); if (!a) return;
@@ -868,7 +875,7 @@
         field('Quiz', 'quiz', isNew ? '' : quizText(c), { type: 'textarea', extra: 'rows="9"', placeholder: 'Q: What must you do before driving a unit with a major defect?\n* Not drive it until it is repaired\n- Drive slowly\n- Report it next week\n\nQ: Next question…' }) +
         '<p class="muted">Write each question on a line starting with <code>Q:</code>, then the answers — mark the right one with <code>*</code> and wrong ones with <code>-</code>. Leave empty for a read-and-complete course. Workers never see which answer is right; the server marks it.</p>' +
         chk('Required training', 'required', c.required) + audienceFields(c) + chk('Published', 'published', c.published) + (isNew ? '' : chk('New version (people need to complete it again)', 'new_version', false)) +
-        '<div class="actions"><button>Save course</button></div></form>' + (isNew ? '' : '<div class="card"><button class="danger" data-act="sf-del" data-t="courses" data-id="' + c.id + '" data-back="#/training">Remove course</button></div>'));
+        '<div class="actions"><button>Save course</button></div></form>' + (isNew ? '' : '<div class="card"><button class="danger" data-act="sf-del" data-t="courses" data-id="' + c.id + '" data-name="' + esc(c.title || 'course') + '" data-back="#/training" id="sf-course-delete">Delete</button></div>'));
     };
     forms['sf-course'] = function (f, d) {
       if (!admin()) return;
@@ -947,7 +954,7 @@
         '<label>Expires on <span class="hint exp-hint"></span><input type="date" name="expires_on" value="' + esc(t.expires_on || '') + '"></label></div>' +
         '<label>Photos of the card (front and back)</label>' + fileInput('card', 'photo', '📷 Add photo of card') + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
         (A ? chk('Verified — I checked the original card / certificate', 'verified', t.verified) : (t.verified ? '<p class="muted">Verified by an admin. Changing it sends it back for checking.</p>' : '')) +
-        '<div class="actions"><button>Save ticket</button></div></form>' + (!isNew && A ? '<div class="card"><button class="danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-back="#/tickets">Remove ticket</button></div>' : ''));
+        '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(t.ticket_type === 'Other' ? (t.title || 'ticket') : t.ticket_type) + '" data-back="#/tickets" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');
     };
     forms['sf-ticket'] = function (f, d) {
       var old = f.dataset.id ? get('tickets', f.dataset.id) : null, A = admin(), wid = A ? d.worker_id : me().id, errs = [];

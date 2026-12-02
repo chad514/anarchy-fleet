@@ -291,7 +291,7 @@
           '<label class="confirm"><input type="checkbox" name="in_vehicle"' + (r.in_vehicle ? ' checked' : '') + '><span>The paper copy is in the unit\'s binder</span></label>' +
           C.field('Notes', 'notes', r.notes || '', { type: 'textarea' }) +
           (A ? '<label class="confirm"><input type="checkbox" name="na"' + (r.na ? ' checked' : '') + '><span>Not needed for this unit (N/A)</span></label>' : '') +
-          '<div class="actions"><button>Save</button><a class="btn sec" href="#/binder/' + u.id + '">Cancel</a>' + (A && it.hose && s.row ? '<button type="button" class="btn sec danger" data-act="bd-hose-remove" data-unit="' + u.id + '" data-key="' + it.key + '">Remove hose</button>' : '') + '<span class="muted">Works offline — uploads when you have service.</span></div></form>' : ''));
+          '<div class="actions"><button>Save</button><a class="btn sec" href="#/binder/' + u.id + '">Cancel</a>' + (A && s.row ? '<button type="button" class="btn sec danger" data-act="bd-item-delete" id="bd-delete" data-unit="' + u.id + '" data-key="' + it.key + '" data-name="' + esc(it.title + ' · ' + u.unit_number) + '">Delete</button>' : '') + '<span class="muted">Works offline — uploads when you have service.</span></div></form>' : ''));
       if (DRAFT.files.length) draftThumbs();
     }
     var DRAFT = null;
@@ -341,6 +341,13 @@
     C.acts['bd-hose-add'] = function (el) {
       var key = 'hose_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       C.go('#/binder/' + el.dataset.unit + '/item/' + key);
+    };
+    C.acts['bd-item-delete'] = function (el) {
+      var u = S().get('units', el.dataset.unit), r = u && rowOf(u, el.dataset.key); if (!r || !admin()) return;   // the server only lets the office delete binder papers
+      var files = (r.file_paths || []).slice();
+      if (!window.confirm('Delete ' + (el.dataset.name || 'this binder entry') + '? Its saved details and files are removed. This cannot be undone.')) return;
+      S().remove('binder_docs', r.id).then(function () { return S().removeFiles ? S().removeFiles(files) : Promise.resolve(); })
+        .then(function () { DRAFT = null; C.setDirty(false); C.clearDraft(location.hash); C.flash('ok', 'Deleted.'); C.go('#/binder/' + u.id); });
     };
     C.acts['bd-hose-remove'] = function (el) {
       if (!admin()) return;

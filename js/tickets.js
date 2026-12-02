@@ -428,7 +428,7 @@
         (A && t.status !== 'approved' && !canApprove(t) ? needRateBanner(t, 'lt-need-rate') : '') + (A ? ratesPanel(t) : '') +
         '<label>Photo of the paper ticket</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><span class="thumbs" id="lt-thumbs"></span></div><div id="lt-ocr" class="ocr-box" aria-live="polite" hidden></div>' + keepHtml +
         datalist('lt-customers', distinct('customer')) + datalist('lt-from', locHints(t.customer, 'from')) + datalist('lt-to', locHints(t.customer, 'to')) + datalist('lt-products', PRODUCTS.concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; }))) +
-        '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') +
+        '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') + '<button type="button" class="btn sec" data-act="lt-discard" id="lt-discard">' + (t.id ? 'Discard changes' : 'Discard') + '</button>' +
         (t.id ? '<a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a>' : '') +
         (t.id && A ? (t.status === 'approved' ? '<button type="button" class="btn sec" data-act="lt-unapprove" data-id="' + t.id + '">Mark not approved</button>' : '<button type="button" class="btn sec" data-act="lt-approve" data-id="' + t.id + '" id="lt-approve">' + icon('check') + ' Approve</button>') : '') +
         (t.id ? '<button type="button" class="btn sec danger" data-act="lt-delete" data-id="' + t.id + '" id="lt-delete">Delete</button>' : '') + '</div>' +
@@ -605,6 +605,19 @@
     C.acts['lt-ocr'] = function () { var f = DRAFT && DRAFT.files[DRAFT.files.length - 1]; if (f) ocrRun(f, true); };
     C.acts['lt-ocr-undo'] = function () { ocrUndo(); };
     C.acts['lt-save-again'] = function () { var f = document.getElementById('lt-form'); if (!f) return; f.elements.again.value = '1'; if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); };
+    C.acts['lt-discard'] = function () {
+      var f = document.getElementById('lt-form'); if (!f) return;
+      var isNew = !(f.dataset.id);
+      var touched = (DRAFT && DRAFT.files && DRAFT.files.length) || (C.formDirty && C.formDirty(f)) || (DRAFT && DRAFT.ocr && DRAFT.ocr.filled && Object.keys(DRAFT.ocr.filled).length);
+      if (touched && !window.confirm(isNew ? 'Discard this ticket?' : 'Discard these changes?')) return;
+      if (DRAFT && DRAFT.files) DRAFT.files.forEach(function (x) { try { URL.revokeObjectURL(x.url); } catch (e) { } });
+      DRAFT = null;
+      if (C.clearDraft) C.clearDraft(location.hash);
+      C.setDirty(false);
+      if (isNew) { C.flash('ok', 'Ticket discarded.'); C.go('#/loads?month=' + (f.elements.ticket_date && C.dt(f.elements.ticket_date.value) || month0())); }
+      else { C.flash('ok', 'Changes discarded.'); C.render(); }
+    };
+
     C.forms['lt-filter'] = function (f, d) { C.go(qs({ month: d.month || month0(), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status })); };
     C.forms.lt = function (f, d) {
       var A = admin(), uid = me().id, id = f.dataset.id || null, old = id ? S().get('load_tickets', id) : null, again = d.again === '1';
@@ -715,8 +728,12 @@
     C.acts['lt-delete'] = function (el) {
       var t = S().get('load_tickets', el.dataset.id); if (!t) return;
       if (!admin() && (t.driver_id !== me().id || t.status === 'approved')) return C.toast('This ticket is locked.');
-      if (!window.confirm('Delete this ticket?')) return;
-      S().remove('load_tickets', t.id).then(function () { DRAFT = null; C.flash('ok', 'Ticket deleted.'); C.go('#/loads?month=' + String(t.ticket_date).slice(0, 7)); });
+      var label = (t.ticket_number ? 'ticket #' + t.ticket_number : 'this ticket') + (t.ticket_date ? ' (' + t.ticket_date + ')' : '');
+      if (!window.confirm('Delete ' + label + '? This cannot be undone.')) return;
+      var files = (t.photo_paths || []).slice();
+      S().remove('load_tickets', t.id).then(function () { return S().remove('load_ticket_rates', t.id).catch(function () { }); }).then(function () {
+        return (S().removeFiles ? S().removeFiles(files) : Promise.resolve());
+      }).then(function () { DRAFT = null; C.flash('ok', 'Ticket deleted.'); C.go('#/loads?month=' + String(t.ticket_date).slice(0, 7)); });
     };
 
     // ---------- customer rates (admin) ----------
@@ -818,7 +835,9 @@
         .then(function () { C.flash('ok', 'Rate saved.'); C.go('#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
     };
     C.acts['lt-rate-delete'] = function (el) {
-      if (!admin() || !window.confirm('Delete this rate? Tickets that are not approved yet will use the default rate.')) return;
+      if (!admin()) return;
+      var row = S().get('customer_rates', el.dataset.id); if (!row) return;
+      if (!window.confirm('Delete the rate for ' + (row.is_default ? 'Default' : (row.customer || 'this customer')) + '? Tickets that are not approved yet will use the default rate.')) return;
       S().remove('customer_rates', el.dataset.id).then(function () { C.flash('ok', 'Rate deleted.'); C.go('#/load-rates'); });
     };
 
@@ -874,7 +893,9 @@
         .then(function () { C.flash('ok', 'Lane saved.'); C.go('#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
     };
     C.acts['lt-lane-delete'] = function (el) {
-      if (!admin() || !window.confirm('Delete this lane? Tickets that are not approved yet will fall back to another matching lane or the customer card.')) return;
+      if (!admin()) return;
+      var row = S().get('lane_rates', el.dataset.id); if (!row) return;
+      if (!window.confirm('Delete the lane ' + (row.from_location || 'any') + ' → ' + (row.to_location || 'any') + (row.customer ? ' (' + row.customer + ')' : '') + '? Tickets that are not approved yet will fall back to another matching lane or the customer card.')) return;
       S().remove('lane_rates', el.dataset.id).then(function () { C.flash('ok', 'Lane deleted.'); C.go('#/load-rates'); });
     };
     function pageAxleForm(q, id) {
@@ -918,7 +939,9 @@
         .then(function () { C.flash('ok', 'Axle rate saved.'); C.go('#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
     };
     C.acts['lt-axle-delete'] = function (el) {
-      if (!admin() || !window.confirm('Delete this axle rate? Tickets that are not approved yet will use the customer card (or a lane).')) return;
+      if (!admin()) return;
+      var row = S().get('customer_axle_rates', el.dataset.id); if (!row) return;
+      if (!window.confirm('Delete the ' + (row.axles || '') + '-axle rate' + (row.customer ? ' for ' + row.customer : '') + '? Tickets that are not approved yet will use the customer card (or a lane).')) return;
       S().remove('customer_axle_rates', el.dataset.id).then(function () { C.flash('ok', 'Axle rate deleted.'); C.go('#/load-rates'); });
     };
     function buildLaneImport(text, filename) {
