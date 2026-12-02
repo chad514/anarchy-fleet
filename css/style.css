@@ -484,3 +484,42 @@ body.inspector-mode #hud{display:none}
 
 /* sign-in invite link shown after add / resend */
 #invite-link-box input[readonly]{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
+
+/* permanently delete an employee (hold / Disabled stays on the edit form) */
+#user-delete-box .danger{background:#991b1b;color:#fff;border-color:#7f1d1d}
+#user-delete-box .danger:hover{background:#7f1d1d}
+
+/* ---- Dashboard / Home tiles (v19) ---- */
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.8rem;margin-bottom:1.35rem}
+.dash-grid .stat{min-height:124px;text-decoration:none;color:inherit;cursor:pointer}
+.dash-grid .stat:focus-visible,.dash-grid .todo-tile:focus-visible{outline:2px solid var(--primary,#ac322e);outline-offset:2px}
+.dash-grid .stat b{font-size:1.85rem}
+.dash-grid .stat b.lbl{font-size:1.25rem;letter-spacing:-.01em}
+.dash-grid .todo-tile{min-height:124px;cursor:pointer}
+.tile-sub{font-size:.76rem;font-weight:500;color:var(--muted);margin-top:.2rem;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.s-ok{--c:#16a34a;background:#fff}
+.s-missing{--c:#64748b;background:#fff}
+.s-action{--c:var(--primary);background:#fff}
+.s-loads{--c:#1d4ed8;background:#fff}
+.s-equip{--c:#0f766e;background:#fff}
+.s-inspect{--c:#2563eb;background:#fff}
+.s-flha{--c:#0f766e;background:#fff}
+h2.dash-h{margin:1.4rem 0 .55rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+h2.dash-h .h-action{margin-left:auto;font-size:.82rem;font-weight:600}
+.page-lead{margin:-.6rem 0 1rem;color:var(--muted);font-size:.92rem}
+
+/* View as: Admin / Employee (admins only) */
+.view-as{display:inline-flex;align-items:center;gap:.25rem}
+.view-as-lbl{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;opacity:.85;font-weight:700;margin-right:.15rem}
+.topbar .view-as-btn{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:6px;padding:.2rem .55rem;font:inherit;font-size:.78rem;font-weight:650;cursor:pointer}
+.topbar .view-as-btn.on{background:#fff;color:#1f2937;border-color:#fff}
+nav#nav .view-as{display:flex;margin:.35rem .4rem .55rem;padding:.45rem .5rem;border:1px solid var(--line);border-radius:10px;background:#f9fafb;flex-wrap:wrap}
+nav#nav .view-as-lbl{color:#6b7280;width:100%;margin:0 0 .25rem}
+nav#nav .view-as-btn{flex:1;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:6px;padding:.3rem .4rem;font:inherit;font-size:.8rem;font-weight:650;cursor:pointer}
+nav#nav .view-as-btn.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+@media (max-width:999px){
+  .dash-grid{grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:.65rem}
+  .dash-grid .stat,.dash-grid .todo-tile{min-height:116px;padding:.8rem .75rem}
+  .dash-grid .stat b{font-size:1.6rem}
+  .topbar .view-as{order:5;flex:1 0 100%;justify-content:flex-end;margin:.2rem 0 0;padding-left:0}
+}

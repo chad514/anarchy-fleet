@@ -91,7 +91,8 @@ Go to **Users** → *Add an employee*:
   got the invite.
 - Anyone else who signs up on their own lands in **Waiting for approval** and sees no data until an
   admin clicks **Approve** in *Users*.
-- To make someone an admin (or disable them), open them in **Users** → Edit. The last admin cannot be removed.
+- To make someone an admin (or disable them), open them in **Users** → Edit. **Disabled** puts them on hold — they cannot sign in or see data, and history keeps their name. The last admin cannot be removed.
+- **Delete employee** (Users → Edit) permanently removes their login. You must type their name to confirm. You cannot delete your own account or the last admin. Tickets, inspections, FLHAs, incidents and sign-offs stay on file under their name. A pending invite can be removed from the pre-approved list (with a confirm).
 
 To have invite emails reach every driver address, an owner must add **custom SMTP** in the
 Supabase dashboard: [Authentication → Emails](https://supabase.com/dashboard/project/tzwmnqymsfveqyjsnblm/auth/templates)
@@ -171,8 +172,10 @@ It adds the `inspections` and `defects` tables and a **private** Storage bucket 
 - **Defects:** every minor/major item becomes an **open defect** on that unit. A **major** defect shows **DO NOT DRIVE** in red
   on the driver's screen, the dashboard, the units list and the unit page until an admin clicks **Mark repaired**
   (date, what was done, optional cost and shop; by default it also adds an entry to the unit's maintenance history).
-- **Admin dashboard:** new **Do not drive** and **Open defects** tiles and lists, and a **No pre-trip today** list of active units
-  (turn it off in *Settings → Dashboard*).
+- **Admin dashboard:** a grid of status tiles (expiries, maintenance, do not drive, defects, binders, current equipment,
+  no pre-trip today, load tickets, safety & people). Tapping a tile opens the matching filtered screen.
+  **Export CSV** stays on the Reminders heading. **No pre-trip today** can be hidden in *Settings → Dashboard*.
+  Admins can switch **View as: Admin / Employee** (remembered on this device) to see the driver Home and menu with their own data and no dollars; real permissions stay admin.
 - **Inspections page:** filter by unit, driver, dates and "defects only"; open one for the full checklist, photos and signature;
   **Printable / PDF** opens a clean one-page report (use the browser's *Print → Save as PDF*); **Export CSV** for the filtered list.
 - The checklist is a plain-language summary of Schedule 1 — it is not legal advice; keep the official
@@ -182,8 +185,8 @@ It adds the `inspections` and `defects` tables and a **private** Storage bucket 
 
 **Already set up an earlier version?** Run `supabase/schema.sql` once more (safe to re-run). It adds the `driver_equipment` table.
 
-- On the driver home screen, **My equipment today** lets the driver pick their truck (any active truck) and up to
-  two trailers (any active trailer). Type in the 🔎 box to search by unit #, make, model or plate. Tap **Save** — it can be changed anytime.
+- The driver **Home** is a grid of tiles (pre-trip, post-trip, FLHA, incident, inspector, things to do, loads, equipment, units, expiries, defects, inspections).
+  **My equipment today** is a tile that opens the picker: truck (any active truck) and up to two trailers. Type in the 🔎 box to search by unit #, make, model or plate. Tap **Save** — it can be changed anytime.
 - Picking a unit with an open **major** defect shows a red **DO NOT DRIVE** warning, and the driver must tick a box
   confirming they understand before it saves. Insurance / registration / CVIP that is expired or due soon is shown for the picked units.
 - If another driver has picked the same unit today, it still saves but shows **"also selected by …"** (once both phones have synced).
@@ -191,8 +194,8 @@ It adds the `inspections` and `defects` tables and a **private** Storage bucket 
 - **My units** shows the picked units first ("My pick"), then units an admin assigned ("Assigned"). The admin's
   *Assigned driver* on a unit is unchanged; the driver's pick is the *current* equipment.
 - **Pre-trip / post-trip** start with today's pick filled in. Changing the truck or trailers in the form also updates the pick when the inspection is submitted.
-- **Admins** see a **Current equipment** table on the dashboard (driver, truck, trailers, time picked, conflicts) and a
-  **Current equipment** column on the Units list. **No pre-trip today** now lists the units drivers picked today that have no pre-trip;
+- **Admins** open **Current equipment** from the dashboard tile (driver, truck, trailers, time picked, conflicts). The Units list still has a
+  **Current equipment** column. **No pre-trip today** is a tile (and a filtered inspections view) of units drivers picked today that have no pre-trip;
   if nobody has picked anything yet today it falls back to all active units.
 - Security: drivers can only create or change **their own** pick; admins can change any.
 

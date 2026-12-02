@@ -158,6 +158,33 @@
       });
       return out.sort(function (a, b) { return C.RANK[a.i.level] - C.RANK[b.i.level] || String(a.i.due).localeCompare(String(b.i.due)); });
     }
+    function dashStats() {
+      var ws = workers(), comp = ws.map(function (w) { return compliance(w.id); });
+      var avg = comp.length ? Math.round(comp.reduce(function (s, c) { return s + c.pct; }, 0) / comp.length) : 100;
+      var need = comp.filter(function (c) { return c.pct < 100; }).length;
+      var inc = list('incidents').filter(function (i) { return i.status !== 'closed'; });
+      var cas = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; });
+      var od = cas.filter(overdue);
+      var exp = peopleExpiries();
+      var expNow = exp.filter(function (x) { return x.i.level === 'expired' || x.i.level === 'window1'; });
+      var expiredN = exp.filter(function (x) { return x.i.level === 'expired'; }).length;
+      var soonN = exp.filter(function (x) { return x.i.level === 'window1'; }).length;
+      var t = todo(me().id);
+      var mine = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + t.flha.length;
+      var bits = [];
+      if (t.docs.length) bits.push('Policy to sign');
+      if (t.bulletins.length) bits.push('bulletin to acknowledge');
+      if (t.training.length) bits.push('training due');
+      if (t.tickets) bits.push('ticket / licence');
+      if (t.actions.length) bits.push('corrective action');
+      var incSub = 'None open';
+      if (inc.length) {
+        var last = inc.slice().sort(function (a, b) { return String(b.occurred_on || b.created_at || '').localeCompare(String(a.occurred_on || a.created_at || '')); })[0];
+        incSub = last && (last.occurred_on || last.title) ? ((last.title ? last.title + (last.occurred_on ? ' · ' + last.occurred_on : '') : last.occurred_on) + ', still open') : inc.length + ' open';
+      }
+      var ticketSub = !expNow.length ? 'All current' : ((expiredN ? expiredN + ' expired' : '') + (expiredN && soonN ? ', ' : '') + (soonN ? soonN + ' due ≤ 30 days' : ''));
+      return { avg: avg, workers: ws.length, need: need, inc: inc.length, incSub: incSub, cas: cas.length, overdue: od.length, tickets: expNow.length, ticketsExp: expiredN, ticketSub: ticketSub, mine: mine, mineSub: bits.length ? bits.join(', ') : 'You’re caught up' };
+    }
     function adminDash() {
       var ws = workers(), comp = ws.map(function (w) { return compliance(w.id); }), avg = comp.length ? Math.round(comp.reduce(function (s, c) { return s + c.pct; }, 0) / comp.length) : 100;
       var inc = list('incidents').filter(function (i) { return i.status !== 'closed'; }), cas = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; });
@@ -1087,7 +1114,7 @@
     }
 
     return {
-      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, compliance: compliance, todo: todo,
+      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, todo: todo,
       tableNames: { worker_records: 'Worker details', tickets: 'Ticket', documents: 'Document', bulletins: 'Bulletin', acknowledgements: 'Signature / acknowledgement', meetings: 'Safety meeting',
         hazard_assessments: 'Hazard assessment', incidents: 'Incident report', corrective_actions: 'Corrective action', courses: 'Course', course_keys: 'Quiz answers', course_attempts: 'Quiz answers', training_records: 'Training record' }
     };

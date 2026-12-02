@@ -12,7 +12,7 @@
     var DRAFT = null; // photos picked on the ticket form on screen: { id, files: [{blob,url}], keep: [paths] }
 
     function me() { return C.user; }
-    function admin() { return C.isAdmin(); }
+    function admin() { return C.adminView ? C.adminView() : C.isAdmin(); }
     function month0() { return C.today().slice(0, 7); }
     function shiftMonth(m, n) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + n; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + C.pad(mo + 1); }
     function monthLabel(m) { if (m === 'all') return 'All months'; var d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1); return d.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' }); }
@@ -276,7 +276,7 @@
     function trucks() { return liveUnits().filter(function (u) { return u.type !== 'trailer'; }); }
     function trailers() { return liveUnits().filter(function (u) { return u.type === 'trailer'; }); }
     function unitLabel(id) { return id ? C.unitNo(id) : ''; }
-    function driverLabel(id) { return C.driverName(id) || (id === me().id ? me().name : '(unknown driver)'); }
+    function driverLabel(id, snapshot) { return C.driverName(id, snapshot) || (id === me().id ? me().name : '(unknown driver)'); }
     // tickets this user may see (the server already limits drivers to their own; this also guards a shared phone)
     function all() { var A = admin(), uid = me().id; return S().list('load_tickets').filter(function (t) { return A || t.driver_id === uid; }); }
     function sortT(l) { return l.sort(function (a, b) { return String(b.ticket_date).localeCompare(String(a.ticket_date)) || String(b.created_at || b.updated_at).localeCompare(String(a.created_at || a.updated_at)); }); }
@@ -321,7 +321,7 @@
         .sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'en', { numeric: true }); });
     }
     function byUnit(list) { return groupBy(list, function (t) { return t.unit_id; }, function (k) { return k ? unitLabel(k) : '(no truck)'; }); }
-    function byDriver(list) { return groupBy(list, function (t) { return t.driver_id; }, driverLabel); }
+    function byDriver(list) { return groupBy(list, function (t) { return t.driver_id || ('name:' + (t.driver_name || '')); }, function (k) { var t = list.filter(function (x) { return (x.driver_id || ('name:' + (x.driver_name || ''))) === k; })[0]; return t ? driverLabel(t.driver_id, t.driver_name) : k; }); }
     function byCustomer(list) { return groupBy(list, function (t) { return (t.customer || '').trim(); }, function (k) { return k || '(no customer)'; }); }
     function byMonth(list) { return groupBy(list, function (t) { return String(t.ticket_date).slice(0, 7); }, function (k) { return k; }); }
     function byLane(list) { return groupBy(list, function (t) { return laneCol(t) || '(customer card)'; }, function (k) { return k; }); }
@@ -407,7 +407,7 @@
           '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num hide-sm">Axles</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
           (list.length ? list.map(function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
-              (A ? '<td>' + esc(driverLabel(t.driver_id)) + '</td>' : '') +
+              (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
               '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
               '<td class="hide-sm">' + esc(t.customer || '') + (t.po_afe ? '<div class="muted">' + esc(t.po_afe) + '</div>' : '') + '</td>' +
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td><td class="hide-sm hide-md">' + esc(t.product || '') + '</td>' +
@@ -422,7 +422,7 @@
           (list.length ? list.map(function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
               '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
-              (A ? '<td>' + esc(driverLabel(t.driver_id)) + '</td>' : '') +
+              (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
               '<td>' + esc(t.customer || '') + '</td>' +
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td>' +
               '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
@@ -485,7 +485,7 @@
         (t.id ? '<a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a>' : '') +
         (t.id && A ? (t.status === 'approved' ? '<button type="button" class="btn sec" data-act="lt-unapprove" data-id="' + t.id + '">Mark not approved</button>' : '<button type="button" class="btn sec" data-act="lt-approve" data-id="' + t.id + '" id="lt-approve">' + icon('check') + ' Approve</button>') : '') +
         (t.id ? '<button type="button" class="btn sec danger" data-act="lt-delete" data-id="' + t.id + '" id="lt-delete">Delete</button>' : '') + '</div>' +
-        (t.id && t.approved_by ? '<p class="muted">Approved by ' + esc(C.driverName(t.approved_by)) + ' ' + esc(C.fmtDT(t.approved_at)) + '.</p>' : '') +
+        (t.id && t.approved_by ? '<p class="muted">Approved by ' + esc(C.driverName(t.approved_by, t.approved_by_name)) + ' ' + esc(C.fmtDT(t.approved_at)) + '.</p>' : '') +
         '</form><p class="muted">Saved on this phone first and uploaded when there is service. Only you and the office can see your tickets.</p>');
       thumbs(); ocrPaint();
     }
@@ -537,7 +537,7 @@
     function pageView(t) {
       var row = function (l, v) { return v === '' || v == null ? '' : '<tr><th>' + esc(l) + '</th><td>' + esc(v) + '</td></tr>'; };
       C.layout('Load ticket', '<div class="page-head"><div><div class="eyebrow"><a href="' + listReturn(t) + '">Load tickets</a></div><h1>Load ticket ' + esc(t.ticket_number || t.ticket_date) + '</h1></div><div>' + statusPill(t) + '</div></div>' +
-        '<div class="flash ok" id="lt-locked">Approved by the office' + (t.approved_by ? ' (' + esc(C.driverName(t.approved_by)) + ')' : '') + ' — this ticket is locked. Ask the office if something needs changing.</div>' +
+        '<div class="flash ok" id="lt-locked">Approved by the office' + (t.approved_by ? ' (' + esc(C.driverName(t.approved_by, t.approved_by_name)) + ')' : '') + ' — this ticket is locked. Ask the office if something needs changing.</div>' +
         '<div class="card table-wrap"><table class="tbl lt-kv">' + row('Date', t.ticket_date) + row('Ticket #', t.ticket_number) + row('Truck', unitLabel(t.unit_id)) + row('Trailer', unitLabel(t.trailer_id)) + row('Customer', t.customer) + row('PO / AFE', t.po_afe) +
         row('From', t.from_location) + row('To', t.to_location) + row('Product', t.product) + row('Volume (m³)', n2(t.volume_m3)) + row('Axles', t.axles != null ? t.axles + ' axles' : '') + row('Hours', n2(t.hours)) + row('Wait hours', n2(t.wait_hours)) + row('Chain-ups', t.chain_ups ? t.chain_ups : '') + row('Notes', t.notes) + '</table>' +
         ((t.photo_paths || []).length ? '<div class="lt-photos">' + t.photo_paths.map(function (p) { return C.photoTag(p); }).join('') + '</div>' : '') + '</div>' +
@@ -697,7 +697,7 @@
         return p.then(function () { var path = 'loads/' + driver + '/' + rid + '-' + Date.now().toString(36) + '-' + (n + 1) + '.jpg'; paths.push(path); return S().putFile(path, file.blob); });
       }, Promise.resolve()).then(function () {
         var row = Object.assign({}, old || {}, {
-          id: rid, driver_id: driver, ticket_date: d.ticket_date, ticket_number: tn, unit_id: d.unit_id || null, trailer_id: d.trailer_id || null, axles: axles,
+          id: rid, driver_id: driver, driver_name: driverLabel(driver) || (C.DB.users.filter(function (u) { return u.id === driver; })[0] || {}).name || '', ticket_date: d.ticket_date, ticket_number: tn, unit_id: d.unit_id || null, trailer_id: d.trailer_id || null, axles: axles,
           customer: C.str(d.customer), po_afe: C.str(d.po_afe), from_location: C.str(d.from_location), to_location: C.str(d.to_location), product: C.str(d.product),
           volume_m3: vol, loads: old && old.loads != null ? old.loads : 1, wait_hours: wait, chain_ups: chain, start_time: old && old.start_time ? old.start_time : null, end_time: old && old.end_time ? old.end_time : null, hours: hours, notes: C.str(d.notes),
           photo_paths: keep.concat(paths), deleted: false
@@ -1230,7 +1230,7 @@
         ['Other charges', function (t) { var a = amounts(t); return a.charges.map(function (c) { return c.name + ' ' + money(c.dollars); }).join('; '); }, 28],
         ['Volume $', am('vol'), 11], ['Hourly $', am('hr'), 11], ['Wait $', am('wait'), 10], ['Chain-up $', am('chain'), 11], ['FSC $', am('fsc'), 10], ['Other $', am('other'), 10], ['Total $', am('total'), 12]]); }
       return c.concat([
-        ['Status', function (t) { return t.status === 'approved' ? 'Approved' : 'Submitted'; }, 10], ['Approved by', function (t) { return t.approved_by ? C.driverName(t.approved_by) : ''; }, 16],
+        ['Status', function (t) { return t.status === 'approved' ? 'Approved' : 'Submitted'; }, 10], ['Approved by', function (t) { return t.approved_by ? C.driverName(t.approved_by, t.approved_by_name) : ''; }, 16],
         ['Approved at', function (t) { return asDT(t.approved_at); }, 17], ['Notes', function (t) { return t.notes || ''; }, 40], ['Photos', function (t) { return (t.photo_paths || []).length; }, 7],
         ['Entered', function (t) { return asDT(t.created_at); }, 17], ['Last changed', function (t) { return asDT(t.updated_at); }, 17], ['Ticket ID', function (t) { return t.id; }, 37]]);
     }
@@ -1307,6 +1307,6 @@
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane };
+    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane };
   };
 })();

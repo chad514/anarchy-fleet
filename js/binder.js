@@ -463,6 +463,6 @@
       if ((m = p.match(new RegExp('^/binder/' + U + '$')))) { pageBinder(q, m[1]); return true; }
       return false;
     }
-    return { route: route, tankDefault: tankDefault, addMonths: addMonths, button: button, todoTile: todoTile, adminTile: adminTile, adminCard: adminCard, myGaps: myGaps, gaps: gaps, binder: binder, rowId: rowId, ITEMS: ITEMS, canSee: canSee };
+    return { route: route, tankDefault: tankDefault, addMonths: addMonths, button: button, todoTile: todoTile, adminTile: adminTile, adminCard: adminCard, myGaps: myGaps, mySoon: mySoon, mineIds: mineIds, gaps: gaps, binder: binder, rowId: rowId, ITEMS: ITEMS, canSee: canSee };
   };
 })();
