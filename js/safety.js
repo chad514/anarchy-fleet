@@ -30,7 +30,7 @@
     // ---------- reference lists (Alberta trucking) ----------
     var TICKET_CSO = 'Common Safety Orientation (CSO)';
     var TICKET_HOS = 'Hours of Service (HOS)';
-    var TICKET_LOAD = 'Load Securement / Weights & Dimensions';
+    var TICKET_LOAD = 'Commercial Vehicles (Load Securement / Weights & Dimensions)';
     var TICKET_TYPES = ['TDG (Transportation of Dangerous Goods)', 'WHMIS 2015', 'H2S Alive', 'Standard First Aid & CPR', 'Fall Protection', 'Ground Disturbance',
       'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, TICKET_HOS, 'Defensive Driving', 'Fire Extinguisher', TICKET_LOAD, 'Other'];
     var TICKET_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 12, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36 };
@@ -38,8 +38,11 @@
     // Energy Safety Canada replaced Petroleum Safety Training (PST) with CSO. Old stored rows and paper cards that say PST still count as CSO.
     var TICKET_TYPE_ALIASES = {
       'Petroleum Safety Training (PST)': TICKET_CSO, 'Petroleum Safety Training': TICKET_CSO, 'PST': TICKET_CSO,
-      'Load Securement (NSC Std 10)': TICKET_LOAD, 'Load Securement': TICKET_LOAD, 'NSC Std 10': TICKET_LOAD, 'NSC Standard 10': TICKET_LOAD,
-      'Weights & Dimensions': TICKET_LOAD, 'Weights and Dimensions': TICKET_LOAD
+      'Load Securement / Weights & Dimensions': TICKET_LOAD, 'Load Securement (NSC Std 10)': TICKET_LOAD,
+      'Load Securement': TICKET_LOAD, 'NSC Std 10': TICKET_LOAD, 'NSC Standard 10': TICKET_LOAD,
+      'Weights & Dimensions': TICKET_LOAD, 'Weights and Dimensions': TICKET_LOAD,
+      'Commercial Vehicles': TICKET_LOAD, 'Commercial Vehicle': TICKET_LOAD,
+      'Comercial Vehicles': TICKET_LOAD, 'Comercial Vehicle': TICKET_LOAD
     };
     function canonTicketType(v) {
       var s = String(v || '').trim(); if (!s) return s;
@@ -51,6 +54,11 @@
       if (!t) return '';
       if (t.ticket_type === 'Other') return t.title || 'Other';
       return canonTicketType(t.ticket_type);
+    }
+    // Tiles use a short name when the official type is long (Commercial Vehicles).
+    function ticketTypeShort(type) {
+      type = canonTicketType(type);
+      return type === TICKET_LOAD ? 'Commercial Vehicles' : type;
     }
     function sameTicketType(a, b) { return canonTicketType(a) === canonTicketType(b); }
     function isRequiredHeld(t) { return requiredTickets().some(function (type) { return sameTicketType(t.ticket_type, type); }); }
@@ -1010,7 +1018,7 @@
     function requiredTicketTile(wid, type) {
       var i = requiredTicketInfo(wid, type);
       return '<a class="stat ' + i.cls + '" href="' + i.href + '" data-req-type="' + esc(i.type) + '">' +
-        ic('award', 'stat-ic') + '<b class="lbl">' + esc(i.status) + '</b>' + esc(i.type) +
+        ic('award', 'stat-ic') + '<b class="lbl">' + esc(i.status) + '</b>' + esc(ticketTypeShort(i.type)) +
         '<div class="tile-sub">' + esc(i.sub) + '</div></a>';
     }
     function ticketsSections(wid, opts) {
@@ -1051,7 +1059,7 @@
         (adminUI() ? ('<h2>Tickets every worker must hold</h2><div id="required-tickets-form"><div class="dash-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) {
           var on = req.indexOf(t) >= 0;
           return '<button type="button" class="stat ' + (on ? 's-ok req-on' : 's-missing req-off') + '" data-act="sf-toggle-required" data-type="' + esc(t) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
-            ic('award', 'stat-ic') + '<b class="lbl">' + (on ? 'Required' : 'Off') + '</b>' + esc(t) +
+            ic('award', 'stat-ic') + '<b class="lbl">' + (on ? 'Required' : 'Off') + '</b>' + esc(ticketTypeShort(t)) +
             '<div class="tile-sub">' + (on ? 'Every worker must hold this' : 'Tap to require') + '</div></button>';
         }).join('') + '</div><p class="muted">Tap a tile to require or stop requiring it. Only an admin can change this list. Missing or expired required tickets lower a worker’s compliance score. Other tickets on a worker’s file do not.</p></div>')
           : '<p class="muted">Only an admin can set which tickets every worker must hold.</p>'));
