@@ -53,6 +53,14 @@
     }
     return S.save('maintenance_log_costs', { id: logId, cost: Number(cost) });
   }
+  function defectRepairCost(id) { var c = S.get('defect_repair_costs', id); return c && !c.deleted ? c.cost : null; }
+  function saveDefectRepairCost(id, cost) {
+    if (cost == null || cost === '') {
+      var cur = S.get('defect_repair_costs', id);
+      return cur && !cur.deleted ? S.remove('defect_repair_costs', id) : Promise.resolve();
+    }
+    return S.save('defect_repair_costs', { id: id, cost: Number(cost) });
+  }
   function int(v) { if (v == null || String(v).trim() === '') return null; var n = parseInt(String(v).replace(/[ ,]/g, ''), 10); return isNaN(n) ? null : n; }
   function num(v) { if (v == null || String(v).trim() === '') return null; var n = parseFloat(String(v).replace(/[ ,$]/g, '')); return isNaN(n) ? null : n; }
   function str(v) { if (v == null) return null; var s = String(v).trim(); return s === '' ? null : s; }
@@ -811,7 +819,7 @@
           '<td><b>' + esc(d.item_label) + '</b> <span class="badge ' + (d.severity === 'major' ? 'b-dnd' : 'b-window1') + '">' + (d.severity === 'major' ? 'Major' : 'Minor') + '</span>' + (d.note ? '<div>' + esc(d.note) + '</div>' : '') +
           ((d.photo_paths || []).length ? '<div>' + d.photo_paths.map(function (p) { return photoTag(p); }).join('') + '</div>' : '') + pending('defects', d.id) + '</td>' +
           '<td>' + esc(fmtDT(d.reported_at)) + '<div class="muted">' + esc(driverName(d.reported_by, d.reported_by_name)) + '</div>' + (d.inspection_id ? '<a class="muted" href="#/inspection/' + d.inspection_id + '">inspection</a>' : '') + '</td>' +
-          '<td>' + (d.status === 'open' ? '<b>Open</b>' : 'Repaired ' + esc(d.repaired_at || '') + '<div class="muted">' + esc(d.repair_note || '') + (d.repair_cost != null ? ' · ' + cad(d.repair_cost) : '') + '</div>') + '</td>' +
+          '<td>' + (d.status === 'open' ? '<b>Open</b>' : 'Repaired ' + esc(d.repaired_at || '') + '<div class="muted">' + esc(d.repair_note || '') + (adminView() && defectRepairCost(d.id) != null ? ' · ' + cad(defectRepairCost(d.id)) : '') + '</div>') + '</td>' +
           (isAdmin() && !opts.noAction ? '<td>' + (d.status === 'open' ? '<a class="btn sm" href="#/defect/' + d.id + '">Mark repaired</a>' : '') + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -1675,7 +1683,7 @@
     var files = (i.photo_paths || []).concat(i.signature_path ? [i.signature_path] : []);
     var defs = S.list('defects').filter(function (d) { return d.inspection_id === i.id; });
     defs.forEach(function (d) { (d.photo_paths || []).forEach(function (p) { files.push(p); }); });
-    defs.reduce(function (p, d) { return p.then(function () { return S.remove('defects', d.id); }); }, Promise.resolve())
+    defs.reduce(function (p, d) { return p.then(function () { return S.remove('defects', d.id).then(function () { return S.get('defect_repair_costs', d.id) ? S.remove('defect_repair_costs', d.id) : Promise.resolve(); }); }); }, Promise.resolve())
       .then(function () { return S.remove('inspections', i.id); })
       .then(function () { return S.removeFiles ? S.removeFiles(files) : Promise.resolve(); })
       .then(function () { flash('ok', 'Inspection deleted.'); go('#/inspections'); });
@@ -1812,11 +1820,11 @@
     if (!isAdmin()) return; var df = S.get('defects', f.dataset.id); if (!df) return;
     var when = dt(d.repaired_at), note = str(d.repair_note), cost = num(d.repair_cost);
     if (!when || !note) { flash('err', 'Repair date and what was done are required.'); return render(); }
-    var o = Object.assign({}, df, { status: 'repaired', repaired_at: when, repair_note: note, repair_cost: cost, repaired_by: user.id });
+    var o = Object.assign({}, df, { status: 'repaired', repaired_at: when, repair_note: note, repaired_by: user.id });
     var p = Promise.resolve();
     if (d.add_log) p = S.save('maintenance_logs', { unit_id: df.unit_id, schedule_id: null, entry_type: 'maintenance', date: when, odometer: null, work_done: 'Defect repaired — ' + df.item_label + ': ' + note + (df.note ? ' (reported: ' + df.note + ')' : ''), shop: str(d.shop), created_by: user.id })
       .then(function (l) { o.log_id = l.id; return saveLogCost(l.id, cost); });
-    p.then(function () { return S.save('defects', o); }).then(function () {
+    p.then(function () { return S.save('defects', o); }).then(function () { return saveDefectRepairCost(df.id, cost); }).then(function () {
       flash('ok', 'Defect marked repaired' + (doNotDrive(df.unit_id) ? '.' : ' — ' + unitNo(df.unit_id) + ' has no open major defects.')); go('#/');
     });
   };
