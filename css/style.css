@@ -370,3 +370,7 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr))}
 .lt-tot td,.lt-tot th,.lt-list td,.lt-list th{padding-left:.45rem;padding-right:.45rem}
 @media (max-width:1399px){.hide-md{display:none}}
+.lt-oc{display:flex;flex-direction:column;gap:.4rem;margin:.3rem 0}
+.lt-oc-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.lt-oc-row input[type=text],.lt-oc-row input:not([type]),.lt-oc-row input[type=number]{min-width:8rem;flex:1}
+.lt-oc-row select{min-width:8rem}

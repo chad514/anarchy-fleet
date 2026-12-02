@@ -256,15 +256,17 @@ One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m
   Drivers only ever see and download **their own** tickets, and **never see rates or dollars** (enforced by the database: rates live in admin-only tables).
 - **Admin** — *Equipment → Load tickets* (and the tile on the dashboard, with $ this month): every unit and driver, filters for
   month / unit / driver / customer / status, totals by unit, driver and customer, with dollar amounts and the fleet total. *Approve N shown* marks tickets checked;
-  an approved ticket is locked for the driver (the office can still edit or *Mark not approved*).
+  an approved ticket is locked for the driver (the office can still edit or *Mark not approved*). A ticket cannot be approved until a main charge rate applies (the customer's rate, the Default rate, or special rates on the ticket: $/m³ for volume billing, $/hour for hourly, or at least one of those for both). Wait or chain-up rates alone are not enough. Approving a single ticket shows a link to add the rate; *Approve N shown* approves the ones that have a rate and lists the rest.
 - **Rates (admin only)** — *Equipment → Load rates* (or the Rates button on the tickets page). One row per customer (name matched ignoring capitals and spaces) plus a **Default** row for customers without their own:
   $ per m³, $ per hour, $ per wait hour, $ per chain-up, and **Billing**: *Volume only* (m³ × rate), *Hourly only* (hours × rate) or *Both*.
   Wait hours × wait rate and chain-ups × chain-up charge are always added when those rates are filled in; a blank rate is not charged. Wait hours are separate from hours.
-  When a ticket is **approved**, the rates it is charged at are copied onto it, so later rate changes do not change approved tickets (un-approving releases them).
-  On a ticket the office can tick *Use special rates for this ticket* to override the rates for that ticket only.
+  **Fuel surcharge** is % of line-haul (volume $ + hourly $), or $ per hour or $ per m³, with its own effective date so it can be updated when fuel changes. **Other charges** (disposal, pad, etc.) can auto-apply from the customer card or be added by hand on one ticket (flat, per ticket, per m³, or per hour).
+  Each rate row has a source, effective date, notes, and a **known** or **unknown / manual** flag (use manual when a sheet is not on file yet). **Import CSV** on the Rates page previews a compiled rate sheet (`customer, charge_type, rate, unit, basis_notes, effective_date, source, confidence` — see `/workspace/rate-sheets/`) then saves it.
+  A ticket cannot be approved until a main charge rate is set (volume needs $/m³, hourly needs $/hour, both needs at least one; FSC or other charges alone are not enough). When it is **approved**, the rates, FSC and other charges are copied onto it, so later rate changes do not change approved tickets (un-approving releases them).
+  On a ticket the office can tick *Use special rates for this ticket* to override the rates, FSC and charges for that ticket only.
 - **Export to Excel** — downloads a real `.xlsx` of every ticket in the current filter (all fields, dates as Excel dates, filter buttons on the header)
-  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The admin file adds the rates used, each charge line and the ticket total in dollars, and $ totals
-  (volume / hourly / wait / chain-up / total) on the Totals sheet. A driver's file has wait hours and chain-ups but no dollars. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
+  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The admin file adds the rates used, each charge line (including FSC and other charges) and the ticket total in dollars, and $ totals
+  (volume / hourly / wait / chain-up / FSC / other / total) on the Totals sheet. A driver's file has wait hours and chain-ups but no dollars. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
 - Customers, locations and products are typed once and then offered as suggestions.
 
 ## 7. Limits (please read)
@@ -323,7 +325,7 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes; tank tests `tank_v/k/i/p/uc` and hoses
 `hose_<id>` also use `done_on`, `interval_months`, `facility_reg`, with `expires_on` = next due). `units` also has the binder switches
 `extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`), `tank_trailer` and `tank_spec`.
-`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, start/end, hours, wait hours, chain-ups, notes, photos, status submitted/approved, approved by/at; drivers see only their own; the old `loads` column is unused), `customer_rates` and `load_ticket_rates` (admin only: rates per customer / default, and the rates locked onto each ticket).
+`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, start/end, hours, wait hours, chain-ups, notes, photos, status submitted/approved, approved by/at; drivers see only their own; the old `loads` column is unused), `customer_rates` and `load_ticket_rates` (admin only: rates per customer / default including FSC, other charges, source, effective date and known/unknown, and the rates locked onto each ticket).
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).

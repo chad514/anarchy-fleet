@@ -2,7 +2,7 @@
    One row per paper ticket: date, ticket #, truck, trailer, customer, PO / AFE, from (LSD / site), to (facility),
    product, volume (m³), start / end time, hours, wait hours, chain-ups, notes and a photo of the paper ticket.
    Drivers see and enter only their own tickets; admins see every unit and driver with monthly totals.
-   Admin only: customer rates (per m³, hourly, wait, chain-up), dollar amounts, rates locked onto a ticket when it is approved.
+   Admin only: customer rates (per m³, hourly, wait, chain-up, fuel surcharge, other charges), dollar amounts, rates locked onto a ticket when it is approved.
    Drivers never receive rates or dollars (admin-only tables). Export to Excel (.xlsx) with SheetJS, bundled in js/vendor so it works offline. Plugs into app.js like binder.js. */
 (function () {
   'use strict';
@@ -22,7 +22,36 @@
     var DEFAULT_ID = '00000000-0000-4000-8000-0000000000d1';
     var BASIS = [['both', 'Both — charge each rate that is set'], ['m3', 'Volume only (per m³)'], ['hourly', 'Hourly only (per hour)']];
     var BASIS_SHORT = { both: 'm³ + hourly', m3: 'per m³', hourly: 'hourly' };
-    function pickRates(row, src) { return row ? { src: src, basis: row.basis || 'both', rate_m3: row.rate_m3, rate_hour: row.rate_hour, rate_wait: row.rate_wait, chainup_charge: row.chainup_charge } : null; }
+    var FSC_TYPES = [['none', 'No fuel surcharge'], ['percent', '% of line-haul (volume $ + hourly $)'], ['hour', '$ per hour'], ['m3', '$ per m³']];
+    var FSC_SHORT = { none: 'none', percent: '% of line-haul', hour: '$/hour', m3: '$/m³' };
+    var OC_UNITS = [['flat', 'Flat amount'], ['ticket', 'Per ticket'], ['m3', 'Per m³'], ['hour', 'Per hour']];
+    var OC_SHORT = { flat: 'flat', ticket: 'per ticket', m3: 'per m³', hour: 'per hour' };
+    function normCharges(list) {
+      return (list || []).map(function (c) {
+        return { name: String(c && c.name || '').trim(), amount: c && c.amount != null && c.amount !== '' ? +c.amount : null, unit: (c && OC_SHORT[c.unit]) ? c.unit : 'flat', auto: !!(c && c.auto) };
+      }).filter(function (c) { return c.name && c.amount != null && c.amount >= 0; });
+    }
+    function chargeAmt(c, t) {
+      if (c.unit === 'm3') return r2((+t.volume_m3 || 0) * c.amount);
+      if (c.unit === 'hour') return r2((+t.hours || 0) * c.amount);
+      return r2(c.amount);
+    }
+    function fscAmt(r, t, linehaul) {
+      if (!r || r.fsc_type === 'none' || r.fsc_type == null || r.fsc_value == null) return 0;
+      if (r.fsc_type === 'percent') return r2(linehaul * r.fsc_value / 100);
+      if (r.fsc_type === 'hour') return r2((+t.hours || 0) * r.fsc_value);
+      if (r.fsc_type === 'm3') return r2((+t.volume_m3 || 0) * r.fsc_value);
+      return 0;
+    }
+    function fscLabel(r) {
+      if (!r || r.fsc_type === 'none' || r.fsc_value == null) return '';
+      return (r.fsc_type === 'percent' ? (r2(r.fsc_value) + '% of line-haul') : (money(r.fsc_value) + ' ' + (FSC_SHORT[r.fsc_type] || ''))) + (r.fsc_effective ? ' from ' + r.fsc_effective : '');
+    }
+    function pickRates(row, src) {
+      return row ? { src: src, basis: row.basis || 'both', rate_m3: row.rate_m3, rate_hour: row.rate_hour, rate_wait: row.rate_wait, chainup_charge: row.chainup_charge,
+        fsc_type: row.fsc_type || 'none', fsc_value: row.fsc_value, fsc_effective: row.fsc_effective, other_charges: normCharges(row.other_charges),
+        confidence: row.confidence || 'known', rate_source: row.source || '', effective_date: row.effective_date || '' } : null;
+    }
     function custKey(c) { return String(c || '').trim().toLowerCase(); }
     function customerRow(name) {
       var key = custKey(name), rows = S().list('customer_rates');
@@ -34,16 +63,45 @@
     // rates a ticket is charged at: its own locked row (override / approval snapshot), else the live customer / default rates. Admin only.
     function ratesFor(t) { if (!admin()) return null; var o = S().get('load_ticket_rates', t.id); return o ? pickRates(o, o.source) : liveRates(t); }
     function amounts(t) {
-      var z = { vol: 0, hr: 0, wait: 0, chain: 0, total: 0, rates: null };
+      var z = { vol: 0, hr: 0, wait: 0, chain: 0, fsc: 0, other: 0, total: 0, rates: null, charges: [] };
       var r = ratesFor(t); if (!r) return z; z.rates = r;
       if (r.basis !== 'hourly' && r.rate_m3 != null) z.vol = r2((+t.volume_m3 || 0) * r.rate_m3);
       if (r.basis !== 'm3' && r.rate_hour != null) z.hr = r2((+t.hours || 0) * r.rate_hour);
       if (r.rate_wait != null) z.wait = r2((+t.wait_hours || 0) * r.rate_wait);
       if (r.chainup_charge != null) z.chain = r2((+t.chain_ups || 0) * r.chainup_charge);
-      z.total = r2(z.vol + z.hr + z.wait + z.chain);
+      z.charges = (r.other_charges || []).map(function (c) { return Object.assign({}, c, { dollars: chargeAmt(c, t) }); });
+      z.other = r2(z.charges.reduce(function (n, c) { return n + c.dollars; }, 0));
+      z.fsc = fscAmt(r, t, z.vol + z.hr);
+      z.total = r2(z.vol + z.hr + z.wait + z.chain + z.other + z.fsc);
       return z;
     }
     function rateSrcLabel(r) { return !r ? 'no rate set' : r.src === 'override' ? 'special rates for this ticket' : r.src === 'approved' ? 'locked when approved' : r.src === 'customer' ? 'customer rates' : 'default rates'; }
+    // a ticket can be approved only when the main charge rate is set (wait / chain-up alone is not enough)
+    function hasMainRate(r) {
+      if (!r) return false;
+      if (r.basis === 'm3') return r.rate_m3 != null;
+      if (r.basis === 'hourly') return r.rate_hour != null;
+      return r.rate_m3 != null || r.rate_hour != null;
+    }
+    function canApprove(t) { return hasMainRate(ratesFor(t)); }
+    function rateHref(t) {
+      var c = (t.customer || '').trim() ? customerRow(t.customer) : null;
+      if (c) return '#/load-rate/' + c.id;
+      if ((t.customer || '').trim()) return '#/load-rate/new?customer=' + encodeURIComponent(t.customer.trim());
+      return '#/load-rate/default';
+    }
+    function skipNote(t) { return { id: t.id, no: t.ticket_number || t.ticket_date, customer: (t.customer || '').trim() || 'no customer', href: rateHref(t) }; }
+    var SKIP = null;
+    function needRateBanner(t, id) {
+      var name = (t.customer || '').trim();
+      return '<div class="flash warn" id="' + id + '">This ticket can\'t be approved until a rate is set' + (name ? ' for <b>' + esc(name) + '</b>' : ' (add a default rate, or a customer)') + '. <a href="' + rateHref(t) + '" id="' + id + '-link">Add a rate</a>.</div>';
+    }
+    function skippedBanner() {
+      if (!SKIP || !SKIP.skipped.length) return '';
+      var items = SKIP.skipped.map(function (x) { return '<a href="#/load/' + x.id + '">' + esc(x.no) + '</a> (' + esc(x.customer) + ' — <a href="' + x.href + '">add a rate</a>)'; }).join(', ');
+      return '<div class="flash warn" id="lt-skipped">' + (SKIP.approved ? esc(SKIP.approved + ' ticket' + (SKIP.approved === 1 ? '' : 's') + ' approved. ') : '') +
+        'Skipped ' + SKIP.skipped.length + ' without a rate: ' + items + '.</div>';
+    }
     function hm(t) { return t ? String(t).slice(0, 5) : ''; }
     function liveUnits() { return C.DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); }); }
     function trucks() { return liveUnits().filter(function (u) { return u.type !== 'trailer'; }); }
@@ -76,9 +134,9 @@
       var A = admin();
       return list.reduce(function (s, t) {
         s.n++; s.m3 += +t.volume_m3 || 0; s.hours += +t.hours || 0; s.wait += +t.wait_hours || 0; s.chain += +t.chain_ups || 0;
-        if (A) { var a = amounts(t); s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.amt += a.total; }
+        if (A) { var a = amounts(t); s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.af += a.fsc; s.ao += a.other; s.amt += a.total; }
         return s;
-      }, { n: 0, m3: 0, hours: 0, wait: 0, chain: 0, av: 0, ah: 0, aw: 0, ac: 0, amt: 0 });
+      }, { n: 0, m3: 0, hours: 0, wait: 0, chain: 0, av: 0, ah: 0, aw: 0, ac: 0, af: 0, ao: 0, amt: 0 });
     }
     function groupBy(list, key, label) {
       var g = {};
@@ -102,10 +160,10 @@
       return '#/loads' + (s ? '?' + s : '');
     }
     function totTable(title, rows, id, link) {
-      var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'amt'].forEach(function (k) { t[k] += r[k]; }); });
-      var cells = function (r, th) { var c = th ? 'th' : 'td'; return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.wait) + '</' + c + '><' + c + ' class="num">' + r.chain + '</' + c + '>' + (A ? '<' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : ''); };
-      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr><th></th><th class="num">Tickets</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '</tr></thead><tbody>' +
-        (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 7 : 6) + '" class="muted">No tickets.</td></tr>') +
+      var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
+      var cells = function (r, th) { var c = th ? 'th' : 'td'; return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.wait) + '</' + c + '><' + c + ' class="num">' + r.chain + '</' + c + '>' + (A ? '<' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.ao) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : ''); };
+      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr><th></th><th class="num">Tickets</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th>' + (A ? '<th class="num">FSC</th><th class="num">Other</th><th class="num">Amount</th>' : '') + '</tr></thead><tbody>' +
+        (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 9 : 6) + '" class="muted">No tickets.</td></tr>') +
         '</tbody>' + (rows.length > 1 ? '<tfoot><tr><th>Total</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
     }
 
@@ -150,7 +208,7 @@
             (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
         }).join('') : '<tr><td colspan="' + (A ? 12 : 10) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
         '<p class="muted">Volumes are in cubic metres (m³). Export gives every ticket in this filter with all fields, plus a Totals sheet' + (A ? ' (by month, unit, driver and customer, with dollar amounts).' : ' (by month, unit and customer).') + '</p>';
-      C.layout('Load tickets', head + filt + stats + totals + table);
+      C.layout('Load tickets', (skippedBanner() || '') + head + filt + stats + totals + table);
     }
 
     // ---------- add / edit form ----------
@@ -193,7 +251,7 @@
         C.field('Wait hours', 'wait_hours', t.wait_hours == null ? '' : t.wait_hours, { type: 'number', step: '0.25', hint: 'waiting on location (not in hours)', extra: 'min="0" max="48" inputmode="decimal"' }) +
         C.field('Chain-ups', 'chain_ups', t.chain_ups || 0, { type: 'number', step: '1', hint: 'how many', extra: 'min="0" max="20" inputmode="numeric"' }) +
         '</div>' + C.field('Notes', 'notes', t.notes || '', { type: 'textarea', placeholder: 'wait time and why, extra charges, anything the office should know' }) +
-        (A ? ratesPanel(t) : '') +
+        (A && t.status !== 'approved' && !canApprove(t) ? needRateBanner(t, 'lt-need-rate') : '') + (A ? ratesPanel(t) : '') +
         '<label>Photo of the paper ticket</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><span class="thumbs" id="lt-thumbs"></span></div>' + keepHtml +
         datalist('lt-customers', distinct('customer')) + datalist('lt-from', distinct('from_location')) + datalist('lt-to', distinct('to_location')) + datalist('lt-products', PRODUCTS.concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; }))) +
         '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') +
@@ -205,14 +263,41 @@
       thumbs();
     }
     // office only: what this ticket is charged at, with an optional special rate just for this ticket
+    function chargesEditor(list, prefix) {
+      list = list && list.length ? list : [{ name: '', amount: '', unit: 'flat', auto: false }];
+      return '<div class="lt-oc" id="' + prefix + 'list">' + list.map(function (c, i) {
+        return '<div class="lt-oc-row" data-oc="' + i + '">' +
+          '<input name="' + prefix + 'name_' + i + '" value="' + esc(c.name || '') + '" placeholder="Charge name (disposal, pad…)" aria-label="Charge name">' +
+          '<input name="' + prefix + 'amount_' + i + '" type="number" step="0.01" min="0" max="100000" inputmode="decimal" value="' + (c.amount == null ? '' : c.amount) + '" placeholder="$" aria-label="Amount">' +
+          '<select name="' + prefix + 'unit_' + i + '" aria-label="Unit">' + OC_UNITS.map(function (u) { return '<option value="' + u[0] + '"' + (c.unit === u[0] ? ' selected' : '') + '>' + esc(u[1]) + '</option>'; }).join('') + '</select>' +
+          '<label class="check"><input type="checkbox" name="' + prefix + 'auto_' + i + '"' + (c.auto ? ' checked' : '') + '> Auto</label>' +
+          '<button type="button" class="btn sm sec" data-act="lt-oc-remove" data-prefix="' + prefix + '" data-n="' + i + '" aria-label="Remove charge">✕</button></div>';
+      }).join('') + '</div><button type="button" class="btn sm sec" data-act="lt-oc-add" data-prefix="' + prefix + '" id="' + prefix + 'add">Add a charge</button>';
+    }
+    function readCharges(f, prefix) {
+      var out = [], i = 0;
+      while (f.querySelector('[name="' + prefix + 'name_' + i + '"]')) {
+        var name = C.str(f.elements[prefix + 'name_' + i].value), amount = C.num(f.elements[prefix + 'amount_' + i].value);
+        var unit = f.elements[prefix + 'unit_' + i] ? f.elements[prefix + 'unit_' + i].value : 'flat';
+        var auto = !!(f.elements[prefix + 'auto_' + i] && f.elements[prefix + 'auto_' + i].checked);
+        if (name && amount != null) out.push({ name: name, amount: amount, unit: OC_SHORT[unit] ? unit : 'flat', auto: auto });
+        i++;
+      }
+      return out;
+    }
     function ratesPanel(t) {
-      var o = t.id ? S().get('load_ticket_rates', t.id) : null, r = (o && pickRates(o, o.source)) || liveRates(t) || { basis: 'both' }, a = t.id ? amounts(t) : null;
+      var o = t.id ? S().get('load_ticket_rates', t.id) : null, r = (o && pickRates(o, o.source)) || liveRates(t) || { basis: 'both', fsc_type: 'none', other_charges: [] }, a = t.id ? amounts(t) : null;
       var v = function (x) { return x == null ? '' : x; }, nf = function (l, n, x) { return C.field(l, n, v(x), { type: 'number', step: '0.01', extra: 'min="0" max="100000" inputmode="decimal"' }); };
+      var live = liveRates(t), unk = live && live.confidence === 'unknown';
+      var breakdown = a && a.rates ? esc(rateSrcLabel(a.rates)) + ': ' + money(a.vol) + ' volume + ' + money(a.hr) + ' hourly + ' + money(a.wait) + ' wait + ' + money(a.chain) + ' chain-ups + ' + money(a.fsc) + ' FSC + ' + money(a.other) + ' other = <b>' + money(a.total) + '</b> (as last saved)' : 'Rates come from the customer (or default) on the Rates page' + (a ? ' — none set for this customer yet.' : ' once the ticket is saved.');
       return '<fieldset class="lt-rates" id="lt-rates"><legend>Rates and amount (office only)</legend>' +
-        '<p class="muted" style="margin-top:0">' + (a && a.rates ? esc(rateSrcLabel(a.rates)) + ': ' + money(a.vol) + ' volume + ' + money(a.hr) + ' hourly + ' + money(a.wait) + ' wait + ' + money(a.chain) + ' chain-ups = <b>' + money(a.total) + '</b> (as last saved)' : 'Rates come from the customer (or default) on the Rates page' + (a ? ' — none set for this customer yet.' : ' once the ticket is saved.')) + '</p>' +
+        '<p class="muted" style="margin-top:0">' + breakdown + '</p>' +
+        (unk ? '<p class="muted" id="lt-rate-unknown">These customer rates are marked <b>unknown / manual</b>' + (live.rate_source ? ' (' + esc(live.rate_source) + ')' : '') + '. Update them when a rate sheet is on file.</p>' : '') +
         '<label class="check"><input type="checkbox" name="ov_on"' + (o && o.source === 'override' ? ' checked' : '') + '> Use special rates for this ticket</label>' +
-        '<div class="grid">' + C.select('Billing', 'ov_basis', BASIS, r.basis) + nf('$ per m³', 'ov_rate_m3', r.rate_m3) + nf('$ per hour', 'ov_rate_hour', r.rate_hour) + nf('$ per wait hour', 'ov_rate_wait', r.rate_wait) + nf('$ per chain-up', 'ov_chain', r.chainup_charge) + '</div>' +
-        (o && o.source === 'approved' ? '<p class="muted">These rates were locked when the ticket was approved. Tick the box and save to change them for this ticket only.</p>' : '') + '</fieldset>';
+        '<div class="grid">' + C.select('Billing', 'ov_basis', BASIS, r.basis) + nf('$ per m³', 'ov_rate_m3', r.rate_m3) + nf('$ per hour', 'ov_rate_hour', r.rate_hour) + nf('$ per wait hour', 'ov_rate_wait', r.rate_wait) + nf('$ per chain-up', 'ov_chain', r.chainup_charge) +
+        C.select('Fuel surcharge', 'ov_fsc_type', FSC_TYPES, r.fsc_type || 'none') + nf('FSC value', 'ov_fsc_value', r.fsc_value) + C.field('FSC effective date', 'ov_fsc_effective', r.fsc_effective || '', { type: 'date' }) + '</div>' +
+        '<label>Other charges</label><p class="muted" style="margin:.2rem 0 .4rem">Auto charges come from the customer rate and can be turned off. Add a manual charge for anything not on the rate card.</p>' + chargesEditor(r.other_charges, 'oc_') +
+        (o && o.source === 'approved' ? '<p class="muted">These rates were locked when the ticket was approved (including FSC and other charges). Tick the box and save to change them for this ticket only.</p>' : '') + '</fieldset>';
     }
     function pageView(t) {
       var row = function (l, v) { return v === '' || v == null ? '' : '<tr><th>' + esc(l) + '</th><td>' + esc(v) + '</td></tr>'; };
@@ -229,6 +314,7 @@
     }
     document.addEventListener('change', function (e) {
       var t = e.target; if (!t || !t.hasAttribute) return;
+      if (t.hasAttribute('data-lt-csv')) { var file = t.files && t.files[0]; t.value = ''; if (file) importCsvFile(file); return; }
       if (t.hasAttribute('data-lt-auto')) { var f = t.closest('form'); if (f) { if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); } return; }
       if (!t.hasAttribute('data-lt-file') || !DRAFT) return;
       var file = t.files[0]; t.value = ''; if (!file) return;
@@ -252,8 +338,9 @@
       if (vol != null && (vol < 0 || vol > 1000)) return C.toast('Volume must be between 0 and 1000 m³.');
       if (wait != null && (wait < 0 || wait > 48)) return C.toast('Wait hours must be between 0 and 48.');
       if (chain < 0 || chain > 20) return C.toast('Chain-ups must be between 0 and 20.');
-      var ov = A && d.ov_on === 'on' ? { basis: ['m3', 'hourly'].indexOf(d.ov_basis) >= 0 ? d.ov_basis : 'both', rate_m3: C.num(d.ov_rate_m3), rate_hour: C.num(d.ov_rate_hour), rate_wait: C.num(d.ov_rate_wait), chainup_charge: C.num(d.ov_chain) } : null;
-      if (ov && [ov.rate_m3, ov.rate_hour, ov.rate_wait, ov.chainup_charge].some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
+      var ov = A && d.ov_on === 'on' ? { basis: ['m3', 'hourly'].indexOf(d.ov_basis) >= 0 ? d.ov_basis : 'both', rate_m3: C.num(d.ov_rate_m3), rate_hour: C.num(d.ov_rate_hour), rate_wait: C.num(d.ov_rate_wait), chainup_charge: C.num(d.ov_chain),
+        fsc_type: ['percent', 'hour', 'm3'].indexOf(d.ov_fsc_type) >= 0 ? d.ov_fsc_type : 'none', fsc_value: C.num(d.ov_fsc_value), fsc_effective: C.dt(d.ov_fsc_effective), other_charges: readCharges(f, 'oc_') } : null;
+      if (ov && [ov.rate_m3, ov.rate_hour, ov.rate_wait, ov.chainup_charge, ov.fsc_value].concat(ov.other_charges.map(function (c) { return c.amount; })).some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
       if (hours == null) hours = timeDiff(d.start_time, d.end_time);
       if (hours != null && (hours < 0 || hours > 48)) return C.toast('Hours must be between 0 and 48.');
       var tn = C.str(d.ticket_number), driver = A && d.driver_id ? d.driver_id : old ? old.driver_id : uid;
@@ -287,7 +374,8 @@
     function snapshot(t) {
       if (S().get('load_ticket_rates', t.id)) return Promise.resolve();
       var r = liveRates(t) || { basis: 'both' };
-      return S().save('load_ticket_rates', { id: t.id, source: 'approved', basis: r.basis, rate_m3: r.rate_m3 == null ? null : r.rate_m3, rate_hour: r.rate_hour == null ? null : r.rate_hour, rate_wait: r.rate_wait == null ? null : r.rate_wait, chainup_charge: r.chainup_charge == null ? null : r.chainup_charge, created_by: me().id, deleted: false });
+      return S().save('load_ticket_rates', { id: t.id, source: 'approved', basis: r.basis, rate_m3: r.rate_m3 == null ? null : r.rate_m3, rate_hour: r.rate_hour == null ? null : r.rate_hour, rate_wait: r.rate_wait == null ? null : r.rate_wait, chainup_charge: r.chainup_charge == null ? null : r.chainup_charge,
+        fsc_type: r.fsc_type || 'none', fsc_value: r.fsc_value == null ? null : r.fsc_value, fsc_effective: r.fsc_effective || null, other_charges: normCharges(r.other_charges), created_by: me().id, deleted: false });
     }
     function setStatus(ids, st) {
       var stamp = new Date().toISOString();
@@ -302,12 +390,29 @@
         });
       }, Promise.resolve());
     }
-    C.acts['lt-approve'] = function (el) { if (!admin()) return; setStatus([el.dataset.id], 'approved').then(function () { C.flash('ok', 'Ticket approved.'); C.render(); }); };
-    C.acts['lt-unapprove'] = function (el) { if (!admin()) return; setStatus([el.dataset.id], 'submitted').then(function () { C.flash('ok', 'Ticket set back to submitted.'); C.render(); }); };
+    C.acts['lt-approve'] = function (el) {
+      if (!admin()) return;
+      var t = S().get('load_tickets', el.dataset.id); if (!t) return;
+      if (!canApprove(t)) { SKIP = null; C.flash('err', 'This ticket can\'t be approved until a rate is set' + ((t.customer || '').trim() ? ' for ' + t.customer.trim() : '') + '.'); C.render(); return; }
+      setStatus([t.id], 'approved').then(function () { SKIP = null; C.flash('ok', 'Ticket approved.'); C.render(); });
+    };
+    C.acts['lt-unapprove'] = function (el) { if (!admin()) return; setStatus([el.dataset.id], 'submitted').then(function () { SKIP = null; C.flash('ok', 'Ticket set back to submitted.'); C.render(); }); };
     C.acts['lt-approve-all'] = function () {
-      if (!admin()) return; var ids = applyFilter(readFilter(C.parseHash().q)).filter(function (t) { return t.status !== 'approved'; }).map(function (t) { return t.id; });
-      if (!ids.length || !window.confirm('Approve ' + ids.length + ' ticket' + (ids.length === 1 ? '' : 's') + '? Drivers can no longer change approved tickets.')) return;
-      setStatus(ids, 'approved').then(function () { C.flash('ok', ids.length + ' ticket' + (ids.length === 1 ? '' : 's') + ' approved.'); C.render(); });
+      if (!admin()) return;
+      var shown = applyFilter(readFilter(C.parseHash().q)).filter(function (t) { return t.status !== 'approved'; });
+      var yes = [], no = [];
+      shown.forEach(function (t) { (canApprove(t) ? yes : no).push(t); });
+      if (!shown.length) return;
+      if (!yes.length) { SKIP = { approved: 0, skipped: no.map(skipNote) }; C.flash('err', 'None of these tickets can be approved until a rate is set.'); C.render(); return; }
+      var msg = no.length
+        ? 'Approve ' + yes.length + ' of ' + shown.length + '? ' + no.length + ' ticket' + (no.length === 1 ? ' has' : 's have') + ' no rate and will be skipped.'
+        : 'Approve ' + yes.length + ' ticket' + (yes.length === 1 ? '' : 's') + '? Drivers can no longer change approved tickets.';
+      if (!window.confirm(msg)) return;
+      setStatus(yes.map(function (t) { return t.id; }), 'approved').then(function () {
+        SKIP = no.length ? { approved: yes.length, skipped: no.map(skipNote) } : null;
+        C.flash('ok', yes.length + ' ticket' + (yes.length === 1 ? '' : 's') + ' approved.' + (no.length ? ' ' + no.length + ' skipped (no rate).' : ''));
+        C.render();
+      });
     };
     C.acts['lt-delete'] = function (el) {
       var t = S().get('load_tickets', el.dataset.id); if (!t) return;
@@ -319,36 +424,56 @@
     // ---------- customer rates (admin) ----------
     function rateLine(r) {
       var x = function (v) { return v == null ? '<span class="muted">—</span>' : money(v); };
-      return '<td>' + (r.is_default ? '<b>Default</b> <span class="muted">(customers without their own rate)</span>' : '<b>' + esc(r.customer) + '</b>') + '</td><td>' + esc(BASIS_SHORT[r.basis] || r.basis) + '</td><td class="num">' + x(r.rate_m3) + '</td><td class="num">' + x(r.rate_hour) + '</td><td class="num">' + x(r.rate_wait) + '</td><td class="num">' + x(r.chainup_charge) + '</td>';
+      var fsc = fscLabel(r) || '—', oc = normCharges(r.other_charges), unk = r.confidence === 'unknown';
+      return '<td>' + (r.is_default ? '<b>Default</b> <span class="muted">(customers without their own rate)</span>' : '<b>' + esc(r.customer) + '</b>') + (unk ? ' <span class="badge b-window2">Unknown / manual</span>' : '') + (r.source ? '<div class="muted">' + esc(r.source) + (r.effective_date ? ' · ' + esc(r.effective_date) : '') + '</div>' : '') + '</td><td>' + esc(BASIS_SHORT[r.basis] || r.basis) + '</td><td class="num">' + x(r.rate_m3) + '</td><td class="num">' + x(r.rate_hour) + '</td><td class="num">' + x(r.rate_wait) + '</td><td class="num">' + x(r.chainup_charge) + '</td><td>' + esc(fsc) + '</td><td>' + (oc.length ? oc.map(function (c) { return esc(c.name) + ' ' + money(c.amount) + ' ' + (OC_SHORT[c.unit] || c.unit) + (c.auto ? ' (auto)' : ''); }).join('<br>') : '—') + '</td>';
     }
+    var IMPORT = null;
     function pageRates() {
       if (!admin()) return C.go('#/loads');
       var rows = S().list('customer_rates').filter(function (r) { return !r.is_default; }).sort(function (a, b) { return String(a.customer).localeCompare(String(b.customer)); }), def = defaultRow();
       var missing = distinct('customer').filter(function (c) { return !customerRow(c); });
-      C.layout('Load ticket rates', '<div class="page-head"><div><div class="eyebrow"><a href="#/loads">Load tickets</a></div><h1>Rates</h1></div><div class="actions"><a class="btn" href="#/load-rate/new" id="lr-new">' + icon('plus') + ' Add customer rate</a></div></div>' +
-        '<div class="card table-wrap"><table class="tbl" id="lr-table"><thead><tr><th>Customer</th><th>Billing</th><th class="num">$ / m³</th><th class="num">$ / hour</th><th class="num">$ / wait hour</th><th class="num">$ / chain-up</th><th></th></tr></thead><tbody>' +
-        (def ? '<tr data-lr="default">' + rateLine(def) + '<td><a href="#/load-rate/default">Edit</a></td></tr>' : '<tr data-lr="default"><td><b>Default</b> <span class="muted">(customers without their own rate)</span></td><td colspan="5" class="muted">Not set</td><td><a href="#/load-rate/default">Set</a></td></tr>') +
+      var preview = '';
+      if (IMPORT) {
+        preview = '<div class="card table-wrap" id="lr-import"><div class="card-h"><b>Import preview</b> <span class="muted">' + esc(IMPORT.file || 'CSV') + (IMPORT.errors.length ? ' · ' + IMPORT.errors.length + ' row' + (IMPORT.errors.length === 1 ? '' : 's') + ' skipped' : '') + '</span></div>' +
+          (IMPORT.errors.length ? '<p class="muted" id="lr-import-errors">' + IMPORT.errors.map(esc).join('<br>') + '</p>' : '') +
+          '<table class="tbl"><thead><tr><th></th><th>Customer</th><th>Billing</th><th>Rates</th><th>FSC</th><th>Other charges</th><th>Effective</th><th>Source</th><th>Confidence</th></tr></thead><tbody>' +
+          IMPORT.rows.map(function (r) {
+            var rates = [['m³', r.rate_m3], ['hour', r.rate_hour], ['wait', r.rate_wait], ['chain-up', r.chainup_charge]].filter(function (x) { return x[1] != null; }).map(function (x) { return money(x[1]) + ' / ' + x[0]; }).join(', ') || '—';
+            return '<tr><td>' + (r.action === 'update' ? '<span class="badge b-window2">Update</span>' : '<span class="badge b-ok">New</span>') + '</td><td>' + (r.is_default ? '<b>Default</b>' : esc(r.customer)) + '</td><td>' + esc(BASIS_SHORT[r.basis] || r.basis) + '</td><td>' + esc(rates) + '</td><td>' + esc(fscLabel(r) || '—') + '</td><td>' + (r.other_charges.length ? r.other_charges.map(function (c) { return esc(c.name) + ' ' + money(c.amount) + ' ' + (OC_SHORT[c.unit] || ''); }).join('<br>') : '—') + '</td><td>' + esc(r.effective_date || '') + '</td><td>' + esc(r.source || '') + '</td><td>' + (r.confidence === 'unknown' ? 'Unknown / manual' : 'Known') + '</td></tr>';
+          }).join('') + '</tbody></table>' +
+          '<div class="actions"><button type="button" class="btn" data-act="lt-import-save" id="lr-import-save">' + icon('check') + ' Save ' + IMPORT.rows.length + ' rate' + (IMPORT.rows.length === 1 ? '' : 's') + '</button><button type="button" class="btn sec" data-act="lt-import-cancel" id="lr-import-cancel">Cancel</button></div></div>';
+      }
+      C.layout('Load ticket rates', '<div class="page-head"><div><div class="eyebrow"><a href="#/loads">Load tickets</a></div><h1>Rates</h1></div><div class="actions"><a class="btn" href="#/load-rate/new" id="lr-new">' + icon('plus') + ' Add customer rate</a>' +
+        '<label class="btn sec" id="lr-import-btn">' + icon('upload') + ' Import CSV<input type="file" accept=".csv,text/csv" data-lt-csv hidden></label></div></div>' + preview +
+        '<div class="card table-wrap"><table class="tbl" id="lr-table"><thead><tr><th>Customer</th><th>Billing</th><th class="num">$ / m³</th><th class="num">$ / hour</th><th class="num">$ / wait hour</th><th class="num">$ / chain-up</th><th>FSC</th><th>Other charges</th><th></th></tr></thead><tbody>' +
+        (def ? '<tr data-lr="default">' + rateLine(def) + '<td><a href="#/load-rate/default">Edit</a></td></tr>' : '<tr data-lr="default"><td><b>Default</b> <span class="muted">(customers without their own rate)</span></td><td colspan="7" class="muted">Not set</td><td><a href="#/load-rate/default">Set</a></td></tr>') +
         rows.map(function (r) { return '<tr data-lr="' + r.id + '">' + rateLine(r) + '<td><a href="#/load-rate/' + r.id + '">Edit</a></td></tr>'; }).join('') + '</tbody></table></div>' +
         (missing.length ? '<h2>Customers on tickets without their own rate</h2><div class="card" id="lr-missing"><div class="chips">' + missing.map(function (c) { return '<a class="chip" href="#/load-rate/new?customer=' + encodeURIComponent(c) + '">' + esc(c) + ' <span class="muted">+ add rate</span></a>'; }).join('') + '</div><p class="muted">These use the default rate' + (def ? '' : ' (not set, so they are not charged)') + '.</p></div>' : '') +
-        '<div class="card"><b>How billing works</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>A ticket uses its customer\'s rate row (name matched ignoring capitals and spaces), else the Default row.</li>' +
+        '<div class="card"><b>How billing works</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>A ticket uses its customer\'s rate row (name matched ignoring capitals and spaces), else the Default row. Enter rates by hand when you don\'t have a sheet yet (mark them <i>unknown / manual</i>), or import a CSV of the compiled rate sheets.</li>' +
         '<li><b>Billing</b> decides the main charge: <i>Volume only</i> = m³ × $/m³; <i>Hourly only</i> = hours × $/hour; <i>Both</i> = both lines (only use it if you really bill both).</li>' +
         '<li>Wait hours × $/wait hour and chain-ups × $/chain-up are always added when those rates are filled in. Wait hours are separate from hours. A blank rate is not charged.</li>' +
-        '<li>When you approve a ticket its rates are locked onto it, so changing a rate later only affects tickets not yet approved. You can give one ticket special rates on the ticket itself.</li>' +
+        '<li><b>Fuel surcharge</b> is % of line-haul (volume $ + hourly $), or a $ per hour or $ per m³, with its own effective date so you can update it when fuel changes. It is added to the ticket total.</li>' +
+        '<li><b>Other charges</b> (disposal, pad, etc.) can auto-apply from the customer card, or be added by hand on one ticket. Units: flat, per ticket, per m³, or per hour.</li>' +
+        '<li>A ticket cannot be approved until a main charge rate is set. When you approve a ticket its rates, FSC and other charges are locked onto it, so later rate changes only affect tickets not yet approved.</li>' +
         '<li>Drivers never see rates or dollar amounts.</li></ul></div>');
     }
     function pageRateForm(q, id) {
       if (!admin()) return C.go('#/loads');
       var isDef = id === 'default', r = isDef ? defaultRow() : id === 'new' ? null : S().get('customer_rates', id);
       if (id !== 'new' && !isDef && !r) return C.layout('Rates', '<h1>Rates</h1><div class="card muted">That rate is not on this device. <a href="#/load-rates">Back to rates</a></div>');
-      r = r || { customer: id === 'new' ? q.customer || '' : '', basis: 'both' };
+      r = r || { customer: id === 'new' ? q.customer || '' : '', basis: 'both', fsc_type: 'none', other_charges: [], confidence: q.confidence || 'unknown' };
       var nf = function (l, n, x, hint) { return C.field(l, n, x == null ? '' : x, { type: 'number', step: '0.01', hint: hint, extra: 'min="0" max="100000" inputmode="decimal"' }); };
       C.layout(isDef ? 'Default rate' : r.id ? 'Rate for ' + r.customer : 'New customer rate',
         '<div class="page-head"><div><div class="eyebrow"><a href="#/load-rates">Rates</a></div><h1>' + (isDef ? 'Default rate' : r.id ? esc(r.customer) : 'New customer rate') + '</h1></div></div>' +
         '<form data-form="lt-rate" data-id="' + (isDef ? DEFAULT_ID : r.id || '') + '" data-default="' + (isDef ? '1' : '') + '" class="card" id="lr-form"><div class="grid">' +
         (isDef ? '' : C.field('Customer *', 'customer', r.customer || '', { required: true, placeholder: 'as written on the tickets', extra: 'list="lr-customers" autocomplete="off"' })) +
-        C.select('Billing', 'basis', BASIS, r.basis) + nf('$ per m³', 'rate_m3', r.rate_m3) + nf('$ per hour', 'rate_hour', r.rate_hour) + nf('$ per wait hour', 'rate_wait', r.rate_wait) + nf('$ per chain-up', 'chainup_charge', r.chainup_charge, 'flat, each') + '</div>' +
+        C.select('Billing', 'basis', BASIS, r.basis) + nf('$ per m³', 'rate_m3', r.rate_m3) + nf('$ per hour', 'rate_hour', r.rate_hour) + nf('$ per wait hour', 'rate_wait', r.rate_wait) + nf('$ per chain-up', 'chainup_charge', r.chainup_charge, 'flat, each') +
+        C.select('Fuel surcharge', 'fsc_type', FSC_TYPES, r.fsc_type || 'none') + nf('FSC value', 'fsc_value', r.fsc_value) + C.field('FSC effective date', 'fsc_effective', r.fsc_effective || '', { type: 'date' }) +
+        C.field('Rates effective date', 'effective_date', r.effective_date || '', { type: 'date' }) + C.field('Source', 'source', r.source || '', { placeholder: 'rate sheet, email, entered by hand…' }) +
+        C.select('Confidence', 'confidence', [['known', 'Known — from a rate sheet'], ['unknown', 'Unknown / manual — entered by hand']], r.confidence || 'known') + '</div>' +
+        '<label>Other charges</label><p class="muted" style="margin:.2rem 0 .4rem">Tick Auto to put the charge on every ticket for this customer. Leave it off for charges you will add only when they come up.</p>' + chargesEditor(r.other_charges, 'rc_') +
         C.field('Notes', 'notes', r.notes || '', { type: 'textarea' }) + datalist('lr-customers', distinct('customer')) +
-        '<p class="muted">Leave a rate blank to not charge that line. Changes apply to tickets that are not approved yet.</p>' +
+        '<p class="muted">Leave a rate blank to not charge that line. Changes apply to tickets that are not approved yet. Update the fuel surcharge when fuel prices change — it has its own effective date.</p>' +
         '<div class="actions"><button class="btn" id="lr-save">' + icon('check') + ' Save rate</button>' + (r.id && !isDef ? '<button type="button" class="btn sec danger" data-act="lt-rate-delete" data-id="' + r.id + '" id="lr-delete">Delete</button>' : '') + '</div></form>');
     }
     C.forms['lt-rate'] = function (f, d) {
@@ -356,16 +481,144 @@
       var isDef = f.dataset['default'] === '1', id = f.dataset.id || null, name = isDef ? null : C.str(d.customer);
       if (!isDef && !name) return C.toast('Enter the customer name.');
       var clash = !isDef && customerRow(name); if (clash && clash.id !== id) return C.toast('There is already a rate for ' + clash.customer + '.');
-      var m = { rate_m3: C.num(d.rate_m3), rate_hour: C.num(d.rate_hour), rate_wait: C.num(d.rate_wait), chainup_charge: C.num(d.chainup_charge) };
-      if (Object.keys(m).some(function (k) { return m[k] != null && (m[k] < 0 || m[k] > 100000); })) return C.toast('Rates must be between 0 and 100000.');
+      var m = { rate_m3: C.num(d.rate_m3), rate_hour: C.num(d.rate_hour), rate_wait: C.num(d.rate_wait), chainup_charge: C.num(d.chainup_charge), fsc_value: C.num(d.fsc_value), other_charges: readCharges(f, 'rc_') };
+      if ([m.rate_m3, m.rate_hour, m.rate_wait, m.chainup_charge, m.fsc_value].concat(m.other_charges.map(function (c) { return c.amount; })).some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
       var old = id ? S().get('customer_rates', id) : null;
-      S().save('customer_rates', Object.assign({}, old || {}, m, { id: id || window.FleetSync.uuid(), customer: name, is_default: isDef, basis: ['m3', 'hourly'].indexOf(d.basis) >= 0 ? d.basis : 'both', notes: C.str(d.notes), created_by: old ? old.created_by : me().id, deleted: false }))
+      S().save('customer_rates', Object.assign({}, old || {}, m, { id: id || window.FleetSync.uuid(), customer: name, is_default: isDef, basis: ['m3', 'hourly'].indexOf(d.basis) >= 0 ? d.basis : 'both',
+        fsc_type: ['percent', 'hour', 'm3'].indexOf(d.fsc_type) >= 0 ? d.fsc_type : 'none', fsc_effective: C.dt(d.fsc_effective), effective_date: C.dt(d.effective_date), source: C.str(d.source), confidence: d.confidence === 'unknown' ? 'unknown' : 'known', notes: C.str(d.notes), created_by: old ? old.created_by : me().id, deleted: false }))
         .then(function () { C.flash('ok', 'Rate saved.'); C.go('#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
     };
     C.acts['lt-rate-delete'] = function (el) {
       if (!admin() || !window.confirm('Delete this rate? Tickets that are not approved yet will use the default rate.')) return;
       S().remove('customer_rates', el.dataset.id).then(function () { C.flash('ok', 'Rate deleted.'); C.go('#/load-rates'); });
     };
+    // ---------- CSV import of compiled rate sheets ----------
+    function parseCsv(text) {
+      var rows = [], i = 0, cur = '', row = [], q = false;
+      text = String(text || '').replace(/^\ufeff/, '');
+      while (i < text.length) {
+        var c = text[i];
+        if (q) {
+          if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+          else cur += c;
+        } else if (c === '"') q = true;
+        else if (c === ',') { row.push(cur); cur = ''; }
+        else if (c === '\n' || (c === '\r' && text[i + 1] === '\n')) { row.push(cur); cur = ''; if (row.some(function (x) { return String(x).trim(); })) rows.push(row); row = []; if (c === '\r') i++; }
+        else if (c !== '\r') cur += c;
+        i++;
+      }
+      if (cur !== '' || row.length) { row.push(cur); if (row.some(function (x) { return String(x).trim(); })) rows.push(row); }
+      return rows;
+    }
+    function csvHeaderMap(h) {
+      var aliases = { customer: 'customer', charge_type: 'charge_type', chargetype: 'charge_type', type: 'charge_type', rate: 'rate', unit: 'unit', units: 'unit', basis_notes: 'basis_notes', basisnotes: 'basis_notes', notes: 'basis_notes', basis: 'basis_notes', effective_date: 'effective_date', effectivedate: 'effective_date', effective: 'effective_date', source: 'source', confidence: 'confidence', status: 'confidence' };
+      var map = {};
+      h.forEach(function (name, i) {
+        var k = String(name || '').trim().toLowerCase().replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+        if (aliases[k]) map[aliases[k]] = i;
+      });
+      return map;
+    }
+    function kindOf(type, unit) {
+      var t = String(type || '').trim().toLowerCase(), u = String(unit || '').trim().toLowerCase();
+      if (/^(m3|m³|volume|vol|per_?m3|rate_m3|\$\/m3)$/.test(t) || (t === 'rate' && /m3|m³/.test(u))) return 'm3';
+      if (/^(hour|hourly|hours|per_?hour|rate_hour|\$\/h)$/.test(t) || (t === 'rate' && /hour|hr/.test(u))) return 'hour';
+      if (/^(wait|wait_?hours?)$/.test(t)) return 'wait';
+      if (/^(chain|chain-?up|chainup)$/.test(t)) return 'chain';
+      if (/^(fsc|fuel|fuel_?surcharge)$/.test(t)) return 'fsc';
+      return 'other';
+    }
+    function unitOf(unit, kind) {
+      var u = String(unit || '').trim().toLowerCase();
+      if (/%|percent|pct/.test(u)) return 'percent';
+      if (/m3|m³/.test(u)) return 'm3';
+      if (/hour|hr/.test(u)) return 'hour';
+      if (/ticket/.test(u)) return 'ticket';
+      if (/flat|each|lump/.test(u)) return 'flat';
+      if (kind === 'fsc') return 'percent';
+      if (kind === 'm3' || kind === 'hour') return kind;
+      return 'flat';
+    }
+    function confOf(v) { v = String(v || '').trim().toLowerCase(); return /unknown|manual|estimate|guess|hand|low/.test(v) ? 'unknown' : 'known'; }
+    function basisOf(notes) {
+      var n = String(notes || '').toLowerCase();
+      if (/volume only|m3 only|per m/.test(n) && !/hour/.test(n)) return 'm3';
+      if (/hourly only|hour only/.test(n)) return 'hourly';
+      if (/both/.test(n)) return 'both';
+      return null;
+    }
+    function buildImport(text, filename) {
+      var table = parseCsv(text);
+      if (!table.length) return { rows: [], errors: ['The file is empty.'], file: filename };
+      var map = csvHeaderMap(table[0]), errors = [], groups = {};
+      if (map.customer == null || map.charge_type == null || map.rate == null) return { rows: [], errors: ['The header must include customer, charge_type and rate columns (plus unit, basis_notes, effective_date, source, confidence).'], file: filename };
+      table.slice(1).forEach(function (row, n) {
+        var get = function (k) { return map[k] != null ? String(row[map[k]] == null ? '' : row[map[k]]).trim() : ''; };
+        var rawName = get('customer'), isDef = !rawName || /^default$/i.test(rawName), name = isDef ? 'Default' : rawName;
+        var type = get('charge_type'), rate = C.num(get('rate')), unit = get('unit'), notes = get('basis_notes'), eff = C.dt(get('effective_date')), src = get('source'), conf = confOf(get('confidence'));
+        var line = 'Row ' + (n + 2);
+        if (!type) { errors.push(line + ': missing charge_type.'); return; }
+        if (rate == null) { errors.push(line + ': rate must be a number.'); return; }
+        if (rate < 0 || rate > 100000) { errors.push(line + ': rate is out of range.'); return; }
+        var key = isDef ? '__default__' : custKey(name);
+        var g = groups[key] || (groups[key] = { customer: isDef ? null : name, is_default: isDef, basis: 'both', rate_m3: null, rate_hour: null, rate_wait: null, chainup_charge: null, fsc_type: 'none', fsc_value: null, fsc_effective: null, other_charges: [], effective_date: null, source: '', confidence: 'known', notes: '' });
+        var kind = kindOf(type, unit), u = unitOf(unit, kind);
+        if (kind === 'm3') g.rate_m3 = rate;
+        else if (kind === 'hour') g.rate_hour = rate;
+        else if (kind === 'wait') g.rate_wait = rate;
+        else if (kind === 'chain') g.chainup_charge = rate;
+        else if (kind === 'fsc') { g.fsc_type = u === 'hour' ? 'hour' : u === 'm3' ? 'm3' : 'percent'; g.fsc_value = rate; g.fsc_effective = eff || g.fsc_effective; }
+        else g.other_charges.push({ name: type, amount: rate, unit: u === 'percent' ? 'flat' : u, auto: /auto|always|yes/.test(notes.toLowerCase()) });
+        var b = basisOf(notes); if (b) g.basis = b;
+        if (eff && !g.effective_date) g.effective_date = eff;
+        if (src && !g.source) g.source = src;
+        if (conf === 'unknown') g.confidence = 'unknown';
+        if (notes && kind !== 'other' && !g.notes) g.notes = notes;
+      });
+      var rows = Object.keys(groups).map(function (k) {
+        var g = groups[k], existing = g.is_default ? defaultRow() : customerRow(g.customer);
+        g.action = existing ? 'update' : 'new'; g.existing_id = existing ? existing.id : null;
+        if (g.basis === 'both' && g.rate_m3 != null && g.rate_hour == null) g.basis = 'm3';
+        if (g.basis === 'both' && g.rate_hour != null && g.rate_m3 == null) g.basis = 'hourly';
+        return g;
+      }).sort(function (a, b) { return (a.is_default ? 0 : 1) - (b.is_default ? 0 : 1) || String(a.customer).localeCompare(String(b.customer)); });
+      return { rows: rows, errors: errors, file: filename };
+    }
+    function importCsvFile(file) {
+      if (!admin()) return;
+      if (!file || (file.size && file.size > 2 * 1024 * 1024)) return C.toast('Please choose a CSV under 2 MB.');
+      var reader = new FileReader();
+      reader.onload = function () {
+        IMPORT = buildImport(String(reader.result || ''), file.name);
+        if (!IMPORT.rows.length) { C.toast(IMPORT.errors[0] || 'Nothing to import.'); IMPORT = null; return; }
+        C.go('#/load-rates');
+      };
+      reader.onerror = function () { C.toast('Could not read that file.'); };
+      reader.readAsText(file);
+    }
+    C.acts['lt-import-cancel'] = function () { IMPORT = null; C.go('#/load-rates'); };
+    C.acts['lt-import-save'] = function () {
+      if (!admin() || !IMPORT || !IMPORT.rows.length) return;
+      var rows = IMPORT.rows.slice();
+      rows.reduce(function (p, r) {
+        return p.then(function () {
+          var old = r.existing_id ? S().get('customer_rates', r.existing_id) : (r.is_default ? defaultRow() : customerRow(r.customer));
+          var mergedOc = normCharges((old && old.other_charges) || []).reduce(function (acc, c) { acc[c.name.toLowerCase()] = c; return acc; }, {});
+          r.other_charges.forEach(function (c) { mergedOc[c.name.toLowerCase()] = c; });
+          return S().save('customer_rates', Object.assign({}, old || {}, {
+            id: (old && old.id) || (r.is_default ? DEFAULT_ID : window.FleetSync.uuid()),
+            customer: r.is_default ? null : r.customer, is_default: !!r.is_default, basis: r.basis,
+            rate_m3: r.rate_m3, rate_hour: r.rate_hour, rate_wait: r.rate_wait, chainup_charge: r.chainup_charge,
+            fsc_type: r.fsc_type, fsc_value: r.fsc_value, fsc_effective: r.fsc_effective, other_charges: Object.keys(mergedOc).map(function (k) { return mergedOc[k]; }),
+            effective_date: r.effective_date || (old && old.effective_date) || null, source: r.source || (old && old.source) || null, confidence: r.confidence,
+            notes: r.notes || (old && old.notes) || null, created_by: old ? old.created_by : me().id, deleted: false
+          }));
+        });
+      }, Promise.resolve()).then(function () {
+        var n = rows.length; IMPORT = null; C.flash('ok', n + ' rate' + (n === 1 ? '' : 's') + ' imported.'); C.go('#/load-rates');
+      }).catch(function (e) { C.toast('Could not import: ' + (e && e.message || e)); });
+    };
+
 
     // ---------- Excel export (SheetJS, loaded on demand from the app files so it works offline) ----------
     function loadXLSX() {
@@ -392,7 +645,9 @@
       if (A) c = c.concat([
         ['Billing', function (t) { var r = ratesFor(t); return r ? BASIS_SHORT[r.basis] : ''; }, 12], ['Rate $/m³', rt('rate_m3'), 10], ['Rate $/hour', rt('rate_hour'), 11], ['Rate $/wait hour', rt('rate_wait'), 15], ['Chain-up charge $', rt('chainup_charge'), 17],
         ['Rate source', function (t) { var r = ratesFor(t); return r ? rateSrcLabel(r) : 'no rate set'; }, 24],
-        ['Volume $', am('vol'), 11], ['Hourly $', am('hr'), 11], ['Wait $', am('wait'), 10], ['Chain-up $', am('chain'), 11], ['Total $', am('total'), 12]]);
+        ['FSC', function (t) { var r = ratesFor(t); return r ? fscLabel(r) : ''; }, 22],
+        ['Other charges', function (t) { var a = amounts(t); return a.charges.map(function (c) { return c.name + ' ' + money(c.dollars); }).join('; '); }, 28],
+        ['Volume $', am('vol'), 11], ['Hourly $', am('hr'), 11], ['Wait $', am('wait'), 10], ['Chain-up $', am('chain'), 11], ['FSC $', am('fsc'), 10], ['Other $', am('other'), 10], ['Total $', am('total'), 12]]);
       return c.concat([
         ['Status', function (t) { return t.status === 'approved' ? 'Approved' : 'Submitted'; }, 10], ['Approved by', function (t) { return t.approved_by ? C.driverName(t.approved_by) : ''; }, 16],
         ['Approved at', function (t) { return asDT(t.approved_at); }, 17], ['Notes', function (t) { return t.notes || ''; }, 40], ['Photos', function (t) { return (t.photo_paths || []).length; }, 7],
@@ -421,16 +676,16 @@
       if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status);
       if (!A) desc.push('Driver: ' + me().name);
       var T = [[(C.DB.settings.company_name || 'Fleet') + ' — load ticket totals'], [desc.join(' · ')], ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name], []], moneyRows = [];
-      var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.amt)]); return l; };
+      var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.af), r2(x.ao), r2(x.amt)]); return l; };
       var block = function (title, rows) {
-        T.push([title, 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'Total $'] : []));
+        T.push([title, 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : []));
         rows.forEach(function (x) { T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
         T.push(line('Total', sum(list))); if (A) moneyRows.push(T.length - 1); T.push([]);
       };
       block('By month', byMonth(list)); block('By unit (truck)', byUnit(list)); if (A) block('By driver', byDriver(list)); block('By customer', byCustomer(list));
       var ws2 = X.utils.aoa_to_sheet(T);
-      if (A) moneyRows.forEach(function (ri) { for (var ci = 6; ci <= 10; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
-      ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 13 }] : []);
+      if (A) moneyRows.forEach(function (ri) { for (var ci = 6; ci <= 12; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
+      ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 13 }] : []);
       X.utils.book_append_sheet(wb, ws2, 'Totals');
       return wb;
     }
@@ -468,6 +723,6 @@
       if ((m = p.match(/^\/load-rate\/(new|default|[0-9a-fA-F-]{36})$/))) { pageRateForm(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, loadXLSX: loadXLSX };
+    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, loadXLSX: loadXLSX, buildImport: buildImport, amounts: amounts, canApprove: canApprove };
   };
 })();

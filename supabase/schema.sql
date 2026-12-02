@@ -1287,18 +1287,44 @@ drop trigger if exists fleet_stamp on public.load_tickets;
 create trigger fleet_stamp before insert or update on public.load_tickets for each row execute function public.fleet_stamp();
 
 -- only the office approves: a driver's insert or edit is always "submitted"
+-- A ticket can only be approved when a main charge rate applies: special rates on the ticket,
+-- else the customer's rate row, else the default row. Volume billing needs $/m³, hourly needs $/hour,
+-- both needs at least one of those. Wait and chain-up rates alone are not enough.
 create or replace function public.load_ticket_guard() returns trigger
 language plpgsql set search_path = public as $$
+declare
+  r record;
+  ok boolean := false;
 begin
   if not public.is_admin() then
     new.status := 'submitted'; new.approved_by := null; new.approved_at := null;
   elsif new.status = 'approved' and (tg_op = 'INSERT' or old.status is distinct from 'approved') then
+    select basis, rate_m3, rate_hour into r from public.load_ticket_rates where id = new.id and not deleted;
+    if not found and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_rates
+       where not deleted and not is_default and customer_key = lower(btrim(new.customer));
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r from public.customer_rates where not deleted and is_default;
+    end if;
+    if found then
+      if r.basis = 'm3' then ok := r.rate_m3 is not null;
+      elsif r.basis = 'hourly' then ok := r.rate_hour is not null;
+      else ok := r.rate_m3 is not null or r.rate_hour is not null;
+      end if;
+    end if;
+    if not ok then
+      raise exception 'A rate must be set before this ticket can be approved (customer: %)', coalesce(nullif(btrim(new.customer), ''), 'none')
+        using errcode = '23514';
+    end if;
     new.approved_by := coalesce(new.approved_by, auth.uid()); new.approved_at := coalesce(new.approved_at, now());
   elsif new.status = 'submitted' then
     new.approved_by := null; new.approved_at := null;
   end if;
   return new;
 end $$;
+
+
 drop trigger if exists load_ticket_guard on public.load_tickets;
 create trigger load_ticket_guard before insert or update on public.load_tickets for each row execute function public.load_ticket_guard();
 revoke execute on function public.load_ticket_guard() from public, anon, authenticated;
@@ -1406,5 +1432,50 @@ create policy customer_rates_admin on public.customer_rates for all to authentic
 create policy load_ticket_rates_admin on public.load_ticket_rates for all to authenticated using (public.is_admin()) with check (public.is_admin());
 grant select, insert, update, delete on public.customer_rates, public.load_ticket_rates to authenticated;
 revoke all on public.customer_rates, public.load_ticket_rates from anon;
+
+-- Fuel surcharge, other charges, and rate-sheet metadata (admin-only tables).
+-- FSC: none, % of line-haul (volume $ + hourly $), $ per hour, or $ per m³.
+-- other_charges: jsonb array of {name, amount, unit: flat|hour|m3|ticket, auto: boolean}.
+-- confidence: known (from a rate sheet) or unknown (entered by hand until a sheet is on file).
+alter table public.customer_rates add column if not exists fsc_type      text not null default 'none';
+alter table public.customer_rates add column if not exists fsc_value     numeric(10,2);
+alter table public.customer_rates add column if not exists fsc_effective date;
+alter table public.customer_rates add column if not exists other_charges jsonb not null default '[]'::jsonb;
+alter table public.customer_rates add column if not exists effective_date date;
+alter table public.customer_rates add column if not exists source        text;
+alter table public.customer_rates add column if not exists confidence    text not null default 'known';
+
+alter table public.load_ticket_rates add column if not exists fsc_type      text not null default 'none';
+alter table public.load_ticket_rates add column if not exists fsc_value     numeric(10,2);
+alter table public.load_ticket_rates add column if not exists fsc_effective date;
+alter table public.load_ticket_rates add column if not exists other_charges jsonb not null default '[]'::jsonb;
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'customer_rates_fsc_type_chk') then
+    alter table public.customer_rates add constraint customer_rates_fsc_type_chk check (fsc_type in ('none', 'percent', 'hour', 'm3'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'customer_rates_fsc_val_chk') then
+    alter table public.customer_rates add constraint customer_rates_fsc_val_chk check (fsc_value is null or fsc_value between 0 and 100000);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'customer_rates_conf_chk') then
+    alter table public.customer_rates add constraint customer_rates_conf_chk check (confidence in ('known', 'unknown'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'customer_rates_source_len') then
+    alter table public.customer_rates add constraint customer_rates_source_len check (char_length(coalesce(source, '')) <= 200);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'customer_rates_oc_chk') then
+    alter table public.customer_rates add constraint customer_rates_oc_chk check (jsonb_typeof(other_charges) = 'array');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'load_ticket_rates_fsc_type_chk') then
+    alter table public.load_ticket_rates add constraint load_ticket_rates_fsc_type_chk check (fsc_type in ('none', 'percent', 'hour', 'm3'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'load_ticket_rates_fsc_val_chk') then
+    alter table public.load_ticket_rates add constraint load_ticket_rates_fsc_val_chk check (fsc_value is null or fsc_value between 0 and 100000);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'load_ticket_rates_oc_chk') then
+    alter table public.load_ticket_rates add constraint load_ticket_rates_oc_chk check (jsonb_typeof(other_charges) = 'array');
+  end if;
+end $$;
+
 
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).
