@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'];
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'load_ticket_rates'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'load_ticket_rates', // parents before children
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', // parents before children; lane_location_hints is pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -16,16 +16,19 @@
   function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
-    units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'insurer', 'insurance_policy', 'insurance_expiry',
+    units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
       'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
     binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'done_on', 'interval_months', 'facility_reg', 'created_by', 'deleted', 'created_at', 'updated_at'],
-    load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
+    load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'axles', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
       'start_time', 'end_time', 'hours', 'wait_hours', 'chain_ups', 'notes', 'photo_paths', 'status', 'approved_by', 'approved_at', 'created_by', 'deleted', 'created_at', 'updated_at'],
     customer_rates: ['id', 'customer', 'is_default', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'effective_date', 'source', 'confidence', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
-    load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    lane_rates: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'rate_hour', 'fsc_type', 'fsc_value', 'fsc_effective', 'effective_date', 'source', 'notes', 'confidence', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    customer_axle_rates: ['id', 'customer', 'axles', 'basis', 'rate_m3', 'rate_hour', 'fsc_type', 'fsc_value', 'fsc_effective', 'effective_date', 'source', 'notes', 'confidence', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    lane_location_hints: ['id', 'customer', 'from_location', 'to_location', 'deleted', 'created_at', 'updated_at'],
+    load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'lane_id', 'lane_from', 'lane_to', 'axles', 'created_by', 'deleted', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
-    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'deleted', 'updated_at'],
+    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'axle_options', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
     defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',
@@ -57,8 +60,10 @@
     binder_docs: { file_paths: [], in_vehicle: false, na: false },
     load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
     customer_rates: { basis: 'both', is_default: false, fsc_type: 'none', other_charges: [], confidence: 'known' },
+    lane_rates: { basis: 'both', confidence: 'known' },
+    customer_axle_rates: { basis: 'both', confidence: 'known' },
     load_ticket_rates: { basis: 'both', source: 'approved', fsc_type: 'none', other_charges: [] },
-    settings: { binder_defaults: {} },
+    settings: { binder_defaults: {}, axle_options: [6, 7, 8] },
     worker_records: { licence_province: 'AB', air_brake: false },
     tickets: { photo_paths: [], verified: false },
     documents: { category: 'policy', version: 1, published: false, requires_signoff: false, audience: 'all', assigned_to: [] },
@@ -88,7 +93,7 @@
   // ---------- tiny IndexedDB wrapper ----------
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 7);
+      var r = indexedDB.open(name, 8);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });

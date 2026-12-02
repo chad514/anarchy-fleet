@@ -250,24 +250,26 @@ This is a general guide — confirm with your safety officer, insurer or Alberta
 One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m³).
 - **Driver** — *Home → Add load ticket*, the **Loads** tab, or *Menu → My load tickets*. Fields: date, ticket #, truck, trailer
   (both start from today's picked equipment), customer, PO / AFE / cost centre, from (LSD / site), to (facility / LSD), product / fluid,
-  volume (m³), start / end time, hours (blank = worked out from start / end, overnight OK), **wait hours**, **chain-ups** (count), notes and photos of the paper ticket.
+  volume (m³), **hours** (entered by hand), **axles** (6, 7, 8, or whatever the office lists in Settings — default is the truck + trailer axle counts, or the driver's last ticket), **wait hours**, **chain-ups** (count), notes and photos of the paper ticket. There is no start or end time on the ticket.
   *Save & add another* and *Copy to new ticket* reuse the job details. Works with no service (saved on the phone, uploaded later).
   The list shows one month at a time (‹ › buttons, or *All months*) with totals: tickets, m³, hours, wait hours, chain-ups, and totals by unit.
   Drivers only ever see and download **their own** tickets, and **never see rates or dollars** (enforced by the database: rates live in admin-only tables).
-- **Admin** — *Equipment → Load tickets* (and the tile on the dashboard, with $ this month): every unit and driver, filters for
-  month / unit / driver / customer / status, totals by unit, driver and customer, with dollar amounts and the fleet total. *Approve N shown* marks tickets checked;
+- **Admin** — *Loads & Billing → Load tickets* (and the tile on the dashboard, with $ this month): every unit and driver, filters for
+  month / unit / driver / customer / status, totals by unit, driver, customer, lane and axles, with dollar amounts and the fleet total. *Approve N shown* marks tickets checked;
   an approved ticket is locked for the driver (the office can still edit or *Mark not approved*). A ticket cannot be approved until a main charge rate applies (the customer's rate, the Default rate, or special rates on the ticket: $/m³ for volume billing, $/hour for hourly, or at least one of those for both). Wait or chain-up rates alone are not enough. Approving a single ticket shows a link to add the rate; *Approve N shown* approves the ones that have a rate and lists the rest.
-- **Rates (admin only)** — *Equipment → Load rates* (or the Rates button on the tickets page). One row per customer (name matched ignoring capitals and spaces) plus a **Default** row for customers without their own:
+- **Rates (admin only)** — *Loads & Billing → Rates* (or the Rates button on the tickets page). One row per customer (name matched ignoring capitals and spaces) plus a **Default** row for customers without their own:
   $ per m³, $ per hour, $ per wait hour, $ per chain-up, and **Billing**: *Volume only* (m³ × rate), *Hourly only* (hours × rate) or *Both*.
+  Under each customer you can add **lanes** (from / to, either end may be blank for “any”) and **per-axle rates**. A lane can have its own billing (volume, hourly, or both) and an optional axle count. Matching prefers: lane + axles, then lane for any axles, then customer + axles, then the customer card, then Default. An exact from/to match beats a one-sided match. Lane / axle billing overrides the card's $/m³ and $/hour (and FSC if that row sets one); wait, chain-up and other charges always come from the card. Wait is $150/hour for every customer (kept at $150 on CSV import). **Import lanes CSV** is on the Rates page (`customer, from_location, to_location, charge_type, rate, unit`, optional `axles`).
   Wait hours × wait rate and chain-ups × chain-up charge are always added when those rates are filled in; a blank rate is not charged. Wait hours are separate from hours.
   **Fuel surcharge** is % of line-haul (volume $ + hourly $), or $ per hour or $ per m³, with its own effective date so it can be updated when fuel changes. **Other charges** (disposal, pad, etc.) can auto-apply from the customer card or be added by hand on one ticket (flat, per ticket, per m³, or per hour).
   Each rate row has a source, effective date, notes, and a **known** or **unknown / manual** flag (use manual when a sheet is not on file yet). **Import CSV** on the Rates page previews a compiled rate sheet (`customer, charge_type, rate, unit, basis_notes, effective_date, source, confidence` — see `/workspace/rate-sheets/`) then saves it.
   A ticket cannot be approved until a main charge rate is set (volume needs $/m³, hourly needs $/hour, both needs at least one; FSC or other charges alone are not enough). When it is **approved**, the rates, FSC and other charges are copied onto it, so later rate changes do not change approved tickets (un-approving releases them).
   On a ticket the office can tick *Use special rates for this ticket* to override the rates, FSC and charges for that ticket only.
 - **Export to Excel** — downloads a real `.xlsx` of every ticket in the current filter (all fields, dates as Excel dates, filter buttons on the header)
-  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The admin file adds the rates used, each charge line (including FSC and other charges) and the ticket total in dollars, and $ totals
-  (volume / hourly / wait / chain-up / FSC / other / total) on the Totals sheet. A driver's file has wait hours and chain-ups but no dollars. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
-- Customers, locations and products are typed once and then offered as suggestions.
+  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals; admin also gets by lane and by axles). The admin file adds a Lane column, the rates used, each charge line (including FSC and other charges) and the ticket total in dollars, and $ totals
+  (volume / hourly / wait / chain-up / FSC / other / total) on the Totals sheet. Every file has an **Axles** column. There is no start or end time column. A driver's file has wait hours, chain-ups and axles but no dollars or rates. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
+- Customers, locations and products are typed once and then offered as suggestions. From / to suggestions also include that customer's known lane locations (drivers see the place names only, never the rates).
+- Units can store an optional axle count. Settings has **Axle choices** (default 6, 7, 8) shown on the ticket.
 
 ## 7. Limits (please read)
 

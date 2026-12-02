@@ -187,14 +187,18 @@
   function navHtml() {
     var A = isAdmin(), n = SF ? SF.navCounts() : {}, h = location.hash || '#/', bg = BD ? BD.myGaps() : 0;
     var L = function (href, text, count, id, ic) {
-      var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && h.split('?')[0] === href);
+      var path = h.split('?')[0];
+      var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && path === href);
+      if (href === '#/loads' && /^#\/load(\/|$)/.test(path)) on = true;
+      if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
       return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
     };
     var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
     return '<nav id="nav" aria-label="Main menu">' +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
+      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
-        L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Load rates', 0, 'nav-load-rates', 'settings'), L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
+        L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
@@ -294,7 +298,7 @@
       field('Year', 'year', u.year, { type: 'number', extra: 'min="1950" max="2100"' }) + field('Make', 'make', u.make) + field('Model', 'model', u.model) +
       field('VIN', 'vin', u.vin, { extra: 'maxlength="17" style="text-transform:uppercase"' }) + field('Plate', 'plate', u.plate, { extra: 'style="text-transform:uppercase"' }) +
       select('Province', 'province', PROVINCES.map(function (p) { return [p, p]; }), u.province) + select('Status', 'status', Object.keys(STATUS).map(function (k) { return [k, STATUS[k]]; }), u.status) +
-      select('Assigned driver', 'driver_id', [['', '— none —']].concat(drivers), u.driver_id) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number', extra: 'min="0"' }) + '</div>' +
+      select('Assigned driver', 'driver_id', [['', '— none —']].concat(drivers), u.driver_id) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number', extra: 'min="0"' }) + field('Axles', 'axles', u.axles, { type: 'number', hint: 'optional — tractor or trailer axle count (combined on the ticket)', extra: 'min="1" max="20" inputmode="numeric"' }) + '</div>' +
       '<h2>Insurance</h2><div class="grid">' + field('Insurance expiry', 'insurance_expiry', u.insurance_expiry, { type: 'date' }) + field('Policy #', 'insurance_policy', u.insurance_policy) + field('Insurer', 'insurer', u.insurer) + '</div>' +
       '<h2>Registration &amp; CVIP</h2><div class="grid">' + field('Registration expiry', 'registration_expiry', u.registration_expiry, { type: 'date' }) +
       field('CVIP inspection date', 'cvip_inspection_date', u.cvip_inspection_date, { type: 'date', extra: 'data-cvip-date' }) +
@@ -409,6 +413,7 @@
       '<h2>Reminder windows</h2><div class="grid">' + field('First window (days)', 'window_1_days', s.window_1_days, { type: 'number', extra: 'min="1"' }) + field('Second window (days)', 'window_2_days', s.window_2_days, { type: 'number', extra: 'min="1"' }) +
       field('Maintenance: first km window', 'km_window_1', s.km_window_1, { type: 'number', extra: 'min="0"' }) + field('Maintenance: second km window', 'km_window_2', s.km_window_2, { type: 'number', extra: 'min="0"' }) + '</div>' +
       '<h2>Dashboard</h2><label class="confirm"><input type="checkbox" name="show_no_pretrip" value="1"' + (s.hide_no_pretrip ? '' : ' checked') + '> Show the “No pre-trip today” list on the dashboard</label>' +
+      '<h2>Load tickets</h2><div class="grid">' + field('Axle choices', 'axle_options', (s.axle_options && s.axle_options.length ? s.axle_options : [6, 7, 8]).join(', '), { hint: 'Shown on load tickets (e.g. 5, 6, 7, 8, 9). Drivers pick one per ticket.', placeholder: '6, 7, 8' }) + '</div>' +
       '<div class="actions"><button>Save settings</button><span class="muted">Shared with everyone.</span></div></form>' +
       '<div class="card"><h2 style="margin-top:0">Logo</h2>' + (logoSrc() ? '<p><img src="' + esc(logoSrc()) + '" style="max-height:80px;max-width:240px" alt="current logo"> <span class="muted">' + (s.logo ? 'Uploaded logo' : 'Built-in company logo') + '</span></p>' : '<p class="muted">Logo hidden.</p>') +
       '<div class="actions"><input type="file" id="logo-file" accept="image/*" style="max-width:320px">' + (s.logo ? '<button class="sm sec" data-act="default-logo">Use built-in logo</button>' : '') + (s.logo !== 'none' ? '<button class="sm sec" data-act="remove-logo">Hide logo</button>' : '') + '</div><p class="muted">Resized to about 300 px and shared with everyone.</p></div>' +
@@ -1092,7 +1097,7 @@
     if (DB.units.some(function (u) { return u.unit_number.toLowerCase() === num_.toLowerCase() && u.id !== id; })) { flash('err', 'That unit number already exists.'); return render(); }
     var o = { unit_number: num_, type: d.type === 'trailer' ? 'trailer' : 'truck', year: int(d.year), make: str(d.make), model: str(d.model),
       vin: str(d.vin) && d.vin.trim().toUpperCase(), plate: str(d.plate) && d.plate.trim().toUpperCase(), province: PROVINCES.indexOf(d.province) >= 0 ? d.province : 'AB',
-      status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), notes: str(d.notes),
+      status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), axles: (function () { var n = int(d.axles); return (n != null && n >= 1 && n <= 20) ? n : null; })(), notes: str(d.notes),
       insurance_expiry: dt(d.insurance_expiry), insurance_policy: str(d.insurance_policy), insurer: str(d.insurer), registration_expiry: dt(d.registration_expiry),
       cvip_inspection_date: dt(d.cvip_inspection_date), cvip_expiry: dt(d.cvip_expiry) };
     if (!o.cvip_expiry && o.cvip_inspection_date) o.cvip_expiry = addYear(o.cvip_inspection_date);
@@ -1165,6 +1170,8 @@
     s.logo_mode = ['header', 'watermark', 'both'].indexOf(d.logo_mode) >= 0 ? d.logo_mode : 'header';
     ['window_1_days', 'window_2_days', 'km_window_1', 'km_window_2'].forEach(function (k) { var n = int(d[k]); if (n != null && n >= 0) s[k] = n; });
     s.hide_no_pretrip = !d.show_no_pretrip;
+    var ax = String(d.axle_options || '').split(/[,\s]+/).map(function (x) { return parseInt(x, 10); }).filter(function (n, i, a) { return n >= 1 && n <= 20 && a.indexOf(n) === i; }).sort(function (a, b) { return a - b; });
+    s.axle_options = ax.length ? ax : [6, 7, 8];
     saveSettings(s, 'Settings saved.');
   };
   function saveSettings(s, msg) { s.id = 'company'; return S.save('settings', s).then(function () { flash('ok', msg); render(); }); }

@@ -374,3 +374,6 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-oc-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 .lt-oc-row input[type=text],.lt-oc-row input:not([type]),.lt-oc-row input[type=number]{min-width:8rem;flex:1}
 .lt-oc-row select{min-width:8rem}
+.lt-lane-row td:first-child{padding-left:1.4rem}
+.lt-lane-row td{font-size:.95em;color:#374151}
+.lt-lanes-n{font-weight:400;color:#6b7280}

@@ -1256,7 +1256,7 @@ create table if not exists public.load_tickets (
   product       text,                                                    -- produced water, fresh water, crude ...
   volume_m3     numeric(10,2),
   loads         integer not null default 1,
-  start_time    time,
+  start_time    time,   -- unused (kept for existing rows; tickets no longer collect start/end)
   end_time      time,
   hours         numeric(6,2),
   notes         text,
@@ -1479,3 +1479,342 @@ end $$;
 
 
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).
+
+-- =====================================================================
+--     Lane rates (fleet_15): per-customer from/to with own billing basis
+-- =====================================================================
+-- Lane rates: per-customer from/to locations with their own billing basis (volume / hourly / both),
+-- optional FSC override, and admin-only dollars. Either location may be blank (= any).
+-- A member-readable hints table copies only customer + locations (no $) so drivers can get
+-- From/To suggestions that match the office names.
+
+create table if not exists public.lane_rates (
+  id             uuid primary key default gen_random_uuid(),
+  customer       text not null,
+  customer_key   text generated always as (lower(btrim(customer))) stored,
+  from_location  text,
+  to_location    text,
+  from_key       text generated always as (lower(btrim(coalesce(from_location, '')))) stored,
+  to_key         text generated always as (lower(btrim(coalesce(to_location, '')))) stored,
+  basis          text not null default 'both',
+  rate_m3        numeric(10,2),
+  rate_hour      numeric(10,2),
+  fsc_type       text,
+  fsc_value      numeric(10,2),
+  fsc_effective  date,
+  effective_date date,
+  source         text,
+  notes          text,
+  confidence     text not null default 'known',
+  deleted        boolean not null default false,
+  created_by     uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  synced_at      timestamptz not null default now(),
+  constraint lane_rates_name_chk  check (char_length(btrim(customer)) between 1 and 120),
+  constraint lane_rates_loc_len   check (char_length(coalesce(from_location, '')) <= 200 and char_length(coalesce(to_location, '')) <= 200),
+  constraint lane_rates_basis_chk check (basis in ('m3', 'hourly', 'both')),
+  constraint lane_rates_money_chk check (coalesce(rate_m3, 0) between 0 and 100000 and coalesce(rate_hour, 0) between 0 and 100000),
+  constraint lane_rates_fsc_type_chk check (fsc_type is null or fsc_type in ('none', 'percent', 'hour', 'm3')),
+  constraint lane_rates_fsc_val_chk  check (fsc_value is null or fsc_value between 0 and 100000),
+  constraint lane_rates_conf_chk  check (confidence in ('known', 'unknown')),
+  constraint lane_rates_source_len check (char_length(coalesce(source, '')) <= 200),
+  constraint lane_rates_notes_chk check (char_length(coalesce(notes, '')) <= 500)
+);
+create unique index if not exists lane_rates_key_uidx on public.lane_rates (customer_key, from_key, to_key) where not deleted;
+create index if not exists lane_rates_synced_idx on public.lane_rates (synced_at);
+create index if not exists lane_rates_cust_idx on public.lane_rates (customer_key) where not deleted;
+
+create table if not exists public.lane_location_hints (
+  id             uuid primary key,
+  customer       text not null,
+  from_location  text,
+  to_location    text,
+  deleted        boolean not null default false,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  synced_at      timestamptz not null default now()
+);
+create index if not exists lane_location_hints_synced_idx on public.lane_location_hints (synced_at);
+
+create or replace function public.lane_hints_sync() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'DELETE' then
+    update public.lane_location_hints set deleted = true, updated_at = now(), synced_at = now() where id = old.id;
+    return old;
+  end if;
+  insert into public.lane_location_hints (id, customer, from_location, to_location, deleted, created_at, updated_at, synced_at)
+  values (new.id, new.customer, new.from_location, new.to_location, new.deleted, new.created_at, new.updated_at, new.synced_at)
+  on conflict (id) do update set
+    customer = excluded.customer, from_location = excluded.from_location, to_location = excluded.to_location,
+    deleted = excluded.deleted, updated_at = excluded.updated_at, synced_at = excluded.synced_at;
+  return new;
+end $$;
+drop trigger if exists lane_hints_sync on public.lane_rates;
+create trigger lane_hints_sync after insert or update or delete on public.lane_rates
+  for each row execute function public.lane_hints_sync();
+revoke all on function public.lane_hints_sync() from public, anon, authenticated;
+
+drop trigger if exists fleet_stamp on public.lane_rates;
+create trigger fleet_stamp before insert or update on public.lane_rates for each row execute function public.fleet_stamp();
+
+alter table public.lane_rates enable row level security;
+alter table public.lane_location_hints enable row level security;
+drop policy if exists lane_rates_admin on public.lane_rates;
+create policy lane_rates_admin on public.lane_rates for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists lane_hints_read on public.lane_location_hints;
+create policy lane_hints_read on public.lane_location_hints for select to authenticated
+  using (public.is_admin() or public.is_member());
+grant select, insert, update, delete on public.lane_rates to authenticated;
+grant select on public.lane_location_hints to authenticated;
+revoke all on public.lane_rates, public.lane_location_hints from anon;
+
+-- Snapshot the lane used on a ticket (id + from/to as they were).
+alter table public.load_ticket_rates add column if not exists lane_id   uuid references public.lane_rates (id) on delete set null;
+alter table public.load_ticket_rates add column if not exists lane_from text;
+alter table public.load_ticket_rates add column if not exists lane_to   text;
+do $$ begin
+  if exists (select 1 from pg_constraint where conname = 'load_ticket_rates_source_chk') then
+    alter table public.load_ticket_rates drop constraint load_ticket_rates_source_chk;
+  end if;
+  alter table public.load_ticket_rates add constraint load_ticket_rates_source_chk
+    check (source in ('override', 'approved', 'lane'));
+end $$;
+
+-- Approval requires a main rate from: ticket rates, else a matching lane (lane basis), else the customer/default card.
+create or replace function public.load_ticket_guard() returns trigger
+language plpgsql set search_path = public as $$
+declare
+  r record;
+  ok boolean := false;
+begin
+  if not public.is_admin() then
+    new.status := 'submitted'; new.approved_by := null; new.approved_at := null;
+  elsif new.status = 'approved' and (tg_op = 'INSERT' or old.status is distinct from 'approved') then
+    select basis, rate_m3, rate_hour into r from public.load_ticket_rates where id = new.id and not deleted;
+    if not found then
+      select basis, rate_m3, rate_hour into r
+      from public.lane_rates
+      where not deleted
+        and customer_key = lower(btrim(coalesce(new.customer, '')))
+        and (from_key = '' or (nullif(btrim(coalesce(new.from_location, '')), '') is not null and from_key = lower(btrim(new.from_location))))
+        and (to_key   = '' or (nullif(btrim(coalesce(new.to_location, '')),   '') is not null and to_key   = lower(btrim(new.to_location))))
+      order by
+        (case
+           when from_key <> '' and to_key <> '' then 3
+           when from_key <> '' or  to_key <> '' then 2
+           else 1 end) desc,
+        effective_date desc nulls last,
+        created_at desc
+      limit 1;
+    end if;
+    if not found and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_rates
+       where not deleted and not is_default and customer_key = lower(btrim(new.customer));
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r from public.customer_rates where not deleted and is_default;
+    end if;
+    if found then
+      if r.basis = 'm3' then ok := r.rate_m3 is not null;
+      elsif r.basis = 'hourly' then ok := r.rate_hour is not null;
+      else ok := r.rate_m3 is not null or r.rate_hour is not null;
+      end if;
+    end if;
+    if not ok then
+      raise exception 'A rate must be set before this ticket can be approved (customer: %)', coalesce(nullif(btrim(new.customer), ''), 'none')
+        using errcode = '23514';
+    end if;
+    new.approved_by := coalesce(new.approved_by, auth.uid()); new.approved_at := coalesce(new.approved_at, now());
+  elsif new.status = 'submitted' then
+    new.approved_by := null; new.approved_at := null;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.load_ticket_guard() from public, anon, authenticated;
+
+-- Owner: Whitecap to 5-9 is m³ ($41 from the existing card); other Whitecap work is hourly ($205).
+-- Only runs when a Whitecap card already exists (live data). Tests create their own lanes.
+do $$
+declare
+begin
+  update public.customer_rates
+     set basis = 'hourly',
+         rate_m3 = null,
+         notes = left(
+           'Owner: work to 5-9 bills per m³ ($41, see that lane); all other Whitecap work is hourly ($205). CONFLICT: hourly $205 (from 2026-01-15); also $200 from 2025-10-25, still billed through Sep 2026 — confirm. Wait $150 (all customers), chain-up $100. FSC 8% of line-haul, Sep 2026 (latest in fsc-whitecap.csv; Nordic emails a % each month). Blank/unknown: min hrs, travel/standby, washout, after-hours, H2S/sour.',
+           500)
+   where not deleted and customer_key = 'whitecap resources inc';
+  if found then
+    insert into public.lane_rates (
+      customer, from_location, to_location, basis, rate_m3, rate_hour,
+      effective_date, source, notes, confidence, created_by, deleted
+    )
+    select
+      cr.customer, null, '5-9', 'm3', 41, null,
+      coalesce(cr.effective_date, '2025-10-01'),
+      'Owner: Whitecap to 5-9 is m³; $41/m³ from the Whitecap rate card',
+      'Owner stated Whitecap to 5-9 is the volume rate. $41/m³ taken from the existing Whitecap card (invoice-observed Oct 2025–Sep 2026). From-location is any.',
+      'known', cr.created_by, false
+    from public.customer_rates cr
+    where not cr.deleted and cr.customer_key = 'whitecap resources inc'
+      and not exists (
+        select 1 from public.lane_rates l
+        where not l.deleted and l.customer_key = 'whitecap resources inc' and l.from_key = '' and l.to_key = '5-9'
+      );
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- fleet_16_axle_rates
+-- Axle counts on units and tickets; per-axle customer rates; optional axles
+-- on a lane (null = any). Matching: lane+axles > lane any > customer+axles >
+-- customer card > Default. Wait / chain-up / other stay on the customer card.
+-- ---------------------------------------------------------------------------
+alter table public.units add column if not exists axles integer;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'units_axles_chk') then
+    alter table public.units add constraint units_axles_chk check (axles is null or axles between 1 and 20);
+  end if;
+end $$;
+
+alter table public.settings add column if not exists axle_options integer[];
+update public.settings set axle_options = '{6,7,8}' where axle_options is null;
+
+alter table public.load_tickets add column if not exists axles integer;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'load_tickets_axles_chk') then
+    alter table public.load_tickets add constraint load_tickets_axles_chk check (axles is null or axles between 1 and 20);
+  end if;
+end $$;
+
+alter table public.load_ticket_rates add column if not exists axles integer;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'load_ticket_rates_axles_chk') then
+    alter table public.load_ticket_rates add constraint load_ticket_rates_axles_chk check (axles is null or axles between 1 and 20);
+  end if;
+end $$;
+
+alter table public.lane_rates add column if not exists axles integer;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'lane_rates_axles_chk') then
+    alter table public.lane_rates add constraint lane_rates_axles_chk check (axles is null or axles between 1 and 20);
+  end if;
+end $$;
+drop index if exists public.lane_rates_key_uidx;
+create unique index if not exists lane_rates_key_uidx on public.lane_rates (customer_key, from_key, to_key, coalesce(axles, 0)) where not deleted;
+
+create table if not exists public.customer_axle_rates (
+  id            uuid primary key default gen_random_uuid(),
+  customer      text not null,
+  customer_key  text generated always as (lower(btrim(customer))) stored,
+  axles         integer not null,
+  basis         text not null default 'both',
+  rate_m3       numeric(12, 2),
+  rate_hour     numeric(12, 2),
+  fsc_type      text,
+  fsc_value     numeric(12, 2),
+  fsc_effective date,
+  effective_date date,
+  source        text,
+  notes         text,
+  confidence    text not null default 'known',
+  created_by    uuid references public.profiles (id),
+  deleted       boolean not null default false,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz,
+  constraint customer_axle_rates_name_chk  check (char_length(btrim(customer)) between 1 and 120),
+  constraint customer_axle_rates_axles_chk check (axles between 1 and 20),
+  constraint customer_axle_rates_basis_chk check (basis in ('m3', 'hourly', 'both')),
+  constraint customer_axle_rates_money_chk check (coalesce(rate_m3, 0) between 0 and 100000 and coalesce(rate_hour, 0) between 0 and 100000),
+  constraint customer_axle_rates_fsc_type_chk check (fsc_type is null or fsc_type in ('none', 'percent', 'hour', 'm3')),
+  constraint customer_axle_rates_fsc_val_chk  check (fsc_value is null or fsc_value between 0 and 100000),
+  constraint customer_axle_rates_conf_chk  check (confidence in ('known', 'unknown')),
+  constraint customer_axle_rates_source_len check (char_length(coalesce(source, '')) <= 200),
+  constraint customer_axle_rates_notes_chk check (char_length(coalesce(notes, '')) <= 500)
+);
+create unique index if not exists customer_axle_rates_key_uidx on public.customer_axle_rates (customer_key, axles) where not deleted;
+create index if not exists customer_axle_rates_synced_idx on public.customer_axle_rates (synced_at);
+drop trigger if exists fleet_stamp on public.customer_axle_rates;
+create trigger fleet_stamp before insert or update on public.customer_axle_rates for each row execute function public.fleet_stamp();
+alter table public.customer_axle_rates enable row level security;
+drop policy if exists customer_axle_rates_admin on public.customer_axle_rates;
+create policy customer_axle_rates_admin on public.customer_axle_rates for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, insert, update, delete on public.customer_axle_rates to authenticated;
+revoke all on public.customer_axle_rates from anon;
+
+-- Approval: ticket rates, else lane+axles, else lane any-axles, else customer axle row, else customer card, else Default.
+create or replace function public.load_ticket_guard() returns trigger
+language plpgsql set search_path = public as $$
+declare
+  r record;
+  ok boolean := false;
+begin
+  if not public.is_admin() then
+    new.status := 'submitted'; new.approved_by := null; new.approved_at := null;
+  elsif new.status = 'approved' and (tg_op = 'INSERT' or old.status is distinct from 'approved') then
+    select basis, rate_m3, rate_hour into r from public.load_ticket_rates where id = new.id and not deleted;
+    if not found then
+      select basis, rate_m3, rate_hour into r
+      from public.lane_rates
+      where not deleted
+        and customer_key = lower(btrim(coalesce(new.customer, '')))
+        and (from_key = '' or (nullif(btrim(coalesce(new.from_location, '')), '') is not null and from_key = lower(btrim(new.from_location))))
+        and (to_key   = '' or (nullif(btrim(coalesce(new.to_location, '')),   '') is not null and to_key   = lower(btrim(new.to_location))))
+        and new.axles is not null and axles = new.axles
+      order by
+        (case
+           when from_key <> '' and to_key <> '' then 3
+           when from_key <> '' or  to_key <> '' then 2
+           else 1 end) desc,
+        effective_date desc nulls last,
+        created_at desc
+      limit 1;
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r
+      from public.lane_rates
+      where not deleted
+        and customer_key = lower(btrim(coalesce(new.customer, '')))
+        and (from_key = '' or (nullif(btrim(coalesce(new.from_location, '')), '') is not null and from_key = lower(btrim(new.from_location))))
+        and (to_key   = '' or (nullif(btrim(coalesce(new.to_location, '')),   '') is not null and to_key   = lower(btrim(new.to_location))))
+        and axles is null
+      order by
+        (case
+           when from_key <> '' and to_key <> '' then 3
+           when from_key <> '' or  to_key <> '' then 2
+           else 1 end) desc,
+        effective_date desc nulls last,
+        created_at desc
+      limit 1;
+    end if;
+    if not found and new.axles is not null and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_axle_rates
+       where not deleted and customer_key = lower(btrim(new.customer)) and axles = new.axles;
+    end if;
+    if not found and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_rates
+       where not deleted and not is_default and customer_key = lower(btrim(new.customer));
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r from public.customer_rates where not deleted and is_default;
+    end if;
+    if found then
+      if r.basis = 'm3' then ok := r.rate_m3 is not null;
+      elsif r.basis = 'hourly' then ok := r.rate_hour is not null;
+      else ok := r.rate_m3 is not null or r.rate_hour is not null;
+      end if;
+    end if;
+    if not ok then
+      raise exception 'A rate must be set before this ticket can be approved (customer: %)', coalesce(nullif(btrim(new.customer), ''), 'none')
+        using errcode = '23514';
+    end if;
+    new.approved_by := coalesce(new.approved_by, auth.uid()); new.approved_at := coalesce(new.approved_at, now());
+  elsif new.status = 'submitted' then
+    new.approved_by := null; new.approved_at := null;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.load_ticket_guard() from public, anon, authenticated;
