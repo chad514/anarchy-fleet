@@ -93,6 +93,7 @@ code{background:#eef0f3;padding:.05rem .3rem;border-radius:4px;font-size:.9em}
 .sig-wrap{margin:.5rem 0}.sig-wrap button{margin-top:.35rem}
 .sig-wrap canvas{display:block;width:100%;max-width:560px;height:160px;border:2px solid #9aa4b2;border-radius:8px;background:#fff;touch-action:none}
 .sig-img{max-width:280px;max-height:110px;border-bottom:1px solid #333}
+.signoff-block{margin:.6rem 0}.signoff-img{max-width:280px;max-height:140px;background:#fff;border-radius:4px;display:block}.signoff-img.sm{max-width:140px;max-height:80px;vertical-align:middle;display:inline-block}
 .loc-row{display:flex;gap:.4rem}.loc-row input{flex:1}
 .sticky-actions{position:sticky;top:0;z-index:5;background:#f4f6f9;padding:.5rem 0}
 #pt-errors ul{margin:.3rem 0 0;padding-left:1.2rem}

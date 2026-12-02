@@ -91,8 +91,8 @@ create table if not exists public.maintenance_logs (
   date         date not null,
   odometer     integer,
   work_done    text not null,
-  cost         numeric(12, 2),
   shop         text,
+  file_paths   text[] not null default '{}',  -- admin-only invoice/PDF attachments (storage: logs/<log id>/)
   deleted      boolean not null default false,
   created_by   uuid default auth.uid() references public.profiles (id) on delete set null,
   created_at   timestamptz not null default now(),
@@ -368,7 +368,6 @@ create table if not exists public.defects (
   reported_at    timestamptz not null default now(),
   repaired_at    date,
   repair_note    text,
-  repair_cost    numeric(12, 2),
   repaired_by    uuid references public.profiles (id) on delete set null,
   log_id         uuid references public.maintenance_logs (id) on delete set null,  -- maintenance entry made for the repair
   deleted        boolean not null default false,
@@ -1214,6 +1213,14 @@ create policy binder_files_read on storage.objects for select to authenticated u
 create policy binder_files_insert on storage.objects for insert to authenticated with check (
   bucket_id = 'safety-files' and split_part(name, '/', 1) = 'binder' and (public.is_admin() or (public.is_member() and public.unit_folder_is_mine(split_part(name, '/', 2)))));
 
+-- maintenance log attachments: logs/<log id>/....  Admins only (invoices can show dollar amounts).
+drop policy if exists log_files_read   on storage.objects;
+drop policy if exists log_files_insert on storage.objects;
+create policy log_files_read on storage.objects for select to authenticated using (
+  bucket_id = 'safety-files' and split_part(name, '/', 1) = 'logs' and public.is_admin());
+create policy log_files_insert on storage.objects for insert to authenticated with check (
+  bucket_id = 'safety-files' and split_part(name, '/', 1) = 'logs' and public.is_admin());
+
 -- 11. Tank trailer periodic tests (CSA B620 / TDG Part 5 / 49 CFR 180.407: V K I P UC) and hose certificates
 --     Stored as binder_docs rows: item_key tank_v / tank_k / tank_i / tank_p / tank_uc, and hose_<id> (one row per hose).
 --     next due (expires_on) = done_on + interval_months, worked out by the app.
@@ -1830,6 +1837,7 @@ revoke execute on function public.load_ticket_guard() from public, anon, authent
 alter table public.load_tickets add column if not exists driver_name text;
 alter table public.load_tickets add column if not exists approved_by_name text;
 alter table public.maintenance_logs add column if not exists created_by_name text;
+alter table public.maintenance_logs add column if not exists file_paths text[] not null default '{}';
 alter table public.defects add column if not exists reported_by_name text;
 alter table public.defects add column if not exists repaired_by_name text;
 alter table public.tickets add column if not exists worker_name text;
@@ -2199,6 +2207,140 @@ update public.settings
  where not (coalesce(required_tickets, '{}'::text[]) @> array['Hours of Service (HOS)']::text[]);
 
 -- ---------------------------------------------------------------------------
+-- fleet_21_log_costs_admin
+-- ---------------------------------------------------------------------------
+-- fleet_21_log_costs_admin
+-- Dollar amounts on maintenance logs are not on maintenance_logs (members
+-- could read cost through logs_read). They live in maintenance_log_costs,
+-- which only admins can select, insert, update, or delete.
+create table if not exists public.maintenance_log_costs (
+  id         uuid primary key references public.maintenance_logs (id) on delete cascade,
+  cost       numeric(12, 2) not null,
+  deleted    boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  synced_at  timestamptz not null default now()
+);
+create index if not exists log_costs_synced_idx on public.maintenance_log_costs (synced_at);
+
+drop trigger if exists fleet_stamp on public.maintenance_log_costs;
+create trigger fleet_stamp before insert or update on public.maintenance_log_costs
+  for each row execute function public.fleet_stamp();
+
+-- When a log is soft-deleted, hide its cost the same way.
+create or replace function public.sync_log_cost_deleted() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.deleted and (tg_op = 'INSERT' or not old.deleted) then
+    update public.maintenance_log_costs
+       set deleted = true, updated_at = greatest(now(), updated_at)
+     where id = new.id and not deleted;
+  end if;
+  return new;
+end $$;
+drop trigger if exists sync_log_cost_deleted on public.maintenance_logs;
+create trigger sync_log_cost_deleted after insert or update of deleted on public.maintenance_logs
+  for each row execute function public.sync_log_cost_deleted();
+
+alter table public.maintenance_log_costs enable row level security;
+drop policy if exists log_costs_select on public.maintenance_log_costs;
+drop policy if exists log_costs_insert on public.maintenance_log_costs;
+drop policy if exists log_costs_update on public.maintenance_log_costs;
+drop policy if exists log_costs_delete on public.maintenance_log_costs;
+create policy log_costs_select on public.maintenance_log_costs for select to authenticated
+  using (public.is_admin());
+create policy log_costs_insert on public.maintenance_log_costs for insert to authenticated
+  with check (public.is_admin());
+create policy log_costs_update on public.maintenance_log_costs for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy log_costs_delete on public.maintenance_log_costs for delete to authenticated
+  using (public.is_admin());
+grant select, insert, update, delete on public.maintenance_log_costs to authenticated;
+revoke all on public.maintenance_log_costs from anon;
+
+-- Move any existing cost values, then drop the column so SELECT * cannot return it.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'maintenance_logs' and column_name = 'cost'
+  ) then
+    insert into public.maintenance_log_costs (id, cost, deleted, created_at, updated_at, synced_at)
+    select id, cost, deleted, created_at, updated_at, clock_timestamp()
+      from public.maintenance_logs
+     where cost is not null
+    on conflict (id) do nothing;
+    alter table public.maintenance_logs drop column cost;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- fleet_22_defect_repair_costs
+-- ---------------------------------------------------------------------------
+-- fleet_22_defect_repair_costs
+-- Dollar amounts on defect repairs are not on defects (members could read
+-- repair_cost through defects_read). They live in defect_repair_costs,
+-- which only admins can select, insert, update, or delete.
+create table if not exists public.defect_repair_costs (
+  id         uuid primary key references public.defects (id) on delete cascade,
+  cost       numeric(12, 2) not null,
+  deleted    boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  synced_at  timestamptz not null default now()
+);
+create index if not exists defect_repair_costs_synced_idx on public.defect_repair_costs (synced_at);
+
+drop trigger if exists fleet_stamp on public.defect_repair_costs;
+create trigger fleet_stamp before insert or update on public.defect_repair_costs
+  for each row execute function public.fleet_stamp();
+
+create or replace function public.sync_defect_repair_cost_deleted() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.deleted and (tg_op = 'INSERT' or not old.deleted) then
+    update public.defect_repair_costs
+       set deleted = true, updated_at = greatest(now(), updated_at)
+     where id = new.id and not deleted;
+  end if;
+  return new;
+end $$;
+drop trigger if exists sync_defect_repair_cost_deleted on public.defects;
+create trigger sync_defect_repair_cost_deleted after insert or update of deleted on public.defects
+  for each row execute function public.sync_defect_repair_cost_deleted();
+
+alter table public.defect_repair_costs enable row level security;
+drop policy if exists defect_repair_costs_select on public.defect_repair_costs;
+drop policy if exists defect_repair_costs_insert on public.defect_repair_costs;
+drop policy if exists defect_repair_costs_update on public.defect_repair_costs;
+drop policy if exists defect_repair_costs_delete on public.defect_repair_costs;
+create policy defect_repair_costs_select on public.defect_repair_costs for select to authenticated
+  using (public.is_admin());
+create policy defect_repair_costs_insert on public.defect_repair_costs for insert to authenticated
+  with check (public.is_admin());
+create policy defect_repair_costs_update on public.defect_repair_costs for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy defect_repair_costs_delete on public.defect_repair_costs for delete to authenticated
+  using (public.is_admin());
+grant select, insert, update, delete on public.defect_repair_costs to authenticated;
+revoke all on public.defect_repair_costs from anon;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'defects' and column_name = 'repair_cost'
+  ) then
+    insert into public.defect_repair_costs (id, cost, deleted, created_at, updated_at, synced_at)
+    select id, repair_cost, deleted, created_at, updated_at, clock_timestamp()
+      from public.defects
+     where repair_cost is not null
+    on conflict (id) do nothing;
+    alter table public.defects drop column repair_cost;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- fleet_23_load_securement_rename
 -- ---------------------------------------------------------------------------
 -- fleet_23_load_securement_rename
@@ -2249,3 +2391,16 @@ update public.settings
          'Weights & Dimensions',
          'Weights and Dimensions'
        ]::text[];
+
+
+-- =====================================================================
+-- 24. Supervisor sign-off on tickets and training records
+--     Image lives in the private safety-files bucket under signoffs/.
+--     Separate from tickets.verified (admin checked the original card).
+-- =====================================================================
+alter table public.tickets add column if not exists signoff_path text;
+alter table public.tickets add column if not exists signoff_on date;
+alter table public.tickets add column if not exists signoff_label text;
+alter table public.training_records add column if not exists signoff_path text;
+alter table public.training_records add column if not exists signoff_on date;
+alter table public.training_records add column if not exists signoff_label text;

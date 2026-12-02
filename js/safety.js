@@ -301,6 +301,13 @@
       }, Promise.resolve()).then(function () { return paths; });
     }
     function keepSig(path, id) { return sigBlob(id).then(function (b) { return S().putFile(path, b); }).then(function () { return path; }); }
+    function signoffBlock(row, compact) {
+      if (!admin() || !row || !(row.signoff_path || row.signoff_label || row.signoff_on)) return '';
+      var when = row.signoff_on ? String(row.signoff_on).slice(0, 10) : '';
+      var label = row.signoff_label || 'Signed off';
+      var img = row.signoff_path ? C.photoTag(row.signoff_path, compact ? 'signoff-img sm' : 'signoff-img') : '';
+      return '<div class="signoff-block">' + img + '<div class="muted">' + esc(label) + (when ? ' · ' + esc(when) : '') + '</div></div>';
+    }
     function fileLinks(paths) {
       return (paths || []).map(function (p) { return /\.pdf$/i.test(p) ? '<a class="btn sm sec" data-file-link="' + esc(p) + '">📄 Open PDF</a>' : C.photoTag(p); }).join(' ');
     }
@@ -863,7 +870,7 @@
       var w = C.windows();
       return '<table><thead><tr>' + (showWorker ? '<th>Worker</th>' : '') + '<th>Training</th><th>Completed</th><th>Renew by</th></tr></thead><tbody>' + rs.map(function (r) {
         var l = r.expires_on ? level(r.expires_on) : 'ok';
-        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + '</td><td>' + esc(r.completed_on) + '</td><td>' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
+        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + signoffBlock(r, true) + '</td><td>' + esc(r.completed_on) + '</td><td>' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
       }).join('') + '</tbody></table>';
     }
     pages.course = function (q, id) {
@@ -981,7 +988,7 @@
           ? (t.expires_on ? '<span class="muted">' + (l === 'expired' ? 'Expired' : l === 'window1' ? 'Due soon' : 'Current') + '</span>' : '<span class="muted">No expiry</span>')
           : (t.expires_on ? C.badge(l, w) : '<span class="badge b-ok">OK</span>');
         return '<tr class="' + (quiet ? 'r-quiet' : 'r-' + l) + '" data-ticket="' + t.id + '">' + (showWorker ? '<td><a href="#/worker/' + t.worker_id + '">' + esc(name(t.worker_id)) + '</a></td>' : '') + '<td><a href="#/ticket/' + t.id + '"><b>' + esc(ticketTypeLabel(t)) + '</b></a>' +
-          '<div class="muted">' + esc([t.issuer, t.ticket_number].filter(Boolean).join(' · ')) + '</div>' + (t.verified ? ' <span class="badge b-ok">verified</span>' : ' <span class="badge b-unknown">not verified</span>') + stamp(t.id, 'tickets') + '</td>' +
+          '<div class="muted">' + esc([t.issuer, t.ticket_number].filter(Boolean).join(' · ')) + '</div>' + (t.verified ? ' <span class="badge b-ok">verified</span>' : ' <span class="badge b-unknown">not verified</span>') + stamp(t.id, 'tickets') + signoffBlock(t, true) + '</td>' +
           '<td>' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     }
@@ -1086,6 +1093,7 @@
         '<label>Expires on <span class="hint exp-hint"></span><input type="date" name="expires_on" value="' + esc(t.expires_on || '') + '"></label></div>' +
         '<label>Photo or PDF of the card</label>' + fileInput('card', 'doc', '📷 Add photo or PDF') + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
         (A ? chk('Verified — I checked the original card / certificate', 'verified', t.verified) : (t.verified ? '<p class="muted">Verified by an admin. Changing it sends it back for checking.</p>' : '')) +
+        (t.signoff_path || t.signoff_label ? signoffBlock(t) : '') +
         '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(ticketTypeLabel(t) || 'ticket') + '" data-back="' + backTo + '" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');
     };
     forms['sf-ticket'] = function (f, d) {
