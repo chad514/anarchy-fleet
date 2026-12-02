@@ -180,6 +180,7 @@
       (nav ? tabBar() : '');
     window.scrollTo(0, 0);
     if (S) hydrateFiles();
+    if (window.FleetTimer) { FleetTimer.attach(user && !bare ? user.id : null, toast); timerLabels(); }
   }
 
   // ---------- navigation (sections) ----------
@@ -204,7 +205,7 @@
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/compliance', 'Compliance', 0, '', 'chart')]
         : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield')]) +
-      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings')] : []).concat([L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
+      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings')] : []).concat([L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
       '</nav>';
   }
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
@@ -1196,6 +1197,15 @@
   acts['full-sync'] = function () { if (needOnline()) return; S.sync({ full: true }).then(function () { flash('ok', 'Everything downloaded again.'); render(); }); };
   acts['clear-rejected'] = function () { S.clearRejected().then(render); };
   acts.menu = function () { document.getElementById('nav').classList.toggle('open'); };
+  // floating timer (js/timer.js): on/off from the menu and from the ticket form; remembered on this device
+  function timerLabel() { return 'Timer: ' + (window.FleetTimer && FleetTimer.isOn() ? 'on' : 'off'); }
+  function timerLabels() {
+    var on = window.FleetTimer && FleetTimer.isOn();
+    toArr(document.querySelectorAll('[data-timer-label]')).forEach(function (b) { b.textContent = on ? 'Hide timer' : 'Show timer'; });
+    var n = document.querySelector('#nav-timer .nav-t'); if (n) n.textContent = timerLabel();
+  }
+  if (window.FleetTimer) FleetTimer.onChange(timerLabels);
+  acts['timer-toggle'] = function () { if (!window.FleetTimer) return; FleetTimer.toggle(); timerLabels(); var n = document.getElementById('nav'); if (n) n.classList.remove('open'); };
   acts['scroll-log'] = function () { document.getElementById('log').scrollIntoView({ behavior: 'smooth' }); };
   acts.approve = function (el) {
     if (needOnline()) return;

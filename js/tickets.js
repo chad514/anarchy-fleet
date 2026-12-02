@@ -1,6 +1,6 @@
 /* Fleet Manager — load tickets (field / truck tickets) for vac and tank hauling.
    One row per paper ticket: date, ticket #, truck, trailer, customer, PO / AFE, from (LSD / site), to (facility),
-   product, volume (m³), start / end time, hours, wait hours, chain-ups, notes and a photo of the paper ticket.
+   product, volume (m³), hours, wait hours, chain-ups, notes and a photo of the paper ticket (read on the device by js/ocr.js to pre-fill the form; never saves by itself).
    Drivers see and enter only their own tickets; admins see every unit and driver with monthly totals.
    Admin only: customer rates (per m³, hourly, wait, chain-up, fuel surcharge, other charges), dollar amounts, rates locked onto a ticket when it is approved.
    Drivers never receive rates or dollars (admin-only tables). Export to Excel (.xlsx) with SheetJS, bundled in js/vendor so it works offline. Plugs into app.js like binder.js. */
@@ -424,9 +424,9 @@
         C.field('Hours', 'hours', t.hours == null ? '' : t.hours, { type: 'number', step: '0.01', hint: 'hours worked, entered by hand', extra: 'min="0" max="48" inputmode="decimal"' }) +
         C.field('Wait hours', 'wait_hours', t.wait_hours == null ? '' : t.wait_hours, { type: 'number', step: '0.25', hint: 'waiting on location (not in hours)', extra: 'min="0" max="48" inputmode="decimal"' }) +
         C.field('Chain-ups', 'chain_ups', t.chain_ups || 0, { type: 'number', step: '1', hint: 'how many', extra: 'min="0" max="20" inputmode="numeric"' }) +
-        '</div>' + C.field('Notes', 'notes', t.notes || '', { type: 'textarea', placeholder: 'wait time and why, extra charges, anything the office should know' }) +
+        '</div><div class="timer-row"><button type="button" class="btn sm sec" data-act="timer-toggle" id="lt-timer-toggle">' + icon('clock') + ' <span data-timer-label>' + (window.FleetTimer && window.FleetTimer.isOn() ? 'Hide timer' : 'Show timer') + '</span></button><span class="muted">Floating timer — fills Hours to the nearest half hour.</span></div>' + C.field('Notes', 'notes', t.notes || '', { type: 'textarea', placeholder: 'wait time and why, extra charges, anything the office should know' }) +
         (A && t.status !== 'approved' && !canApprove(t) ? needRateBanner(t, 'lt-need-rate') : '') + (A ? ratesPanel(t) : '') +
-        '<label>Photo of the paper ticket</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><span class="thumbs" id="lt-thumbs"></span></div>' + keepHtml +
+        '<label>Photo of the paper ticket</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><span class="thumbs" id="lt-thumbs"></span></div><div id="lt-ocr" class="ocr-box" aria-live="polite" hidden></div>' + keepHtml +
         datalist('lt-customers', distinct('customer')) + datalist('lt-from', locHints(t.customer, 'from')) + datalist('lt-to', locHints(t.customer, 'to')) + datalist('lt-products', PRODUCTS.concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; }))) +
         '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') +
         (t.id ? '<a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a>' : '') +
@@ -434,7 +434,7 @@
         (t.id ? '<button type="button" class="btn sec danger" data-act="lt-delete" data-id="' + t.id + '" id="lt-delete">Delete</button>' : '') + '</div>' +
         (t.id && t.approved_by ? '<p class="muted">Approved by ' + esc(C.driverName(t.approved_by)) + ' ' + esc(C.fmtDT(t.approved_at)) + '.</p>' : '') +
         '</form><p class="muted">Saved on this phone first and uploaded when there is service. Only you and the office can see your tickets.</p>');
-      thumbs();
+      thumbs(); ocrPaint();
     }
     // office only: what this ticket is charged at, with an optional special rate just for this ticket
     function chargesEditor(list, prefix) {
@@ -490,6 +490,87 @@
         ((t.photo_paths || []).length ? '<div class="lt-photos">' + t.photo_paths.map(function (p) { return C.photoTag(p); }).join('') + '</div>' : '') + '</div>' +
         '<div class="actions"><a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a></div>');
     }
+
+    // ---- photo-to-autofill: reads the picked photo on the device and fills the form; the driver checks it and presses Save ----
+    var ocrSeq = 0, ocrChain = Promise.resolve();
+    var OCR_LABEL = { ticket_number: 'Ticket #', ticket_date: 'Date', customer: 'Customer', po_afe: 'PO / AFE', from_location: 'From', to_location: 'To', product: 'Product', volume_m3: 'Volume', hours: 'Hours', wait_hours: 'Wait hours', chain_ups: 'Chain-ups', axles: 'Axles' };
+    function ocrCtx() {
+      return { customers: distinct('customer'), locations: distinct('from_location').concat(distinct('to_location')),
+        products: PRODUCTS.filter(function (p) { return p !== 'Other'; }).concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; })), today: new Date() };
+    }
+    function ocrState() { return DRAFT && DRAFT.ocr; }
+    function ocrPaint() {
+      var box = document.getElementById('lt-ocr'), o = ocrState(); if (!box) return;
+      if (!o || !window.FleetOcr) { box.hidden = true; box.innerHTML = ''; return; }
+      var last = DRAFT.files[DRAFT.files.length - 1], again = last ? '<button type="button" class="btn sm sec" data-act="lt-ocr">Read photo again</button>' : '', h = '';
+      if (o.state === 'reading') h = '<b>Reading the photo…</b> ' + (o.progress ? Math.round(o.progress * 100) + '%' : '') + '<div class="muted">The first time, the reader downloads once (about 12 MB). Keep filling in the form meanwhile.</div>';
+      else if (o.state === 'error') h = '<b>Could not read the photo.</b> ' + esc(o.error || '') + '<div class="actions">' + again + '</div>';
+      else if (o.state === 'done') {
+        var names = Object.keys(o.filled || {}).map(function (k) { return OCR_LABEL[k]; });
+        h = names.length
+          ? '<b>Filled ' + names.length + ' field' + (names.length === 1 ? '' : 's') + ' from the photo:</b> ' + esc(names.join(', ')) + '.<div class="muted">Highlighted below — check each one against the paper ticket. Nothing is saved until you press Save.' + (o.kept && o.kept.length ? ' Left alone (you already filled): ' + esc(o.kept.join(', ')) + '.' : '') + '</div>'
+          : '<b>Could not pick any details out of that photo.</b><div class="muted">Printed or typed tickets read best; handwriting often will not. Lay the ticket flat in good light, fill the frame, and try again, or fill the form by hand.' + (o.kept && o.kept.length ? ' (Fields you already filled were left alone.)' : '') + '</div>';
+        h += '<div class="actions">' + (names.length ? '<button type="button" class="btn sm sec" data-act="lt-ocr-undo">Undo autofill</button>' : '') + again + '</div>';
+      }
+      box.innerHTML = h; box.hidden = !h;
+      var f = document.getElementById('lt-form');
+      if (f && o.filled) Object.keys(o.filled).forEach(function (k) { var el = f.elements[k], lab = el && el.closest && el.closest('label'); if (lab && !o.cleared[k]) { lab.classList.add(o.filled[k].flag ? 'ocr-check' : 'ocr-filled'); lab.classList.add('ocr-filled'); if (o.filled[k].note) lab.setAttribute('data-ocr-note', o.filled[k].note); } });
+    }
+    function ocrRun(file, force) {
+      if (!window.FleetOcr || !DRAFT || !file.orig) return;
+      var d = DRAFT, o = d.ocr = d.ocr || { filled: {}, cleared: {}, old: {} };
+      o.state = 'reading'; o.progress = 0; o.error = ''; o.kept = [];
+      ocrPaint();
+      ocrChain = ocrChain.then(function () {
+        if (DRAFT !== d) return;
+        return window.FleetOcr.scan(file.orig, ocrCtx(), function (p) { o.progress = p; var b = document.getElementById('lt-ocr'); if (b && DRAFT === d && o.state === 'reading') ocrPaint(); }).then(function (res) {
+          if (DRAFT !== d) return;
+          ocrApply(res, file, force);
+        });
+      }).catch(function (er) { if (DRAFT !== d) return; o.state = 'error'; o.error = (er && er.message) || 'Something went wrong.'; ocrPaint(); });
+    }
+    function ocrApply(res, file, force) {
+      var o = DRAFT.ocr, f = document.getElementById('lt-form'), isNew = !DRAFT.id || DRAFT.id === 'new';
+      o.kept = []; if (!f) { o.state = 'done'; return; }
+      Object.keys(res.fields).forEach(function (k) {
+        var el = f.elements[k], v = res.fields[k]; if (!el || v.value == null || v.value === '') return;
+        var cur = String(el.value || ''), sugg = el.getAttribute && el.getAttribute('data-axle-suggested') === '1';
+        var mine = o.filled[k] && o.filled[k].file === file.id && !(o.cleared[k]);
+        var ok = !(DRAFT.touched && DRAFT.touched[k]) && (cur === '' || (k === 'chain_ups' && cur === '0') || sugg || mine || (k === 'ticket_date' && isNew && !o.filled[k]));
+        if (!ok) { if (String(v.value) !== cur) o.kept.push(OCR_LABEL[k]); return; }
+        if (!(k in o.old)) o.old[k] = el.value;
+        if (el.tagName === 'SELECT' && ![].some.call(el.options, function (op) { return op.value === String(v.value); })) el.appendChild(new Option(v.value + (k === 'axles' ? ' axles' : ''), String(v.value)));
+        el.value = String(v.value);
+        if (k === 'axles') el.removeAttribute('data-axle-suggested');
+        el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+        o.filled[k] = { file: file.id, flag: v.flag || '', note: v.note || '' }; delete o.cleared[k];
+      });
+      o.state = 'done'; C.setDirty(true); ocrPaint();
+    }
+    function ocrUndo() {
+      var o = ocrState(), f = document.getElementById('lt-form'); if (!o || !f) return;
+      Object.keys(o.filled).forEach(function (k) {
+        var el = f.elements[k]; if (!el) return;
+        if (k in o.old) { el.value = o.old[k]; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        var lab = el.closest('label'); if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+      });
+      o.filled = {}; o.old = {}; o.cleared = {}; o.state = 'done'; o.kept = []; ocrPaint(); C.toast('Autofill undone.');
+    }
+    // a field the driver edits is theirs: stop highlighting it and never overwrite it
+    document.addEventListener('input', function (e) {
+      var t = e.target; if (!e.isTrusted || !t || !t.name || !t.closest || !t.closest('#lt-form') || !DRAFT) return;
+      (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
+      var o = DRAFT.ocr, lab = t.closest('label');
+      if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+    }, true);
+    document.addEventListener('change', function (e) {
+      var t = e.target; if (!e.isTrusted || !t || !t.name || !t.closest || !t.closest('#lt-form') || !DRAFT || t.type === 'file') return;
+      (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
+      var o = DRAFT.ocr, lab = t.closest('label');
+      if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+    }, true);
     function thumbs() {
       var el = document.getElementById('lt-thumbs'); if (!el || !DRAFT) return;
       el.innerHTML = DRAFT.files.map(function (f, n) { return '<span class="thumb-wrap"><img class="thumb" src="' + f.url + '" alt=""><button type="button" class="thumb-x" data-act="lt-file-remove" data-n="' + n + '">✕</button></span>'; }).join('');
@@ -518,9 +599,11 @@
       if (!t.hasAttribute('data-lt-file') || !DRAFT) return;
       var file = t.files[0]; t.value = ''; if (!file) return;
       if (!/^image\//.test(file.type)) return C.toast('Please choose a photo.');
-      C.compressImage(file).then(function (b) { DRAFT.files.push({ blob: b, url: URL.createObjectURL(b) }); C.setDirty(true); thumbs(); }).catch(function (er) { C.toast(er.message); });
+      C.compressImage(file).then(function (b) { var f = { blob: b, url: URL.createObjectURL(b), orig: file, id: ++ocrSeq }; DRAFT.files.push(f); C.setDirty(true); thumbs(); ocrRun(f); }).catch(function (er) { C.toast(er.message); });
     });
-    C.acts['lt-file-remove'] = function (el) { if (DRAFT) { DRAFT.files.splice(+el.dataset.n, 1); thumbs(); } };
+    C.acts['lt-file-remove'] = function (el) { if (DRAFT) { DRAFT.files.splice(+el.dataset.n, 1); thumbs(); ocrPaint(); } };
+    C.acts['lt-ocr'] = function () { var f = DRAFT && DRAFT.files[DRAFT.files.length - 1]; if (f) ocrRun(f, true); };
+    C.acts['lt-ocr-undo'] = function () { ocrUndo(); };
     C.acts['lt-save-again'] = function () { var f = document.getElementById('lt-form'); if (!f) return; f.elements.again.value = '1'; if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); };
     C.forms['lt-filter'] = function (f, d) { C.go(qs({ month: d.month || month0(), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status })); };
     C.forms.lt = function (f, d) {

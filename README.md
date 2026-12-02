@@ -270,6 +270,13 @@ One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m
   (volume / hourly / wait / chain-up / FSC / other / total) on the Totals sheet. Every file has an **Axles** column. There is no start or end time column. A driver's file has wait hours, chain-ups and axles but no dollars or rates. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
 - Customers, locations and products are typed once and then offered as suggestions. From / to suggestions also include that customer's known lane locations (drivers see the place names only, never the rates).
 - Units can store an optional axle count. Settings has **Axle choices** (default 6, 7, 8) shown on the ticket.
+- **Photo to autofill** — add a photo of the paper ticket on the ticket form (driver or admin) and the phone reads it **on the device** (Tesseract.js, bundled in `js/vendor/ocr`, Apache-2.0; no account, no key, nothing leaves the phone).
+  It fills ticket #, date, customer, PO / AFE, from / to (LSDs like `100/09-14-047-11W5/00` become `09-14-047-11W5`), product, volume, hours, wait (`45 min` → 0.75), chain-ups and axles when it finds them, matching customers, places and products to the ones you already use.
+  Filled boxes are **highlighted yellow** (orange = "check this one"); nothing is saved until the driver presses Save. Fields the driver already typed are never overwritten, editing a highlighted box clears its highlight, **Undo autofill** puts everything back, and **Read photo again** retries. Sideways photos are turned and retried automatically. There is no start/end time on the form.
+  The reader is about 12 MB, downloaded **once** the first time a photo is read (needs service), then kept in its own cache (`fleet-ocr-1`, not wiped by app updates) so it works with no connection afterwards. It took 0.7–1.6 seconds per photo in desktop Chrome; expect a few seconds on a phone.
+  **Accuracy** (generated sample tickets; real photos will be somewhat worse): printed, typed, boxed-form and thermal-printer tickets read well (every field right on all 8 generated printed, boxed and thermal samples, 95% of fields on harder phone-style shots with shadow, tilt, blur and heavy JPEG); **handwriting is unreliable** (Tesseract is a printed-text reader) — expect missing fields or wrong digits, which is why every filled field is highlighted for the driver to confirm. Ambiguous dates (03/04/2026) are read as day/month or month/day by whichever is a real, non-future date and flagged *check*. Run `node tests/ocr-browser-accuracy.js` to re-measure on `tests/fixtures/ocr`.
+  A better server-side reader (a vision / OCR API called from a Supabase edge function) is possible but needs an API key and billing account from the owner; none has been set up.
+- **Floating timer** — a small dark draggable clock that floats over every screen. Turn it on/off from the ticket form (*Show timer*) or the menu (*Timer: on/off*). *Start now* (or pick a start time), *Pause / Resume / Stop / Reset*; it runs on timestamps so it keeps counting with the phone locked or the app closed. Minimize turns it into a small pill (tap to expand); drag it to either side. **Use for ticket hours** fills the ticket's Hours field to the nearest half hour (under 15 min rounds down, 15–44 min = .5, 45+ rounds up; 2h14 → 2.0, 2h15 → 2.5, 2h45 → 3.0), opening a new ticket first if none is open; you still press Save. Kept per user in this device's localStorage (not sent to the server).
 
 ## 7. Limits (please read)
 
@@ -306,7 +313,10 @@ js/app.js                screens and fleet logic (dashboard, driver portal, pre-
 js/sync.js               offline storage (IndexedDB), outbox and sync engine
 js/safety.js             safety & compliance module
 js/binder.js             truck & trailer binder (paperwork checklist, Show inspector)
-js/tickets.js            load tickets (driver + admin monthly totals, Excel export)
+js/tickets.js            load tickets (driver + admin monthly totals, Excel export, photo autofill)
+js/ocr.js                photo-to-autofill: parser + on-device reader wrapper (Tesseract.js)
+js/timer.js              floating elapsed-time timer
+js/vendor/ocr/           Tesseract.js 5.1.1 + core + English data (bundled, ~12 MB, Apache-2.0; fetched on first use)
 js/icons.js              inline SVG icon set (no CDN, works offline)
 js/vendor/supabase.js    Supabase client library v2.120.0 (bundled, no CDN needed; MIT licence)
 js/vendor/xlsx.mini.min.js  SheetJS 0.20.3 for the Excel export (bundled; Apache 2.0 licence)
@@ -327,7 +337,7 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes; tank tests `tank_v/k/i/p/uc` and hoses
 `hose_<id>` also use `done_on`, `interval_months`, `facility_reg`, with `expires_on` = next due). `units` also has the binder switches
 `extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`), `tank_trailer` and `tank_spec`.
-`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, start/end, hours, wait hours, chain-ups, notes, photos, status submitted/approved, approved by/at; drivers see only their own; the old `loads` column is unused), `customer_rates` and `load_ticket_rates` (admin only: rates per customer / default including FSC, other charges, source, effective date and known/unknown, and the rates locked onto each ticket).
+`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, hours (the start/end columns are unused), wait hours, chain-ups, notes, photos, status submitted/approved, approved by/at; drivers see only their own; the old `loads` column is unused), `customer_rates` and `load_ticket_rates` (admin only: rates per customer / default including FSC, other charges, source, effective date and known/unknown, and the rates locked onto each ticket).
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).
