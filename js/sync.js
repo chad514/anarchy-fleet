@@ -12,8 +12,8 @@
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
-  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/
-  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
+  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/, logs/
+  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
@@ -27,7 +27,7 @@
     lane_location_hints: ['id', 'customer', 'from_location', 'to_location', 'deleted', 'created_at', 'updated_at'],
     load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'lane_id', 'lane_from', 'lane_to', 'axles', 'created_by', 'deleted', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
-    maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'axle_options', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
@@ -58,6 +58,7 @@
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
     binder_docs: { file_paths: [], in_vehicle: false, na: false },
+    maintenance_logs: { file_paths: [] },
     load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
     customer_rates: { basis: 'both', is_default: false, fsc_type: 'none', other_charges: [], confidence: 'known' },
     lane_rates: { basis: 'both', confidence: 'known' },
