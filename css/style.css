@@ -523,3 +523,9 @@ nav#nav .view-as-btn.on{background:var(--primary);color:#fff;border-color:var(--
   .dash-grid .stat b{font-size:1.6rem}
   .topbar .view-as{order:5;flex:1 0 100%;justify-content:flex-end;margin:.2rem 0 0;padding-left:0}
 }
+
+/* Other (non-required) safety tickets: quiet expiry, no red row */
+.r-quiet td:first-child{border-left:0}
+.other-exp{margin:.25rem 0 .6rem}
+.req-list{margin:0;padding-left:1.15rem}
+.req-list li{margin:.25rem 0}

@@ -28,9 +28,27 @@
     function stamp(id, table) { return C.pending(table, id); }
 
     // ---------- reference lists (Alberta trucking) ----------
+    var TICKET_CSO = 'Common Safety Orientation (CSO)';
     var TICKET_TYPES = ['TDG (Transportation of Dangerous Goods)', 'WHMIS 2015', 'H2S Alive', 'Standard First Aid & CPR', 'Fall Protection', 'Ground Disturbance',
-      'Confined Space', 'Air Brake (Q endorsement)', 'Petroleum Safety Training (PST)', 'Defensive Driving', 'Fire Extinguisher', 'Load Securement (NSC Std 10)', 'Other'];
-    var TICKET_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 12, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36, 'Petroleum Safety Training (PST)': 36 };
+      'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, 'Defensive Driving', 'Fire Extinguisher', 'Load Securement (NSC Std 10)', 'Other'];
+    var TICKET_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 12, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36 };
+    TICKET_MONTHS[TICKET_CSO] = 36;
+    // Energy Safety Canada replaced Petroleum Safety Training (PST) with CSO. Old stored rows and paper cards that say PST still count as CSO.
+    var TICKET_TYPE_ALIASES = { 'Petroleum Safety Training (PST)': TICKET_CSO, 'Petroleum Safety Training': TICKET_CSO, 'PST': TICKET_CSO };
+    function canonTicketType(v) {
+      var s = String(v || '').trim(); if (!s) return s;
+      if (TICKET_TYPE_ALIASES[s]) return TICKET_TYPE_ALIASES[s];
+      var k = Object.keys(TICKET_TYPE_ALIASES).filter(function (a) { return a.toLowerCase() === s.toLowerCase(); })[0];
+      return k ? TICKET_TYPE_ALIASES[k] : s;
+    }
+    function ticketTypeLabel(t) {
+      if (!t) return '';
+      if (t.ticket_type === 'Other') return t.title || 'Other';
+      return canonTicketType(t.ticket_type);
+    }
+    function sameTicketType(a, b) { return canonTicketType(a) === canonTicketType(b); }
+    function isRequiredHeld(t) { return requiredTickets().some(function (type) { return sameTicketType(t.ticket_type, type); }); }
+    function adminUI() { return C.adminView ? C.adminView() : admin(); }
     var DOC_CATS = { policy: 'Policies', procedure: 'Safe job procedures', sds: 'Safety data sheets', form: 'Forms', other: 'Other documents' };
     var DOC_ONE = { policy: 'policy', procedure: 'procedure', sds: 'SDS', form: 'form', other: 'document' };
     var AUDIENCE = [['all', 'Everyone'], ['employee', 'Drivers / employees'], ['admin', 'Admins'], ['selected', 'Selected workers only']];
@@ -83,7 +101,14 @@
     function coursesDue(wid) { return requiredCourses(wid).filter(function (c) { var l = courseLevel(c, wid); return l === 'missing' || l === 'expired' || l === 'window1'; }); }
     function ticketsOf(wid) { return list('tickets').filter(function (t) { return t.worker_id === wid; }).sort(function (a, b) { return String(a.expires_on || '9999').localeCompare(String(b.expires_on || '9999')); }); }
     function ticketLevel(t) { return t.expires_on ? level(t.expires_on) : 'ok'; }
-    function requiredTickets() { var r = C.DB.settings.required_tickets; return Array.isArray(r) ? r : []; }
+    function requiredTickets() {
+      var r = C.DB.settings.required_tickets, out = [], seen = {};
+      (Array.isArray(r) ? r : []).forEach(function (t) {
+        t = canonTicketType(t);
+        if (t && !seen[t]) { seen[t] = 1; out.push(t); }
+      });
+      return out;
+    }
     function recordOf(wid) { return get('worker_records', wid) || list('worker_records').filter(function (r) { return r.worker_id === wid; })[0] || null; }
     function myActions(wid) { return list('corrective_actions').filter(function (a) { return a.owner_id === wid && (a.status === 'open' || a.status === 'in_progress'); }); }
     function overdue(a) { return a.due_date && a.due_date < today() && a.status !== 'closed' && a.status !== 'done'; }
@@ -100,12 +125,13 @@
       });
       var held = ticketsOf(wid);
       requiredTickets().forEach(function (type) {
-        var t = held.filter(function (x) { return x.ticket_type === type && ticketLevel(x) !== 'expired'; })[0];
-        if (!t) items.push({ area: 'Ticket', label: type + ' — ' + (held.some(function (x) { return x.ticket_type === type; }) ? 'expired' : 'none on file'), ok: false, level: 'expired', href: '#/tickets?worker=' + wid });
-      });
-      held.forEach(function (t) {
-        var l = ticketLevel(t);
-        items.push({ area: 'Ticket', label: (t.ticket_type === 'Other' ? t.title || 'Other' : t.ticket_type) + (t.expires_on ? ' — expires ' + t.expires_on : ''), ok: l !== 'expired', level: l, due: t.expires_on, href: '#/ticket/' + t.id });
+        var current = held.filter(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; })[0];
+        if (!current) {
+          var expired = held.filter(function (x) { return sameTicketType(x.ticket_type, type); })[0];
+          items.push({ area: 'Ticket', label: type + ' — ' + (expired ? 'expired' : 'none on file'), ok: false, level: 'expired', href: '#/tickets?worker=' + wid });
+        } else {
+          items.push({ area: 'Ticket', label: ticketTypeLabel(current) + (current.expires_on ? ' — expires ' + current.expires_on : ''), ok: true, level: ticketLevel(current), due: current.expires_on, href: '#/ticket/' + current.id });
+        }
       });
       if (rec && (rec.licence_class || rec.licence_expiry)) items.push({ area: 'Licence', label: 'Driver licence' + (rec.licence_class ? ' class ' + rec.licence_class : '') + (rec.licence_expiry ? ' — expires ' + rec.licence_expiry : ' — no expiry date'), ok: !!rec.licence_expiry && level(rec.licence_expiry) !== 'expired', level: level(rec.licence_expiry), due: rec.licence_expiry, href: '#/worker/' + wid });
       if (rec && rec.medical_expiry) items.push({ area: 'Licence', label: 'Medical — expires ' + rec.medical_expiry, ok: level(rec.medical_expiry) !== 'expired', level: level(rec.medical_expiry), due: rec.medical_expiry, href: '#/worker/' + wid });
@@ -117,10 +143,9 @@
 
     // ---------- home tiles + nav counts ----------
     function todo(wid) {
-      var tk = ticketsOf(wid).filter(function (t) { var l = ticketLevel(t); return l === 'expired' || l === 'window1'; });
       var rec = recordOf(wid), lic = rec ? [rec.licence_expiry, rec.medical_expiry].filter(function (d) { var l = d && level(d); return l === 'expired' || l === 'window1'; }) : [];
-      var missingReq = requiredTickets().filter(function (type) { return !ticketsOf(wid).some(function (x) { return x.ticket_type === type && ticketLevel(x) !== 'expired'; }); });
-      return { docs: docsToSign(wid), tickets: tk.length + lic.length + missingReq.length, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
+      var missingReq = requiredTickets().filter(function (type) { return !ticketsOf(wid).some(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; }); });
+      return { docs: docsToSign(wid), tickets: lic.length + missingReq.length, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
         flha: list('hazard_assessments').filter(function (h) { return h.worker_id === wid && h.status === 'open'; }) };
     }
     function navCounts() {
@@ -307,7 +332,7 @@
       if (t.dataset && t.dataset.hz && t.form) { var row = t.form.querySelector('.hz-ctl[data-for="' + t.dataset.hz + '"]'); if (row) row.hidden = !t.checked; }
       if (t.name === 'ticket_type' && t.form && t.form.elements.title) { t.form.querySelector('.other-title').hidden = t.value !== 'Other'; }
       if ((t.name === 'issued_on' || t.name === 'ticket_type') && t.form && t.form.dataset.form === 'sf-ticket') {
-        var f = t.form, m = TICKET_MONTHS[f.elements.ticket_type.value], iss = f.elements.issued_on.value, ex = f.elements.expires_on;
+        var f = t.form, m = TICKET_MONTHS[canonTicketType(f.elements.ticket_type.value)], iss = f.elements.issued_on.value, ex = f.elements.expires_on;
         if (m && C.isDate(iss) && (!ex.value || ex.dataset.suggested === ex.value)) { ex.value = addMonths(iss, m); ex.dataset.suggested = ex.value; f.querySelector('.exp-hint').textContent = '(suggested: ' + (m / 12) + ' year' + (m > 12 ? 's' : '') + ' after issue — check the card)'; }
       }
     });
@@ -935,23 +960,60 @@
     // =====================================================================
     // Tickets / certificates
     // =====================================================================
-    function ticketRows(ts, showWorker) {
+    function otherExpiryNote(ts) {
+      var bits = ts.filter(function (t) { var l = ticketLevel(t); return l === 'expired' || l === 'window1'; }).map(function (t) {
+        return ticketTypeLabel(t) + (ticketLevel(t) === 'expired' ? ' expired ' + t.expires_on : ' expires ' + t.expires_on);
+      });
+      return bits.length ? '<p class="muted other-exp" id="other-exp-note">' + esc(bits.join(' · ')) + '</p>' : '';
+    }
+    function ticketRows(ts, showWorker, quiet) {
       if (!ts.length) return '<p class="muted">No tickets on file.</p>';
       var w = C.windows();
       return '<div class="table-wrap"><table><thead><tr>' + (showWorker ? '<th>Worker</th>' : '') + '<th>Ticket</th><th>Expires</th><th>Status</th><th class="hide-sm">Card</th></tr></thead><tbody>' + ts.map(function (t) {
         var l = ticketLevel(t);
-        return '<tr class="r-' + l + '" data-ticket="' + t.id + '">' + (showWorker ? '<td><a href="#/worker/' + t.worker_id + '">' + esc(name(t.worker_id)) + '</a></td>' : '') + '<td><a href="#/ticket/' + t.id + '"><b>' + esc(t.ticket_type === 'Other' ? t.title || 'Other' : t.ticket_type) + '</b></a>' +
+        var status = quiet
+          ? (t.expires_on ? '<span class="muted">' + (l === 'expired' ? 'Expired' : l === 'window1' ? 'Due soon' : 'Current') + '</span>' : '<span class="muted">No expiry</span>')
+          : (t.expires_on ? C.badge(l, w) : '<span class="badge b-ok">OK</span>');
+        return '<tr class="' + (quiet ? 'r-quiet' : 'r-' + l) + '" data-ticket="' + t.id + '">' + (showWorker ? '<td><a href="#/worker/' + t.worker_id + '">' + esc(name(t.worker_id)) + '</a></td>' : '') + '<td><a href="#/ticket/' + t.id + '"><b>' + esc(ticketTypeLabel(t)) + '</b></a>' +
           '<div class="muted">' + esc([t.issuer, t.ticket_number].filter(Boolean).join(' · ')) + '</div>' + (t.verified ? ' <span class="badge b-ok">verified</span>' : ' <span class="badge b-unknown">not verified</span>') + stamp(t.id, 'tickets') + '</td>' +
-          '<td>' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + (t.expires_on ? C.badge(l, w) : '<span class="badge b-ok">OK</span>') + '</td><td class="hide-sm">' + (t.photo_paths || []).slice(0, 2).map(function (p) { return C.photoTag(p); }).join('') + '</td></tr>';
+          '<td>' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
+    }
+    function ticketsSections(wid, opts) {
+      opts = opts || {};
+      var A = admin(), mine = ticketsOf(wid), reqT = requiredTickets();
+      var reqHeld = mine.filter(isRequiredHeld), otherHeld = mine.filter(function (t) { return !isRequiredHeld(t); });
+      var miss = reqT.filter(function (type) { return !mine.some(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; }); });
+      var self = wid === me().id;
+      var otherHref = '#/ticket/new?other=1' + (A && !self ? '&worker=' + wid : '');
+      var reqBlock = '<h2>Required tickets</h2><div class="card" id="required-tickets">' +
+        (reqT.length
+          ? '<ul class="req-list">' + reqT.map(function (type) {
+              var cur = mine.filter(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; })[0];
+              var exp = mine.filter(function (x) { return sameTicketType(x.ticket_type, type); })[0];
+              var st = cur ? 'On file' + (cur.expires_on ? ' · expires ' + cur.expires_on : '') : (exp ? 'Expired' : 'None on file');
+              var href = cur ? '#/ticket/' + cur.id : (exp ? '#/ticket/' + exp.id : '#/ticket/new' + (A ? '?worker=' + wid : ''));
+              return '<li><a href="' + href + '"><b>' + esc(type) + '</b></a> <span class="muted">' + esc(st) + '</span></li>';
+            }).join('') + '</ul>'
+          : '<p class="muted">The office has not set required tickets yet.</p>') +
+        (opts.hideAdd ? '' : '<div class="actions"><a class="btn sm" href="#/ticket/new' + (A && !self ? '?worker=' + wid : '') + '" id="new-ticket">+ Add a required ticket</a></div>') +
+        '</div>';
+      var otherTitle = self ? 'My other tickets' : 'Other tickets';
+      var otherBlock = '<h2 id="other-tickets">' + otherTitle + '</h2>' +
+        '<p class="muted">Certificates this person already holds that the company does not require. They do not affect the compliance score.</p>' +
+        otherExpiryNote(otherHeld) +
+        '<div class="card" id="other-tickets-list">' + ticketRows(otherHeld, false, true) +
+        '<div class="actions"><a class="btn sm" href="' + otherHref + '" id="add-other-ticket">+ Add a ticket you already hold</a></div></div>';
+      return { miss: miss, html: reqBlock + otherBlock };
     }
     pages.tickets = function (q) {
       var A = admin();
       if (!A || q.mine) {
-        var mine = ticketsOf(me().id), miss = requiredTickets().filter(function (type) { return !mine.some(function (x) { return x.ticket_type === type && ticketLevel(x) !== 'expired'; }); });
-        return C.layout('My tickets', '<h1>My tickets &amp; certificates</h1><div class="actions"><a class="btn" href="#/ticket/new" id="new-ticket">+ Add a ticket</a></div>' +
-          (miss.length ? '<div class="flash err">Required and missing / expired: <b>' + miss.map(esc).join(', ') + '</b></div>' : '') + '<div class="card">' + ticketRows(mine) + '</div>' +
-          '<p class="muted">Take a photo of the front and back of each card. An admin checks it and marks it verified.</p>');
+        var sec = ticketsSections(me().id);
+        return C.layout('My tickets', '<h1>My tickets &amp; certificates</h1>' +
+          (sec.miss.length ? '<div class="flash err">Required and missing / expired: <b>' + sec.miss.map(esc).join(', ') + '</b></div>' : '') +
+          sec.html +
+          '<p class="muted">Take a photo or attach a PDF of the card. An admin checks it and marks it verified.</p>');
       }
       var lvF = q.level || '', wF = q.worker || '', all = list('tickets').filter(function (t) { var l = ticketLevel(t); return (!wF || t.worker_id === wF) && (!lvF || (lvF === 'due' ? l === 'expired' || l === 'window1' || l === 'window2' : l === lvF)); })
         .sort(function (a, b) { return C.RANK[ticketLevel(a)] - C.RANK[ticketLevel(b)] || String(a.expires_on || '9').localeCompare(String(b.expires_on || '9')); });
@@ -959,40 +1021,50 @@
       C.layout('Tickets', '<h1>Tickets &amp; certificates</h1><form class="filters card" data-form="sf-ticket-filter">' + select('Worker', 'worker', workerOptions('All workers'), wF) +
         select('Show', 'level', [['', 'All'], ['due', 'Expired or expiring'], ['expired', 'Expired'], ['window1', 'Due soon']], lvF) + '<button class="sm">Filter</button><a class="btn sm" href="#/ticket/new' + (wF ? '?worker=' + wF : '') + '" id="new-ticket">+ Add ticket</a>' +
         '<button type="button" class="btn sm sec" data-act="sf-csv-tickets">⬇ CSV</button></form><div class="card">' + ticketRows(all, true) + '</div>' +
-        '<h2>Tickets every worker must hold</h2><form class="card" data-form="sf-required-tickets"><div class="check-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) { return '<label class="check"><input type="checkbox" name="req" value="' + esc(t) + '"' + (req.indexOf(t) >= 0 ? ' checked' : '') + '> ' + esc(t) + '</label>'; }).join('') + '</div>' +
-        '<div class="actions"><button class="sm">Save required tickets</button></div><p class="muted">Missing or expired required tickets lower a worker’s compliance score.</p></form>');
+        (adminUI() ? ('<h2>Tickets every worker must hold</h2><form class="card" data-form="sf-required-tickets" id="required-tickets-form"><div class="check-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) { return '<label class="check"><input type="checkbox" name="req" value="' + esc(t) + '"' + (req.indexOf(t) >= 0 ? ' checked' : '') + '> ' + esc(t) + '</label>'; }).join('') + '</div>' +
+        '<div class="actions"><button class="sm">Save required tickets</button></div><p class="muted">Only an admin can change this list. Missing or expired required tickets lower a worker’s compliance score. Other tickets on a worker’s file do not.</p></form>')
+          : '<p class="muted">Only an admin can set which tickets every worker must hold.</p>'));
     };
     forms['sf-ticket-filter'] = function (f, d) { var qs = ['worker', 'level'].filter(function (k) { return d[k]; }).map(function (k) { return k + '=' + encodeURIComponent(d[k]); }).join('&'); C.go('#/tickets' + (qs ? '?' + qs : '')); };
     forms['sf-required-tickets'] = function (f) { if (!admin()) return; var s = C.DB.settings; s.required_tickets = formAll(f, 'req'); C.saveSettings(s, 'Required tickets saved.'); };
     acts['sf-csv-tickets'] = function () {
       var rows = list('tickets').sort(function (a, b) { return String(a.expires_on || '9').localeCompare(String(b.expires_on || '9')); });
-      C.download('tickets-' + today() + '.csv', C.csv(rows, [['Worker', function (t) { return name(t.worker_id); }], ['Ticket', function (t) { return t.ticket_type === 'Other' ? t.title : t.ticket_type; }], ['Issuer', function (t) { return t.issuer; }],
+      C.download('tickets-' + today() + '.csv', C.csv(rows, [['Worker', function (t) { return name(t.worker_id); }], ['Ticket', function (t) { return ticketTypeLabel(t); }], ['Issuer', function (t) { return t.issuer; }],
         ['Number', function (t) { return t.ticket_number; }], ['Issued', function (t) { return t.issued_on; }], ['Expires', function (t) { return t.expires_on; }], ['Status', function (t) { return C.levelLabel(ticketLevel(t), C.windows()); }], ['Verified', function (t) { return t.verified ? 'yes' : 'no'; }]]), 'text/csv;charset=utf-8');
     };
     pages.ticketForm = function (q, id) {
       var t = id ? get('tickets', id) : null; if (id && !t) return C.go('#/tickets');
       var A = admin(); if (t && !A && t.worker_id !== me().id) return C.denied();
-      newDraft(); var isNew = !t; t = t || { worker_id: A && q.worker ? q.worker : me().id, ticket_type: TICKET_TYPES[0] };
-      C.layout(isNew ? 'Add ticket' : 'Ticket', back(A ? '#/tickets' : '#/tickets', 'Tickets') + '<h1>' + (isNew ? 'Add a ticket / certificate' : esc(t.ticket_type === 'Other' ? t.title : t.ticket_type)) + '</h1>' +
-        ((t.photo_paths || []).length ? '<div class="card">' + t.photo_paths.map(function (p) { return C.photoTag(p, 'ticket-photo'); }).join('') + '</div>' : '') +
-        '<form class="card" data-form="sf-ticket" data-id="' + (isNew ? '' : t.id) + '"><div class="grid">' + (A ? select('Worker', 'worker_id', workerOptions(), t.worker_id) : '<input type="hidden" name="worker_id" value="' + me().id + '">') +
-        select('Ticket type', 'ticket_type', TICKET_TYPES.map(function (x) { return [x, x]; }), t.ticket_type) + '<div class="other-title"' + (t.ticket_type === 'Other' ? '' : ' hidden') + '>' + field('Name of ticket', 'title', t.title) + '</div>' +
-        field('Issued by', 'issuer', t.issuer, { placeholder: 'e.g. Energy Safety Canada, St John Ambulance' }) + field('Ticket / certificate #', 'ticket_number', t.ticket_number) + field('Issued on', 'issued_on', t.issued_on, { type: 'date' }) +
+      newDraft(); var isNew = !t;
+      var otherMode = q.other === '1' || (!isNew && t && !isRequiredHeld(t) && t.ticket_type === 'Other');
+      t = t || { worker_id: A && q.worker ? q.worker : me().id, ticket_type: otherMode ? 'Other' : TICKET_TYPES[0] };
+      var backTo = otherMode ? ((A && t.worker_id !== me().id) ? '#/worker/' + t.worker_id : '#/me') : (A ? '#/tickets' : '#/tickets');
+      var backLabel = otherMode ? ((A && t.worker_id !== me().id) ? 'Safety file' : 'My safety file') : 'Tickets';
+      var selectedType = canonTicketType(t.ticket_type) === TICKET_CSO ? TICKET_CSO : t.ticket_type;
+      C.layout(isNew ? (otherMode ? 'Add other ticket' : 'Add ticket') : 'Ticket', back(backTo, backLabel) + '<h1>' + (isNew ? (otherMode ? 'Add a ticket you already hold' : 'Add a ticket / certificate') : esc(ticketTypeLabel(t))) + '</h1>' +
+        ((t.photo_paths || []).length ? '<div class="card">' + fileLinks(t.photo_paths) + '</div>' : '') +
+        '<form class="card" data-form="sf-ticket" data-id="' + (isNew ? '' : t.id) + '" data-other="' + (otherMode ? '1' : '') + '"><div class="grid">' + (A ? select('Worker', 'worker_id', workerOptions(), t.worker_id) : '<input type="hidden" name="worker_id" value="' + me().id + '">') +
+        (otherMode
+          ? '<input type="hidden" name="ticket_type" value="Other">' + field('Name of ticket', 'title', t.title, { required: true, placeholder: 'e.g. First Aid from a previous employer' })
+          : (select('Ticket type', 'ticket_type', TICKET_TYPES.map(function (x) { return [x, x]; }), selectedType) + '<div class="other-title"' + (selectedType === 'Other' ? '' : ' hidden') + '>' + field('Name of ticket', 'title', t.title) + '</div>')) +
+        field('Issued by', 'issuer', t.issuer, { placeholder: 'e.g. Energy Safety Canada, St John Ambulance' }) + field('Ticket / certificate # (optional)', 'ticket_number', t.ticket_number) + field('Issued on', 'issued_on', t.issued_on, { type: 'date' }) +
         '<label>Expires on <span class="hint exp-hint"></span><input type="date" name="expires_on" value="' + esc(t.expires_on || '') + '"></label></div>' +
-        '<label>Photos of the card (front and back)</label>' + fileInput('card', 'photo', '📷 Add photo of card') + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
+        '<label>Photo or PDF of the card</label>' + fileInput('card', 'doc', '📷 Add photo or PDF') + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
         (A ? chk('Verified — I checked the original card / certificate', 'verified', t.verified) : (t.verified ? '<p class="muted">Verified by an admin. Changing it sends it back for checking.</p>' : '')) +
-        '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(t.ticket_type === 'Other' ? (t.title || 'ticket') : t.ticket_type) + '" data-back="#/tickets" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');
+        '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(ticketTypeLabel(t) || 'ticket') + '" data-back="' + backTo + '" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');
     };
     forms['sf-ticket'] = function (f, d) {
       var old = f.dataset.id ? get('tickets', f.dataset.id) : null, A = admin(), wid = A ? d.worker_id : me().id, errs = [];
-      if (!wid) errs.push('Choose the worker.'); if (d.ticket_type === 'Other' && !str(d.title)) errs.push('Name the ticket.');
+      var typ = canonTicketType(d.ticket_type);
+      typ = TICKET_TYPES.indexOf(typ) >= 0 ? typ : 'Other';
+      if (!wid) errs.push('Choose the worker.'); if (typ === 'Other' && !str(d.title)) errs.push('Name the ticket.');
       if (d.expires_on && d.issued_on && d.expires_on < d.issued_on) errs.push('The expiry date is before the issue date.');
       if (errs.length) return errBox(f, errs);
-      var id = old ? old.id : uuid(), done = busy(f);
+      var id = old ? old.id : uuid(), done = busy(f), otherSave = typ === 'Other' || f.dataset.other === '1';
       keepFiles('tickets/' + wid + '/' + id, 'card').then(function (paths) {
-        return S().save('tickets', Object.assign({}, old || {}, { id: id, worker_id: wid, ticket_type: TICKET_TYPES.indexOf(d.ticket_type) >= 0 ? d.ticket_type : 'Other', title: str(d.title), issuer: str(d.issuer), ticket_number: str(d.ticket_number),
+        return S().save('tickets', Object.assign({}, old || {}, { id: id, worker_id: wid, ticket_type: typ, title: str(d.title), issuer: str(d.issuer), ticket_number: str(d.ticket_number),
           issued_on: dt(d.issued_on), expires_on: dt(d.expires_on), photo_paths: ((old && old.photo_paths) || []).concat(paths), notes: str(d.notes), verified: A ? !!d.verified : false, verified_by: A && d.verified ? (old && old.verified_by) || me().id : null, created_by: old ? old.created_by : me().id }));
-      }).then(function () { C.flash('ok', 'Ticket saved.' + offlineNote()); C.go(A ? '#/worker/' + wid : '#/tickets'); }).catch(function (e) { done(); errBox(f, ['Could not save: ' + C.errText(e)]); });
+      }).then(function () { C.flash('ok', 'Ticket saved.' + offlineNote()); C.go(otherSave ? (A && wid !== me().id ? '#/worker/' + wid : '#/me') : (A ? '#/worker/' + wid : '#/tickets')); }).catch(function (e) { done(); errBox(f, ['Could not save: ' + C.errText(e)]); });
     };
 
     // =====================================================================
@@ -1021,7 +1093,7 @@
           ['Licence', [r.licence_class && 'Class ' + r.licence_class, r.licence_province, r.licence_number, r.air_brake ? 'air brake (Q)' : ''].filter(Boolean).join(' · ')]].map(function (x) { return '<dt>' + x[0] + '</dt><dd>' + esc(x[1] || '—') + '</dd>'; }).join('') +
         '<dt>Licence expiry</dt><dd>' + (r.licence_expiry ? esc(r.licence_expiry) + ' ' + C.badge(level(r.licence_expiry), w) : '—') + '</dd><dt>Medical expiry</dt><dd>' + (r.medical_expiry ? esc(r.medical_expiry) + ' ' + C.badge(level(r.medical_expiry), w) : '—') + '</dd>' +
         '<dt>Last abstract</dt><dd>' + esc(r.abstract_date || '—') + '</dd></dl>' + (r.id ? stamp(r.id, 'worker_records') : '') + '<div class="actions"><a class="btn sm" href="#/worker/' + wid + '/edit" id="edit-record">Edit details</a></div></div>' +
-        '<h2>Tickets</h2><div class="card">' + ticketRows(ticketsOf(wid)) + '<div class="actions"><a class="btn sm" href="#/ticket/new' + (A ? '?worker=' + wid : '') + '">+ Add ticket</a></div></div>' +
+        ticketsSections(wid).html +
         '<h2>Training</h2><div class="card">' + recTable(records(wid)) + (A ? '<div class="actions"><a class="btn sm sec" href="#/training/record/new?worker=' + wid + '">+ Record outside training</a></div>' : '') + '</div>' +
         '<h2>Signed documents</h2><div class="card">' + (acksDone.length ? '<ul>' + acksDone.sort(function (a, b) { return String(b.signed_at).localeCompare(String(a.signed_at)); }).map(function (a) { var d = get('documents', a.item_id); return '<li>' + (d ? '<a href="#/doc/' + d.id + '">' + esc(d.title) + '</a>' : 'document') + ' v' + a.version + ' <span class="muted">' + esc(C.fmtDT(a.signed_at)) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted">None yet.</p>') + '</div>' +
         '<p class="muted">' + plural(list('hazard_assessments').filter(function (h) { return h.worker_id === wid; }).length, 'hazard assessment') + ' · ' + plural(list('incidents').filter(function (i) { return i.reported_by === wid; }).length, 'incident report') + ' · ' +
