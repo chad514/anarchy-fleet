@@ -30,12 +30,17 @@
     // ---------- reference lists (Alberta trucking) ----------
     var TICKET_CSO = 'Common Safety Orientation (CSO)';
     var TICKET_HOS = 'Hours of Service (HOS)';
+    var TICKET_LOAD = 'Load Securement / Weights & Dimensions';
     var TICKET_TYPES = ['TDG (Transportation of Dangerous Goods)', 'WHMIS 2015', 'H2S Alive', 'Standard First Aid & CPR', 'Fall Protection', 'Ground Disturbance',
-      'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, TICKET_HOS, 'Defensive Driving', 'Fire Extinguisher', 'Load Securement (NSC Std 10)', 'Other'];
+      'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, TICKET_HOS, 'Defensive Driving', 'Fire Extinguisher', TICKET_LOAD, 'Other'];
     var TICKET_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 12, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36 };
     TICKET_MONTHS[TICKET_CSO] = 36;
     // Energy Safety Canada replaced Petroleum Safety Training (PST) with CSO. Old stored rows and paper cards that say PST still count as CSO.
-    var TICKET_TYPE_ALIASES = { 'Petroleum Safety Training (PST)': TICKET_CSO, 'Petroleum Safety Training': TICKET_CSO, 'PST': TICKET_CSO };
+    var TICKET_TYPE_ALIASES = {
+      'Petroleum Safety Training (PST)': TICKET_CSO, 'Petroleum Safety Training': TICKET_CSO, 'PST': TICKET_CSO,
+      'Load Securement (NSC Std 10)': TICKET_LOAD, 'Load Securement': TICKET_LOAD, 'NSC Std 10': TICKET_LOAD, 'NSC Standard 10': TICKET_LOAD,
+      'Weights & Dimensions': TICKET_LOAD, 'Weights and Dimensions': TICKET_LOAD
+    };
     function canonTicketType(v) {
       var s = String(v || '').trim(); if (!s) return s;
       if (TICKET_TYPE_ALIASES[s]) return TICKET_TYPE_ALIASES[s];
