@@ -535,7 +535,7 @@ create index if not exists units_driver_idx              on public.units (driver
 --    training courses with quizzes and completion records.
 --    Same sync rules as above: client-made UUIDs, soft delete, synced_at.
 -- =====================================================================
-alter table public.settings add column if not exists required_tickets text[];   -- ticket types every worker must hold (e.g. TDG, WHMIS 2015)
+alter table public.settings add column if not exists required_tickets text[];   -- ticket types every worker must hold (e.g. TDG, WHMIS 2015, Hours of Service (HOS))
 
 -- One row per worker (the app uses the worker's own user id as the row id).
 create table if not exists public.worker_records (
@@ -2184,3 +2184,16 @@ update public.settings
        synced_at = now()
  where required_tickets is not null
    and required_tickets && array['Petroleum Safety Training (PST)', 'Petroleum Safety Training', 'PST']::text[];
+
+-- ---------------------------------------------------------------------------
+-- fleet_19_hos_required
+-- ---------------------------------------------------------------------------
+-- fleet_19_hos_required
+-- Add Hours of Service (HOS) as a required safety ticket type.
+-- Idempotent: appends to settings.required_tickets only if it is not already listed.
+-- Bumps synced_at so devices pick up the change.
+update public.settings
+   set required_tickets = coalesce(required_tickets, '{}'::text[]) || array['Hours of Service (HOS)']::text[],
+       updated_at = now(),
+       synced_at = now()
+ where not (coalesce(required_tickets, '{}'::text[]) @> array['Hours of Service (HOS)']::text[]);

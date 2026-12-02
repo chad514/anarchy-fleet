@@ -29,8 +29,9 @@
 
     // ---------- reference lists (Alberta trucking) ----------
     var TICKET_CSO = 'Common Safety Orientation (CSO)';
+    var TICKET_HOS = 'Hours of Service (HOS)';
     var TICKET_TYPES = ['TDG (Transportation of Dangerous Goods)', 'WHMIS 2015', 'H2S Alive', 'Standard First Aid & CPR', 'Fall Protection', 'Ground Disturbance',
-      'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, 'Defensive Driving', 'Fire Extinguisher', 'Load Securement (NSC Std 10)', 'Other'];
+      'Confined Space', 'Air Brake (Q endorsement)', TICKET_CSO, TICKET_HOS, 'Defensive Driving', 'Fire Extinguisher', 'Load Securement (NSC Std 10)', 'Other'];
     var TICKET_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 12, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36 };
     TICKET_MONTHS[TICKET_CSO] = 36;
     // Energy Safety Canada replaced Petroleum Safety Training (PST) with CSO. Old stored rows and paper cards that say PST still count as CSO.
@@ -979,6 +980,27 @@
           '<td>' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     }
+    function requiredTicketInfo(wid, type) {
+      var mine = ticketsOf(wid);
+      var cur = mine.filter(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; })[0];
+      var held = cur || mine.filter(function (x) { return sameTicketType(x.ticket_type, type); })[0];
+      var l = held ? ticketLevel(held) : 'missing';
+      var status = !held ? 'Missing' : (l === 'expired' ? 'Expired' : (l === 'window1' ? 'Expiring' : 'Valid'));
+      var cls = !held ? 's-missing' : (l === 'expired' ? 's-expired' : (l === 'window1' ? 's-window1' : 's-ok'));
+      var href = held
+        ? '#/ticket/' + held.id
+        : '#/ticket/new?type=' + encodeURIComponent(type) + (admin() ? '&worker=' + wid : '');
+      var sub = held && held.expires_on
+        ? ((l === 'expired' ? 'Expired ' : 'Expires ') + held.expires_on)
+        : (held ? 'No expiry date' : 'None on file');
+      return { type: type, held: held, status: status, cls: cls, href: href, sub: sub };
+    }
+    function requiredTicketTile(wid, type) {
+      var i = requiredTicketInfo(wid, type);
+      return '<a class="stat ' + i.cls + '" href="' + i.href + '" data-req-type="' + esc(i.type) + '">' +
+        ic('award', 'stat-ic') + '<b class="lbl">' + esc(i.status) + '</b>' + esc(i.type) +
+        '<div class="tile-sub">' + esc(i.sub) + '</div></a>';
+    }
     function ticketsSections(wid, opts) {
       opts = opts || {};
       var A = admin(), mine = ticketsOf(wid), reqT = requiredTickets();
@@ -986,18 +1008,11 @@
       var miss = reqT.filter(function (type) { return !mine.some(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; }); });
       var self = wid === me().id;
       var otherHref = '#/ticket/new?other=1' + (A && !self ? '&worker=' + wid : '');
-      var reqBlock = '<h2>Required tickets</h2><div class="card" id="required-tickets">' +
+      var reqBlock = '<h2>Required tickets</h2>' +
         (reqT.length
-          ? '<ul class="req-list">' + reqT.map(function (type) {
-              var cur = mine.filter(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; })[0];
-              var exp = mine.filter(function (x) { return sameTicketType(x.ticket_type, type); })[0];
-              var st = cur ? 'On file' + (cur.expires_on ? ' · expires ' + cur.expires_on : '') : (exp ? 'Expired' : 'None on file');
-              var href = cur ? '#/ticket/' + cur.id : (exp ? '#/ticket/' + exp.id : '#/ticket/new' + (A ? '?worker=' + wid : ''));
-              return '<li><a href="' + href + '"><b>' + esc(type) + '</b></a> <span class="muted">' + esc(st) + '</span></li>';
-            }).join('') + '</ul>'
-          : '<p class="muted">The office has not set required tickets yet.</p>') +
-        (opts.hideAdd ? '' : '<div class="actions"><a class="btn sm" href="#/ticket/new' + (A && !self ? '?worker=' + wid : '') + '" id="new-ticket">+ Add a required ticket</a></div>') +
-        '</div>';
+          ? '<div class="dash-grid" id="required-tickets">' + reqT.map(function (type) { return requiredTicketTile(wid, type); }).join('') + '</div>'
+          : '<div class="card" id="required-tickets"><p class="muted">The office has not set required tickets yet.</p></div>') +
+        (opts.hideAdd ? '' : '<div class="actions"><a class="btn sm" href="#/ticket/new' + (A && !self ? '?worker=' + wid : '') + '" id="new-ticket">+ Add a required ticket</a></div>');
       var otherTitle = self ? 'My other tickets' : 'Other tickets';
       var otherBlock = '<h2 id="other-tickets">' + otherTitle + '</h2>' +
         '<p class="muted">Certificates this person already holds that the company does not require. They do not affect the compliance score.</p>' +
@@ -1021,12 +1036,24 @@
       C.layout('Tickets', '<h1>Tickets &amp; certificates</h1><form class="filters card" data-form="sf-ticket-filter">' + select('Worker', 'worker', workerOptions('All workers'), wF) +
         select('Show', 'level', [['', 'All'], ['due', 'Expired or expiring'], ['expired', 'Expired'], ['window1', 'Due soon']], lvF) + '<button class="sm">Filter</button><a class="btn sm" href="#/ticket/new' + (wF ? '?worker=' + wF : '') + '" id="new-ticket">+ Add ticket</a>' +
         '<button type="button" class="btn sm sec" data-act="sf-csv-tickets">⬇ CSV</button></form><div class="card">' + ticketRows(all, true) + '</div>' +
-        (adminUI() ? ('<h2>Tickets every worker must hold</h2><form class="card" data-form="sf-required-tickets" id="required-tickets-form"><div class="check-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) { return '<label class="check"><input type="checkbox" name="req" value="' + esc(t) + '"' + (req.indexOf(t) >= 0 ? ' checked' : '') + '> ' + esc(t) + '</label>'; }).join('') + '</div>' +
-        '<div class="actions"><button class="sm">Save required tickets</button></div><p class="muted">Only an admin can change this list. Missing or expired required tickets lower a worker’s compliance score. Other tickets on a worker’s file do not.</p></form>')
+        (adminUI() ? ('<h2>Tickets every worker must hold</h2><div id="required-tickets-form"><div class="dash-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) {
+          var on = req.indexOf(t) >= 0;
+          return '<button type="button" class="stat ' + (on ? 's-ok req-on' : 's-missing req-off') + '" data-act="sf-toggle-required" data-type="' + esc(t) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+            ic('award', 'stat-ic') + '<b class="lbl">' + (on ? 'Required' : 'Off') + '</b>' + esc(t) +
+            '<div class="tile-sub">' + (on ? 'Every worker must hold this' : 'Tap to require') + '</div></button>';
+        }).join('') + '</div><p class="muted">Tap a tile to require or stop requiring it. Only an admin can change this list. Missing or expired required tickets lower a worker’s compliance score. Other tickets on a worker’s file do not.</p></div>')
           : '<p class="muted">Only an admin can set which tickets every worker must hold.</p>'));
     };
     forms['sf-ticket-filter'] = function (f, d) { var qs = ['worker', 'level'].filter(function (k) { return d[k]; }).map(function (k) { return k + '=' + encodeURIComponent(d[k]); }).join('&'); C.go('#/tickets' + (qs ? '?' + qs : '')); };
-    forms['sf-required-tickets'] = function (f) { if (!admin()) return; var s = C.DB.settings; s.required_tickets = formAll(f, 'req'); C.saveSettings(s, 'Required tickets saved.'); };
+    acts['sf-toggle-required'] = function (btn) {
+      if (!admin()) return;
+      var typ = canonTicketType(btn.getAttribute('data-type'));
+      if (!typ || typ === 'Other' || TICKET_TYPES.indexOf(typ) < 0) return;
+      var s = C.DB.settings, cur = requiredTickets().slice(), i = cur.indexOf(typ);
+      if (i >= 0) cur.splice(i, 1); else cur.push(typ);
+      s.required_tickets = cur;
+      C.saveSettings(s, typ + (i >= 0 ? ' is no longer required.' : ' is now required.'));
+    };
     acts['sf-csv-tickets'] = function () {
       var rows = list('tickets').sort(function (a, b) { return String(a.expires_on || '9').localeCompare(String(b.expires_on || '9')); });
       C.download('tickets-' + today() + '.csv', C.csv(rows, [['Worker', function (t) { return name(t.worker_id); }], ['Ticket', function (t) { return ticketTypeLabel(t); }], ['Issuer', function (t) { return t.issuer; }],
@@ -1037,10 +1064,13 @@
       var A = admin(); if (t && !A && t.worker_id !== me().id) return C.denied();
       newDraft(); var isNew = !t;
       var otherMode = q.other === '1' || (!isNew && t && !isRequiredHeld(t) && t.ticket_type === 'Other');
-      t = t || { worker_id: A && q.worker ? q.worker : me().id, ticket_type: otherMode ? 'Other' : TICKET_TYPES[0] };
+      var prefType = !otherMode && q.type ? canonTicketType(q.type) : '';
+      if (prefType && TICKET_TYPES.indexOf(prefType) < 0) prefType = '';
+      t = t || { worker_id: A && q.worker ? q.worker : me().id, ticket_type: otherMode ? 'Other' : (prefType || TICKET_TYPES[0]) };
       var backTo = otherMode ? ((A && t.worker_id !== me().id) ? '#/worker/' + t.worker_id : '#/me') : (A ? '#/tickets' : '#/tickets');
       var backLabel = otherMode ? ((A && t.worker_id !== me().id) ? 'Safety file' : 'My safety file') : 'Tickets';
-      var selectedType = canonTicketType(t.ticket_type) === TICKET_CSO ? TICKET_CSO : t.ticket_type;
+      var selectedType = canonTicketType(t.ticket_type);
+      if (TICKET_TYPES.indexOf(selectedType) < 0) selectedType = t.ticket_type;
       C.layout(isNew ? (otherMode ? 'Add other ticket' : 'Add ticket') : 'Ticket', back(backTo, backLabel) + '<h1>' + (isNew ? (otherMode ? 'Add a ticket you already hold' : 'Add a ticket / certificate') : esc(ticketTypeLabel(t))) + '</h1>' +
         ((t.photo_paths || []).length ? '<div class="card">' + fileLinks(t.photo_paths) + '</div>' : '') +
         '<form class="card" data-form="sf-ticket" data-id="' + (isNew ? '' : t.id) + '" data-other="' + (otherMode ? '1' : '') + '"><div class="grid">' + (A ? select('Worker', 'worker_id', workerOptions(), t.worker_id) : '<input type="hidden" name="worker_id" value="' + me().id + '">') +

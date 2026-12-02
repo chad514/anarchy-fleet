@@ -529,3 +529,7 @@ nav#nav .view-as-btn.on{background:var(--primary);color:#fff;border-color:var(--
 .other-exp{margin:.25rem 0 .6rem}
 .req-list{margin:0;padding-left:1.15rem}
 .req-list li{margin:.25rem 0}
+
+/* Required ticket tiles (same card style as the Home dashboard) */
+button.stat{display:flex;font:inherit;width:100%;text-align:left;cursor:pointer;-webkit-appearance:none;appearance:none;color:inherit}
+#required-tickets-form .stat.req-off{opacity:.92}
