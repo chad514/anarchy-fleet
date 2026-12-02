@@ -386,10 +386,18 @@
         C.select('Status', 'status', [['', 'Any status'], ['submitted', 'Submitted'], ['approved', 'Approved']], f.status).replace('<select', '<select data-lt-auto') +
         C.field('Search', 'q', f.q, { placeholder: 'Customer or ticket #', extra: 'id="lt-search"' }) +
         '<button class="btn sm" id="lt-filter-go">Filter</button>' + ((f.unit || f.driver || f.customer || f.status || f.q || (f.month !== 'all' && !monthView)) ? '<a class="btn sm sec" href="' + qs({ view: f.view, month: monthView ? f.month : 'all' }) + '">Clear filters</a>' : '') + '</form>';
-      var stats = '<div class="stats lt-stats" id="lt-stats"><div class="stat s-units">' + icon('fileText', 'stat-ic') + '<b>' + tot.n + '</b>Tickets</div>' +
-        '<div class="stat s-comp">' + icon('flask', 'stat-ic') + '<b>' + n2(tot.m3) + '</b>m³ hauled</div><div class="stat s-mine">' + icon('clock', 'stat-ic') + '<b>' + n2(tot.hours) + '</b>Hours</div>' +
-        (monthView ? '<div class="stat s-window2">' + icon('stop', 'stat-ic') + '<b>' + n2(tot.wait) + '</b>Wait hours</div><div class="stat s-ca">' + icon('wrench', 'stat-ic') + '<b>' + tot.chain + '</b>Chain-ups</div>' : '') +
-        (A ? '<div class="stat s-loads" id="lt-amount">' + icon('chart', 'stat-ic') + '<b>' + money(tot.amt) + '</b>Billed</div>' : '') + '</div>';
+      var ovFromTiles = monthView ? qs({ view: 'all', month: f.month === 'all' ? '' : f.month, unit: f.unit || '' }) : '';
+      var statTile = function (id, cls, ic, value, label, href) {
+        var inner = icon(ic, 'stat-ic') + '<b>' + value + '</b>' + label;
+        if (!href) return '<div class="stat ' + cls + '" id="' + id + '">' + inner + '</div>';
+        return '<a class="stat ' + cls + '" id="' + id + '" href="' + href + '" aria-label="' + label + ': open in ticket overview">' + inner + '</a>';
+      };
+      var stats = '<div class="stats lt-stats" id="lt-stats">' +
+        statTile('lt-stat-tickets', 's-units', 'fileText', tot.n, 'Tickets', ovFromTiles) +
+        statTile('lt-stat-m3', 's-comp', 'flask', n2(tot.m3), 'm³ hauled', ovFromTiles) +
+        statTile('lt-stat-hours', 's-mine', 'clock', n2(tot.hours), 'Hours', ovFromTiles) +
+        (monthView ? statTile('lt-stat-wait', 's-window2', 'stop', n2(tot.wait), 'Wait hours', ovFromTiles) + statTile('lt-stat-chain', 's-ca', 'wrench', tot.chain, 'Chain-ups', ovFromTiles) : '') +
+        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : '') + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
       var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(list), 'lt-by-unit', unitLink) +
         (A ? totTable('By driver', byDriver(list), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(list), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(list), 'lt-by-lane') + totTable('By axles', byAxles(list), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(list), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
@@ -1281,7 +1289,7 @@
 
     // ---------- tiles for home / dashboard ----------
     function monthSum(uid) { var m = month0(); return sum(all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); })); }
-    function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?view=month" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
+    function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?month=' + month0() + '" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
     function driverCard() {
       var s = monthSum(me().id);
       return '<div class="card lt-mine" id="lt-mine"><div class="card-h"><b>' + icon('fileText') + ' My loads — ' + esc(monthLabel(month0())) + '</b><a href="#/loads">All my tickets →</a></div>' +

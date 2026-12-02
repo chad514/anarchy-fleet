@@ -366,7 +366,7 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-mine-n{display:flex;gap:1.2rem;flex-wrap:wrap;margin:.2rem 0 .4rem}.lt-mine-n b{font-size:1.5rem;display:block;line-height:1.1}
 .lt-photos{display:flex;gap:.5rem;flex-wrap:wrap;margin:.4rem 0}.lt-photos .thumb{max-width:140px}
 .lt-kv th{text-align:left;width:9rem;color:#4b5563}
-.lt-views{display:flex;gap:.4rem;flex-wrap:wrap;margin:.15rem 0 .7rem}.lt-list tr[data-lt]{cursor:pointer}.lt-list tr[data-lt]:hover{background:#f4f6f9}.lt-list td:first-child{white-space:nowrap}
+.lt-stats a.stat{cursor:pointer;color:inherit;text-decoration:none}.lt-stats a.stat:focus-visible{outline:2px solid var(--primary,#ac322e);outline-offset:2px}.lt-views{display:flex;gap:.4rem;flex-wrap:wrap;margin:.15rem 0 .7rem}.lt-list tr[data-lt]{cursor:pointer}.lt-list tr[data-lt]:hover{background:#f4f6f9}.lt-list td:first-child{white-space:nowrap}
 .lt-rates{border:1px solid var(--line);border-radius:10px;margin:.8rem 0;padding:.6rem .9rem}.lt-rates legend{font-weight:700;padding:0 .4rem}
 .lt-list td:last-child{white-space:nowrap}
 .lt-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr))}
@@ -481,3 +481,6 @@ body.inspector-mode #hud{display:none}
 
 /* Delete stays at the end of a form's action row, away from Save */
 .actions .btn.danger,.actions button.danger{margin-left:auto}
+
+/* sign-in invite link shown after add / resend */
+#invite-link-box input[readonly]{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}

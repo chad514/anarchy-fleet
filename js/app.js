@@ -11,7 +11,12 @@
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, lastInvite = null, authLinkType = '';
+  try {
+    var _linkBlob = String(location.hash || '') + String(location.search || '');
+    var _linkType = /(?:^|[?#&])type=([a-zA-Z0-9_]+)/.exec(_linkBlob);
+    if (_linkType) authLinkType = _linkType[1].toLowerCase();
+  } catch (e) { }
   var icon = window.FleetIcons ? window.FleetIcons.icon : function () { return ''; };
 
   if (configured && window.supabase) {
@@ -460,7 +465,7 @@
   pages.account = function () {
     layout('My account', '<h1>My account</h1><div class="card"><b>' + esc(user.name) + '</b> <span class="muted">' + esc(user.email) + ' · ' + esc(user.role) + '</span></div>' +
       '<form data-form="password" class="card grid" style="max-width:420px;grid-template-columns:1fr"><h2 style="margin:0">' + (recovery ? 'Set a new password' : 'Change password') + '</h2>' +
-      (recovery ? '<div class="flash warn">You opened a password reset link. Choose a new password.</div>' : '') +
+      (recovery ? '<div class="flash warn">You opened a sign-in or password reset link. Choose a new password.</div>' : '') +
       field('New password (min 8 chars)', 'password', '', { type: 'password', required: true, extra: 'minlength="8" autocomplete="new-password"' }) +
       field('Confirm new password', 'confirm', '', { type: 'password', required: true }) + '<button>Change password</button><span class="muted">Needs an internet connection.</span></form>');
   };
@@ -486,10 +491,16 @@
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
       field('Email *', 'email', '', { type: 'email', required: true, extra: 'autocapitalize="none"' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
-      field('Temporary password (min 8)', 'password', '', { type: 'password', extra: 'minlength="8" autocomplete="new-password"', hint: '(leave blank to only pre-approve the email)' }) + '</div>' +
-      '<div class="actions"><button>Add employee</button></div><p class="muted">With a password: the account is created now — give them the email and temporary password, and they can change it under My account. ' +
-      'Without a password: their email is pre-approved, and they create their own account with “Create an account” on the login screen (or you send an invite from the Supabase dashboard, Authentication › Users › Invite).</p></form>' +
-      (S.meta.invites && S.meta.invites.length ? '<h2>Pre-approved emails (not signed up yet)</h2><div class="card"><ul>' + S.meta.invites.map(function (i) { return '<li>' + esc(i.email) + ' — ' + esc(i.full_name || '') + ' (' + esc(i.role) + ') <button class="sm sec" data-act="del-invite" data-email="' + esc(i.email) + '">Remove</button></li>'; }).join('') + '</ul></div>' : ''));
+      field('Temporary password (min 8, optional)', 'password', '', { type: 'password', extra: 'minlength="8" autocomplete="new-password"', hint: 'Leave blank to email them a sign-in invite. Or set a temporary password and give it to them yourself.' }) + '</div>' +
+      '<div class="actions"><button>Add employee</button></div><p class="muted">Leave the password blank to email them a sign-in invite. If the email cannot be sent, a copyable sign-in link is shown. ' +
+      'With a temporary password: the account is created now — give them the email and password; they can change it under My account. They can also open the app and tap “Create an account” if they were pre-approved.</p></form>' +
+      inviteLinkBox() +
+      (S.meta.invites && S.meta.invites.length ? '<h2>Pre-approved emails (not signed up yet)</h2><div class="card"><ul>' + S.meta.invites.map(function (i) {
+        return '<li>' + esc(i.email) + ' — ' + esc(i.full_name || '') + ' (' + esc(i.role) + ') ' +
+          '<button type="button" class="sm" data-act="resend-invite" data-email="' + esc(i.email) + '" data-name="' + esc(i.full_name || '') + '" data-role="' + esc(i.role || 'employee') + '">Resend invite</button> ' +
+          '<button type="button" class="sm sec" data-act="copy-invite-link" data-email="' + esc(i.email) + '" data-name="' + esc(i.full_name || '') + '" data-role="' + esc(i.role || 'employee') + '">Copy sign-in link</button> ' +
+          '<button type="button" class="sm sec" data-act="del-invite" data-email="' + esc(i.email) + '">Remove</button></li>';
+      }).join('') + '</ul></div>' : ''));
     if (online()) loadInvites();
   };
   function loadInvites() {
@@ -498,12 +509,59 @@
       if (before !== now) S.setMeta('invites', r.data || []).then(function () { if (parseHash().path === '/users') bgRender(); });
     });
   }
+  function appRedirect() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+  function inviteLinkBox() {
+    if (!lastInvite || !lastInvite.link) return '';
+    return '<div class="card" id="invite-link-box"><p><b>Sign-in link for ' + esc(lastInvite.email) + '</b></p>' +
+      '<p class="muted">Send this privately — it signs them into the app. Use it if the email does not arrive.</p>' +
+      '<label>Sign-in link<input type="text" readonly id="invite-link-input" data-invite-link="1" value="' + esc(lastInvite.link) + '"></label>' +
+      '<div class="actions"><button type="button" class="btn" data-act="copy-invite-link" data-link="' + esc(lastInvite.link) + '">Copy sign-in link</button></div></div>';
+  }
+  function callInvite(action, email, extra) {
+    extra = extra || {};
+    return sb.functions.invoke('invite-employee', { body: { action: action, email: email, full_name: extra.full_name || extra.name || null, role: extra.role === 'admin' ? 'admin' : 'employee', redirectTo: appRedirect() } }).then(function (r) {
+      var data = r.data;
+      if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = { ok: false, error: data }; } }
+      data = data || {};
+      if (r.error && data.ok == null && !data.link) {
+        var ctx = r.error.context;
+        if (ctx && typeof ctx.json === 'function') {
+          return ctx.json().then(function (j) { return j || { ok: false, error: errText(r.error) }; }, function () { return { ok: false, error: errText(r.error) }; });
+        }
+        return { ok: false, error: data.error || errText(r.error), link: data.link, emailed: data.emailed, email: data.email, code: data.code };
+      }
+      return data;
+    });
+  }
+  function showInviteResult(data, email) {
+    if (data && data.link) lastInvite = { email: data.email || email, link: data.link };
+    if (data && data.emailed) flash('ok', 'Invite emailed to ' + (data.email || email) + '. They can also open the app and tap “Create an account” if the email does not arrive.');
+    else if (data && data.link) flash('warn', (data.error ? data.error + ' ' : 'The invite email could not be sent. ') + 'Copy the sign-in link below and send it to ' + (data.email || email) + ' yourself.');
+    else flash('err', 'Could not send the invite' + (data && data.error ? ': ' + data.error : '.') + ' They are pre-approved and can still open the app and tap “Create an account”.');
+  }
+  function copyInviteLink(link) {
+    if (!link) { flash('err', 'No sign-in link to copy.'); return render(); }
+    var done = function () { toast('Sign-in link copied.'); };
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = link; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.left = '-9999px';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { flash('warn', 'Copy this link: ' + link); render(); }
+      ta.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(link).then(done, fallback);
+    fallback();
+  }
   pages.user = function (q, id) {
     if (!isAdmin()) return denied(); var u = byId(DB.users, id); if (!u) return go('#/users');
     layout('Edit user', '<h1>Edit user ' + esc(u.email) + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
       select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], u.role) + select('Status', 'active', [['1', 'Active'], ['0', 'Disabled (cannot see data)']], u.active ? '1' : '0') +
       '</div><div class="actions"><button>Save</button><a class="btn sec" href="#/users">Back</a></div></form>' +
-      '<p class="muted">Users are disabled rather than deleted so history keeps their name. To reset a password, use “Forgot password?” on the login screen, or Supabase dashboard › Authentication › Users.</p>');
+      inviteLinkBox() +
+      '<div class="card"><h2 style="margin-top:0">Sign-in email</h2><p class="muted">Send them a sign-in email, or copy a link if the email cannot be delivered. The built-in mailer only sends to project team members unless custom SMTP is set up.</p>' +
+      '<div class="actions"><button type="button" class="btn" data-act="resend-invite" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '">Send sign-in email</button>' +
+      '<button type="button" class="btn sec" data-act="copy-invite-link" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '">Copy sign-in link</button></div></div>' +
+      '<p class="muted">Users are disabled rather than deleted so history keeps their name. To reset a password, use “Forgot password?” on the login screen, or the sign-in link above.</p>');
   };
   pages.settings = function () {
     if (!isAdmin()) return denied(); var s = DB.settings;
@@ -1257,7 +1315,11 @@
     if (DB.users.some(function (u) { return String(u.email).toLowerCase() === email; })) { flash('err', 'That email already has an account.'); return render(); }
     sb.from('invites').upsert({ email: email, full_name: name, role: role, invited_by: user.id }).then(function (r) {
       if (r.error) throw r.error;
-      if (!d.password) { flash('ok', email + ' is pre-approved. Ask them to open the app and tap “Create an account”.'); loadInvites(); return render(); }
+      if (!d.password) {
+        return callInvite('invite', email, { full_name: name, role: role }).then(function (data) {
+          showInviteResult(data, email); loadInvites(); render();
+        });
+      }
       // create the login with a separate client so the admin stays signed in
       var tmp = window.supabase.createClient(CFG.supabaseUrl.trim().replace(/\/+$/, ''), CFG.supabaseAnonKey.trim(), { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'fleet-sync-tmp' } });
       return tmp.auth.signUp({ email: email, password: d.password, options: { data: { full_name: name } } }).then(function (r2) {
@@ -1330,6 +1392,23 @@
     });
   };
   acts['del-invite'] = function (el) { if (needOnline()) return; sb.from('invites').delete().eq('email', el.dataset.email).then(function () { loadInvites(); }); };
+  acts['resend-invite'] = function (el) {
+    if (!isAdmin() || needOnline()) return;
+    callInvite('resend', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role }).then(function (data) {
+      showInviteResult(data, el.dataset.email); loadInvites(); render();
+    }).catch(function (e) { flash('err', 'Could not send the invite: ' + errText(e)); render(); });
+  };
+  acts['copy-invite-link'] = function (el) {
+    if (el.dataset.link) return copyInviteLink(el.dataset.link);
+    if (lastInvite && lastInvite.link && (!el.dataset.email || String(el.dataset.email).toLowerCase() === String(lastInvite.email).toLowerCase())) return copyInviteLink(lastInvite.link);
+    if (!isAdmin() || needOnline()) return;
+    if (!el.dataset.email) { flash('err', 'No sign-in link to copy.'); return render(); }
+    callInvite('link', el.dataset.email, { full_name: el.dataset.name, role: el.dataset.role }).then(function (data) {
+      if (data && data.link) { lastInvite = { email: data.email || el.dataset.email, link: data.link }; copyInviteLink(data.link); }
+      else flash('err', (data && data.error) || 'Could not create a sign-in link.');
+      loadInvites(); render();
+    }).catch(function (e) { flash('err', 'Could not create a sign-in link: ' + errText(e)); render(); });
+  };
   function deleteUnitLocal(u) {
     return S.remove('units', u.id).then(function () {
       // the server soft-deletes the unit's schedules and logs too; mirror that here
@@ -1659,7 +1738,8 @@
     if (configured && id) { user = { id: id.id, email: id.email, name: id.full_name || id.email, role: id.role }; startAutoSync(); }
     if (sb) {
       sb.auth.onAuthStateChange(function (ev) {
-        if (ev !== 'PASSWORD_RECOVERY') return;
+        var fromInvite = ev === 'SIGNED_IN' && (authLinkType === 'invite' || authLinkType === 'recovery');
+        if (ev !== 'PASSWORD_RECOVERY' && !fromInvite) return;
         recovery = true;
         setTimeout(function () {
           if (user) return go('#/account');

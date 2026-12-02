@@ -1,0 +1,219 @@
+// Admin-only: send a sign-in invite email, or return a copyable sign-in link.
+// The service role key stays on the server; the browser never sees it.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const APP_URL = "https://chad514.github.io/anarchy-fleet/";
+const ALLOWED_REDIRECTS = [
+  "https://chad514.github.io/anarchy-fleet",
+  "https://chad514.github.io/anarchy-fleet/",
+  "https://chad514.github.io/anarchy-fleet/index.html",
+];
+
+function corsHeaders(req: Request) {
+  const origin = req.headers.get("Origin") || "";
+  const allow = !origin ||
+      origin === "https://chad514.github.io" ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    ? (origin || "*")
+    : "https://chad514.github.io";
+  return {
+    "Access-Control-Allow-Origin": allow,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Content-Type": "application/json",
+  };
+}
+
+function json(req: Request, status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders(req) });
+}
+
+function normalizeEmail(v: unknown) {
+  return String(v || "").trim().toLowerCase();
+}
+
+function isEmail(v: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+}
+
+function redirectTo(body: Record<string, unknown>) {
+  const raw = String(body.redirectTo || "").trim();
+  const noHash = raw.split("#")[0].split("?")[0];
+  const trimmed = noHash.replace(/index\.html$/, "");
+  if (ALLOWED_REDIRECTS.includes(noHash) || ALLOWED_REDIRECTS.includes(trimmed) || ALLOWED_REDIRECTS.includes(trimmed + "/")) {
+    return trimmed.endsWith("/") ? trimmed : trimmed + "/";
+  }
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(noHash)) {
+    return trimmed.endsWith("/") ? trimmed : trimmed + "/";
+  }
+  return APP_URL;
+}
+
+function mailHint(err: unknown) {
+  const e = err as { code?: string; error_code?: string; message?: string; status?: number };
+  const code = String(e?.code || e?.error_code || "");
+  const msg = String(e?.message || err || "Email could not be sent");
+  if (code === "email_address_not_authorized" || /not authorized/i.test(msg)) {
+    return {
+      code: "email_address_not_authorized",
+      message: "Supabase's built-in mailer can only email project team members. Copy the sign-in link and send it yourself, or add custom SMTP in the Supabase dashboard (Authentication → Emails).",
+    };
+  }
+  if (code === "over_email_send_rate_limit" || e?.status === 429 || /rate limit/i.test(msg)) {
+    return {
+      code: "over_email_send_rate_limit",
+      message: "Email sending is rate-limited (the built-in mailer allows only a few messages per hour). Copy the sign-in link and send it yourself, or set up custom SMTP and raise the limit under Authentication → Rate Limits.",
+    };
+  }
+  return { code: code || "mail_error", message: msg };
+}
+
+function actionLink(data: unknown) {
+  const d = data as { properties?: { action_link?: string }; action_link?: string };
+  return d?.properties?.action_link || d?.action_link || null;
+}
+
+async function findUserByEmail(admin: ReturnType<typeof createClient>, email: string) {
+  const api = admin.auth.admin as {
+    getUserByEmail?: (email: string) => Promise<{ data: { user?: unknown } | null; error: { message?: string } | null }>;
+    listUsers: (opts: { page: number; perPage: number }) => Promise<{ data: { users?: { email?: string }[] }; error: unknown }>;
+  };
+  if (typeof api.getUserByEmail === "function") {
+    const { data, error } = await api.getUserByEmail(email);
+    if (data && (data as { user?: unknown }).user) return (data as { user: unknown }).user;
+    if (error && !/not found|unable to find|user not found/i.test(String(error.message || ""))) throw error;
+    return null;
+  }
+  const { data, error } = await api.listUsers({ page: 1, perPage: 1000 });
+  if (error) throw error;
+  return (data?.users || []).find((u) => String(u.email || "").toLowerCase() === email) || null;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
+  if (req.method !== "POST") return json(req, 405, { ok: false, error: "POST only" });
+
+  const url = Deno.env.get("SUPABASE_URL") || "";
+  const anon = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || "";
+  const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!url || !service) return json(req, 500, { ok: false, error: "Server is missing auth settings." });
+
+  const authHeader = req.headers.get("Authorization") || "";
+  if (!authHeader.toLowerCase().startsWith("bearer ")) {
+    return json(req, 401, { ok: false, error: "Not signed in." });
+  }
+
+  const userClient = createClient(url, anon || service, { global: { headers: { Authorization: authHeader } } });
+  const { data: userData, error: userErr } = await userClient.auth.getUser();
+  if (userErr || !userData.user) return json(req, 401, { ok: false, error: "Not signed in." });
+
+  const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: profile, error: profErr } = await admin
+    .from("profiles")
+    .select("id, role, active, deleted")
+    .eq("id", userData.user.id)
+    .maybeSingle();
+  if (profErr) return json(req, 500, { ok: false, error: "Could not check admin permission." });
+  if (!profile || profile.role !== "admin" || !profile.active || profile.deleted) {
+    return json(req, 403, { ok: false, error: "Admins only." });
+  }
+
+  let body: Record<string, unknown> = {};
+  try { body = await req.json(); } catch { body = {}; }
+  const email = normalizeEmail(body.email);
+  if (!isEmail(email)) return json(req, 400, { ok: false, error: "A valid email is required." });
+  const action = String(body.action || "invite");
+  const fullName = String(body.full_name || body.name || "").trim();
+  const role = body.role === "admin" ? "admin" : "employee";
+  const redirect = redirectTo(body);
+  const sendMail = action !== "link";
+
+  // Upsert the pre-approval row first so the new-user trigger can apply name/role.
+  const { error: invErr } = await admin.from("invites").upsert({
+    email,
+    full_name: fullName || null,
+    role,
+    invited_by: userData.user.id,
+  });
+  if (invErr) return json(req, 400, { ok: false, error: invErr.message });
+
+  let existing = null;
+  try { existing = await findUserByEmail(admin, email); } catch (e) {
+    return json(req, 500, { ok: false, error: mailHint(e).message, code: mailHint(e).code });
+  }
+
+  let emailed = false;
+  let mailError: { code: string; message: string } | null = null;
+
+  if (sendMail) {
+    try {
+      if (!existing) {
+        const { error } = await admin.auth.admin.inviteUserByEmail(email, {
+          data: fullName ? { full_name: fullName } : {},
+          redirectTo: redirect,
+        });
+        if (error) {
+          if (/already|registered|exists/i.test(error.message || "")) {
+            existing = existing || await findUserByEmail(admin, email);
+          } else {
+            mailError = mailHint(error);
+          }
+        } else {
+          emailed = true;
+        }
+      }
+      if (existing && !emailed) {
+        const { error } = await admin.auth.signInWithOtp({
+          email,
+          options: { emailRedirectTo: redirect, shouldCreateUser: false },
+        });
+        if (error) mailError = mailHint(error);
+        else emailed = true;
+      }
+    } catch (e) {
+      mailError = mailHint(e);
+    }
+  }
+
+  let link: string | null = null;
+  try {
+    const still = existing || await findUserByEmail(admin, email);
+    const type = still ? "magiclink" : "invite";
+    const { data, error } = await admin.auth.admin.generateLink({
+      type,
+      email,
+      options: {
+        data: fullName ? { full_name: fullName } : {},
+        redirectTo: redirect,
+      },
+    });
+    if (error) {
+      if (!link) mailError = mailError || mailHint(error);
+    } else {
+      link = actionLink(data);
+    }
+  } catch (e) {
+    mailError = mailError || mailHint(e);
+  }
+
+  if (!link && !emailed) {
+    return json(req, 200, {
+      ok: false,
+      emailed: false,
+      email,
+      link: null,
+      code: mailError?.code || "invite_failed",
+      error: mailError?.message || "Could not send an invite or create a sign-in link.",
+    });
+  }
+
+  return json(req, 200, {
+    ok: true,
+    emailed,
+    email,
+    link,
+    code: emailed ? null : (mailError?.code || null),
+    error: emailed ? null : (mailError?.message || null),
+  });
+});

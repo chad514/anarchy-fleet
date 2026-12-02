@@ -81,13 +81,23 @@ Opening `index.html` by double-clicking will **not** work for this edition.
 
 ### Adding employees / drivers (admin, needs service)
 Go to **Users** → *Add an employee*:
+- **Leave the password blank** to email them a sign-in invite. If the email cannot be sent (the
+  built-in Supabase mailer only delivers to project team members, and is limited to a few messages
+  per hour unless you add custom SMTP), a **sign-in link** is shown so you can copy it and send it
+  yourself. Use **Resend invite** or **Copy sign-in link** on a pending email, or on **Users → Edit**.
 - **With a temporary password:** the account is created right away. Give them their email and the
   temporary password; they can change it under *My account*.
-- **Without a password:** their email is pre-approved. They open the app, tap *Create an account*
-  with that email, and get in immediately.
+- They can also open the app and tap *Create an account* with a pre-approved email if they never
+  got the invite.
 - Anyone else who signs up on their own lands in **Waiting for approval** and sees no data until an
   admin clicks **Approve** in *Users*.
 - To make someone an admin (or disable them), open them in **Users** → Edit. The last admin cannot be removed.
+
+To have invite emails reach every driver address, an owner must add **custom SMTP** in the
+Supabase dashboard: [Authentication → Emails](https://supabase.com/dashboard/project/tzwmnqymsfveqyjsnblm/auth/templates)
+(SMTP settings) and confirm the Site URL and redirect URLs include
+`https://chad514.github.io/anarchy-fleet/` under
+[Authentication → URL configuration](https://supabase.com/dashboard/project/tzwmnqymsfveqyjsnblm/auth/url-configuration).
 
 What each role can do:
 
@@ -254,7 +264,7 @@ One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m
   *Save & add another* and *Copy to new ticket* reuse the job details. Works with no service (saved on the phone, uploaded later).
   The **Loads** tab (and *Load tickets* in the menu) opens an **overview of every ticket** (all months and units), newest first, with filters for status, unit, month, and a search by customer or ticket #, plus running totals (tickets, m³, hours; the office also sees the $ billed). Tapping a row opens that ticket; Back keeps your place and filters. *By month / unit* is still there as a tab (‹ › or *All months*, totals by unit). *Export to Excel* uses the filters on the screen you are on.
   Drivers only ever see and download **their own** tickets, and **never see rates or dollars** (enforced by the database: rates live in admin-only tables).
-- **Admin** — *Loads & Billing → Load tickets* opens the same overview of every submitted ticket (all units, all months). The dashboard tile (with $ this month) still opens this month's *By month / unit* view. Overview filters: status, unit, month, and search (customer or ticket #), with the $ total at the top. *By month / unit* keeps the filters for
+- **Admin** — *Loads & Billing → Load tickets* opens the same overview of every submitted ticket (all units, all months). The dashboard tile (tickets this month, with $) opens the overview filtered to this month. On *By month / unit*, the Tickets, m³, Hours and Billed totals are buttons: they open the overview with that month and unit already applied (or no filter when *All months* / *All units* is selected). Back returns you to where you were. Overview filters: status, unit, month, and search (customer or ticket #), with the $ total at the top. *By month / unit* keeps the filters for
   month / unit / driver / customer / status, totals by unit, driver, customer, lane and axles, with dollar amounts and the fleet total. *Approve N shown* marks tickets checked;
   an approved ticket is locked for the driver (the office can still edit or *Mark not approved*). A ticket cannot be approved until a main charge rate applies (the customer's rate, the Default rate, or special rates on the ticket: $/m³ for volume billing, $/hour for hourly, or at least one of those for both). Wait or chain-up rates alone are not enough. Approving a single ticket shows a link to add the rate; *Approve N shown* approves the ones that have a rate and lists the rest.
 - **Rates (admin only)** — *Loads & Billing → Rates* (or the Rates button on the tickets page). One row per customer (name matched ignoring capitals and spaces) plus a **Default** row for customers without their own:
