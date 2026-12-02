@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'];
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', // parents before children
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'load_ticket_rates'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'inspections', 'defects', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'load_ticket_rates', // parents before children
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -20,7 +20,9 @@
       'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
     binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'done_on', 'interval_months', 'facility_reg', 'created_by', 'deleted', 'created_at', 'updated_at'],
     load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
-      'start_time', 'end_time', 'hours', 'notes', 'photo_paths', 'status', 'approved_by', 'approved_at', 'created_by', 'deleted', 'created_at', 'updated_at'],
+      'start_time', 'end_time', 'hours', 'wait_hours', 'chain_ups', 'notes', 'photo_paths', 'status', 'approved_by', 'approved_at', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    customer_rates: ['id', 'customer', 'is_default', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'created_by', 'deleted', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'cost', 'shop', 'deleted', 'created_by', 'created_at', 'updated_at'],
     settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'deleted', 'updated_at'],
@@ -53,7 +55,9 @@
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
     binder_docs: { file_paths: [], in_vehicle: false, na: false },
-    load_tickets: { loads: 1, photo_paths: [], status: 'submitted' },
+    load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
+    customer_rates: { basis: 'both', is_default: false },
+    load_ticket_rates: { basis: 'both', source: 'approved' },
     settings: { binder_defaults: {} },
     worker_records: { licence_province: 'AB', air_brake: false },
     tickets: { photo_paths: [], verified: false },
@@ -84,7 +88,7 @@
   // ---------- tiny IndexedDB wrapper ----------
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 6);
+      var r = indexedDB.open(name, 7);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });

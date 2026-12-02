@@ -365,3 +365,8 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-photos{display:flex;gap:.5rem;flex-wrap:wrap;margin:.4rem 0}.lt-photos .thumb{max-width:140px}
 .lt-kv th{text-align:left;width:9rem;color:#4b5563}
 .lt-list td:first-child{white-space:nowrap}
+.lt-rates{border:1px solid var(--line);border-radius:10px;margin:.8rem 0;padding:.6rem .9rem}.lt-rates legend{font-weight:700;padding:0 .4rem}
+.lt-list td:last-child{white-space:nowrap}
+.lt-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr))}
+.lt-tot td,.lt-tot th,.lt-list td,.lt-list th{padding-left:.45rem;padding-right:.45rem}
+@media (max-width:1399px){.hide-md{display:none}}

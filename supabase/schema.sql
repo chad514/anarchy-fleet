@@ -1324,4 +1324,87 @@ drop policy if exists load_files_insert on storage.objects;
 create policy load_files_insert on storage.objects for insert to authenticated with check (
   bucket_id = 'safety-files' and split_part(name, '/', 1) = 'loads' and (public.is_admin() or (public.is_member() and split_part(name, '/', 2) = (select auth.uid())::text)));
 
+-- =====================================================================
+-- 13. Load ticket rates and dollar amounts (admin only; drivers never read these tables)
+--     customer_rates: one row per customer (matched to the ticket's customer text, trimmed + case-insensitive)
+--                     and one default row (is_default) used when a customer has no row of its own.
+--     load_ticket_rates: one row per ticket (id = ticket id) holding the rates that ticket is charged at:
+--                     source 'override' (admin typed them) or 'approved' (copied when the ticket was approved).
+--     Dollar amounts are worked out in the admin's app from the ticket + these rates; nothing is stored on load_tickets.
+-- =====================================================================
+alter table public.load_tickets add column if not exists wait_hours numeric(6,2);
+alter table public.load_tickets add column if not exists chain_ups  integer not null default 0;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'load_tickets_wait_chk') then
+    alter table public.load_tickets add constraint load_tickets_wait_chk check (wait_hours is null or (wait_hours >= 0 and wait_hours <= 48));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'load_tickets_chain_chk') then
+    alter table public.load_tickets add constraint load_tickets_chain_chk check (chain_ups between 0 and 20);
+  end if;
+end $$;
+
+create table if not exists public.customer_rates (
+  id             uuid primary key default gen_random_uuid(),
+  customer       text,                                                       -- null for the default row
+  customer_key   text generated always as (lower(btrim(coalesce(customer, '')))) stored,
+  is_default     boolean not null default false,
+  basis          text not null default 'both',                               -- m3 = volume only, hourly = hours only, both = each rate that is set
+  rate_m3        numeric(10,2),                                              -- $ per m³
+  rate_hour      numeric(10,2),                                              -- $ per hour worked
+  rate_wait      numeric(10,2),                                              -- $ per wait hour
+  chainup_charge numeric(10,2),                                              -- $ per chain-up
+  notes          text,
+  deleted        boolean not null default false,
+  created_by     uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  synced_at      timestamptz not null default now(),
+  constraint customer_rates_basis_chk check (basis in ('m3', 'hourly', 'both')),
+  constraint customer_rates_name_chk  check (is_default or char_length(btrim(coalesce(customer, ''))) between 1 and 120),
+  constraint customer_rates_money_chk check (coalesce(rate_m3, 0) between 0 and 100000 and coalesce(rate_hour, 0) between 0 and 100000
+    and coalesce(rate_wait, 0) between 0 and 100000 and coalesce(chainup_charge, 0) between 0 and 100000),
+  constraint customer_rates_notes_chk check (char_length(coalesce(notes, '')) <= 500)
+);
+create unique index if not exists customer_rates_key_uidx on public.customer_rates ((case when is_default then '' else customer_key end)) where not deleted;
+create index if not exists customer_rates_synced_idx on public.customer_rates (synced_at);
+create index if not exists customer_rates_created_by_idx on public.customer_rates (created_by);
+
+create table if not exists public.load_ticket_rates (
+  id             uuid primary key references public.load_tickets (id) on delete cascade,
+  source         text not null default 'approved',
+  basis          text not null default 'both',
+  rate_m3        numeric(10,2),
+  rate_hour      numeric(10,2),
+  rate_wait      numeric(10,2),
+  chainup_charge numeric(10,2),
+  deleted        boolean not null default false,
+  created_by     uuid default auth.uid() references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  synced_at      timestamptz not null default now(),
+  constraint load_ticket_rates_source_chk check (source in ('override', 'approved')),
+  constraint load_ticket_rates_basis_chk  check (basis in ('m3', 'hourly', 'both')),
+  constraint load_ticket_rates_money_chk  check (coalesce(rate_m3, 0) between 0 and 100000 and coalesce(rate_hour, 0) between 0 and 100000
+    and coalesce(rate_wait, 0) between 0 and 100000 and coalesce(chainup_charge, 0) between 0 and 100000)
+);
+create index if not exists load_ticket_rates_synced_idx on public.load_ticket_rates (synced_at);
+create index if not exists load_ticket_rates_created_by_idx on public.load_ticket_rates (created_by);
+
+drop trigger if exists fleet_stamp on public.customer_rates;
+create trigger fleet_stamp before insert or update on public.customer_rates for each row execute function public.fleet_stamp();
+drop trigger if exists fleet_stamp on public.load_ticket_rates;
+create trigger fleet_stamp before insert or update on public.load_ticket_rates for each row execute function public.fleet_stamp();
+
+alter table public.customer_rates enable row level security;
+alter table public.load_ticket_rates enable row level security;
+do $$ declare r record; begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public' and tablename in ('customer_rates', 'load_ticket_rates') loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+create policy customer_rates_admin on public.customer_rates for all to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy load_ticket_rates_admin on public.load_ticket_rates for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, insert, update, delete on public.customer_rates, public.load_ticket_rates to authenticated;
+revoke all on public.customer_rates, public.load_ticket_rates from anon;
+
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).

@@ -245,21 +245,27 @@ Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 
 Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
 This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
 
-## 6f. Load tickets (field / truck tickets) and Excel export
+## 6f. Load tickets (field / truck tickets), rates and Excel export
 
 One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m³).
 - **Driver** — *Home → Add load ticket*, the **Loads** tab, or *Menu → My load tickets*. Fields: date, ticket #, truck, trailer
   (both start from today's picked equipment), customer, PO / AFE / cost centre, from (LSD / site), to (facility / LSD), product / fluid,
-  volume (m³), loads, start / end time, hours (blank = worked out from start / end, overnight OK), notes (wait time, extra charges) and photos of the paper ticket.
+  volume (m³), start / end time, hours (blank = worked out from start / end, overnight OK), **wait hours**, **chain-ups** (count), notes and photos of the paper ticket.
   *Save & add another* and *Copy to new ticket* reuse the job details. Works with no service (saved on the phone, uploaded later).
-  The list shows one month at a time (‹ › buttons, or *All months*) with totals: tickets, loads, m³, hours, and totals by unit.
-  Drivers only ever see and download **their own** tickets (enforced by the database, not just the screen).
-- **Admin** — *Equipment → Load tickets* (and the *Load tickets this month* tile on the dashboard): every unit and driver, filters for
-  month / unit / driver / customer / status, totals by unit and by driver plus the fleet total. *Approve N shown* marks tickets checked;
+  The list shows one month at a time (‹ › buttons, or *All months*) with totals: tickets, m³, hours, wait hours, chain-ups, and totals by unit.
+  Drivers only ever see and download **their own** tickets, and **never see rates or dollars** (enforced by the database: rates live in admin-only tables).
+- **Admin** — *Equipment → Load tickets* (and the tile on the dashboard, with $ this month): every unit and driver, filters for
+  month / unit / driver / customer / status, totals by unit, driver and customer, with dollar amounts and the fleet total. *Approve N shown* marks tickets checked;
   an approved ticket is locked for the driver (the office can still edit or *Mark not approved*).
+- **Rates (admin only)** — *Equipment → Load rates* (or the Rates button on the tickets page). One row per customer (name matched ignoring capitals and spaces) plus a **Default** row for customers without their own:
+  $ per m³, $ per hour, $ per wait hour, $ per chain-up, and **Billing**: *Volume only* (m³ × rate), *Hourly only* (hours × rate) or *Both*.
+  Wait hours × wait rate and chain-ups × chain-up charge are always added when those rates are filled in; a blank rate is not charged. Wait hours are separate from hours.
+  When a ticket is **approved**, the rates it is charged at are copied onto it, so later rate changes do not change approved tickets (un-approving releases them).
+  On a ticket the office can tick *Use special rates for this ticket* to override the rates for that ticket only.
 - **Export to Excel** — downloads a real `.xlsx` of every ticket in the current filter (all fields, dates as Excel dates, filter buttons on the header)
-  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
-- Rates and billing are not in the app on purpose (no prices on tickets). Customers, locations and products are typed once and then offered as suggestions.
+  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The admin file adds the rates used, each charge line and the ticket total in dollars, and $ totals
+  (volume / hourly / wait / chain-up / total) on the Totals sheet. A driver's file has wait hours and chain-ups but no dollars. The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
+- Customers, locations and products are typed once and then offered as suggestions.
 
 ## 7. Limits (please read)
 
@@ -317,7 +323,7 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes; tank tests `tank_v/k/i/p/uc` and hoses
 `hose_<id>` also use `done_on`, `interval_months`, `facility_reg`, with `expires_on` = next due). `units` also has the binder switches
 `extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`), `tank_trailer` and `tank_spec`.
-`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, loads, start/end, hours, notes, photos, status submitted/approved, approved by/at; drivers see only their own).
+`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, start/end, hours, wait hours, chain-ups, notes, photos, status submitted/approved, approved by/at; drivers see only their own; the old `loads` column is unused), `customer_rates` and `load_ticket_rates` (admin only: rates per customer / default, and the rates locked onto each ticket).
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).
