@@ -2,8 +2,8 @@
    Data lives in IndexedDB and is synced by js/sync.js. Bump VERSION when you change app files.
    Updates: the new worker installs in the background and WAITS; the app shows an "Update available" banner and only
    activates it (then reloads) when the user taps it. */
-var VERSION = 'fleet-sync-v8';
-var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/icons.js', './js/safety.js', './js/binder.js', './js/app.js',
+var VERSION = 'fleet-sync-v9';
+var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/icons.js', './js/safety.js', './js/binder.js', './js/tickets.js', './js/vendor/xlsx.mini.min.js', './js/app.js',
   './img/logo.jpg', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {

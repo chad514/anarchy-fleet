@@ -245,6 +245,22 @@ Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 
 Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
 This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
 
+## 6f. Load tickets (field / truck tickets) and Excel export
+
+One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m³).
+- **Driver** — *Home → Add load ticket*, the **Loads** tab, or *Menu → My load tickets*. Fields: date, ticket #, truck, trailer
+  (both start from today's picked equipment), customer, PO / AFE / cost centre, from (LSD / site), to (facility / LSD), product / fluid,
+  volume (m³), loads, start / end time, hours (blank = worked out from start / end, overnight OK), notes (wait time, extra charges) and photos of the paper ticket.
+  *Save & add another* and *Copy to new ticket* reuse the job details. Works with no service (saved on the phone, uploaded later).
+  The list shows one month at a time (‹ › buttons, or *All months*) with totals: tickets, loads, m³, hours, and totals by unit.
+  Drivers only ever see and download **their own** tickets (enforced by the database, not just the screen).
+- **Admin** — *Equipment → Load tickets* (and the *Load tickets this month* tile on the dashboard): every unit and driver, filters for
+  month / unit / driver / customer / status, totals by unit and by driver plus the fleet total. *Approve N shown* marks tickets checked;
+  an approved ticket is locked for the driver (the office can still edit or *Mark not approved*).
+- **Export to Excel** — downloads a real `.xlsx` of every ticket in the current filter (all fields, dates as Excel dates, filter buttons on the header)
+  plus a **Totals** sheet (by month, unit, driver and customer, with grand totals). The exporter (SheetJS, Apache 2.0) is bundled in `js/vendor`, so it works offline.
+- Rates and billing are not in the app on purpose (no prices on tickets). Customers, locations and products are typed once and then offered as suggestions.
+
 ## 7. Limits (please read)
 
 - The **first login on each device needs service**. After that, it works offline until you log out.
@@ -280,8 +296,10 @@ js/app.js                screens and fleet logic (dashboard, driver portal, pre-
 js/sync.js               offline storage (IndexedDB), outbox and sync engine
 js/safety.js             safety & compliance module
 js/binder.js             truck & trailer binder (paperwork checklist, Show inspector)
+js/tickets.js            load tickets (driver + admin monthly totals, Excel export)
 js/icons.js              inline SVG icon set (no CDN, works offline)
 js/vendor/supabase.js    Supabase client library v2.120.0 (bundled, no CDN needed; MIT licence)
+js/vendor/xlsx.mini.min.js  SheetJS 0.20.3 for the Excel export (bundled; Apache 2.0 licence)
 css/style.css            look & feel
 img/                     logo and app icons (192/512 px)
 supabase/schema.sql      run once in Supabase SQL Editor: tables, triggers, security rules
@@ -299,6 +317,7 @@ insurer, policy #, insurance expiry, registration expiry, CVIP inspection date +
 `binder_docs` (one per unit + binder item: files, number, expiry, paper copy in unit, N/A, notes; tank tests `tank_v/k/i/p/uc` and hoses
 `hose_<id>` also use `done_on`, `interval_months`, `facility_reg`, with `expires_on` = next due). `units` also has the binder switches
 `extra_provincial`, `crosses_us`, `hauls_dg`, `leased`, `oversize` (empty = company default in `settings.binder_defaults`), `tank_trailer` and `tank_spec`.
+`load_tickets` (one per paper ticket: driver, date, ticket #, truck, trailer, customer, PO/AFE, from, to, product, volume m³, loads, start/end, hours, notes, photos, status submitted/approved, approved by/at; drivers see only their own).
 Photos and signatures are files in the private Storage bucket `inspection-photos`, in a folder per inspection.
 Every table has `id` (UUID made on the device), `deleted`, `updated_at` (when edited — used for
 last-write-wins) and `synced_at` (set by the server — used to find what changed since the last sync).

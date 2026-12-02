@@ -11,7 +11,7 @@
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null;
   var icon = window.FleetIcons ? window.FleetIcons.icon : function () { return ''; };
 
   if (configured && window.supabase) {
@@ -194,8 +194,8 @@
     return '<nav id="nav" aria-label="Main menu">' +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
-        L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+        L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/compliance', 'Compliance', 0, '', 'chart')]
@@ -207,8 +207,8 @@
   function tabBar() {
     var A = isAdmin(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
     var T = function (href, text, ic, id, count) { var on = href.split('?')[0] === h || (href === '#/' && (h === '#/' || h === '')); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text) + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
-    return '<div class="tabbar no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/compliance', 'Safety', 'shield')
-      : T('#/', 'Home', 'home', '', n.todo) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/inspector', 'Inspector', 'eye', 'tab-inspector') + T('#/flha', 'Safety', 'hardhat')) +
+    return '<div class="tabbar no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield')
+      : T('#/', 'Home', 'home', '', n.todo) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/inspector', 'Inspector', 'eye', 'tab-inspector') + T('#/flha', 'Safety', 'hardhat')) +
       '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
 
@@ -257,7 +257,7 @@
       '<div class="stats"><a class="stat s-expired" href="#/?level=expired">' + icon('alert', 'stat-ic') + '<b>' + count('expired') + '</b>Expired / overdue</a><a class="stat s-window1" href="#/?level=window1">' + icon('clock', 'stat-ic') + '<b>' + count('window1') + '</b>Due ≤ ' + w.w1 + ' days</a>' +
       '<a class="stat s-window2" href="#/?level=window2">' + icon('calendar', 'stat-ic') + '<b>' + count('window2') + '</b>Due ≤ ' + w.w2 + ' days</a><a class="stat s-units" href="#/units">' + icon('truck', 'stat-ic') + '<b>' + inService + '</b>Units in service</a>' +
       '<a class="stat s-dnd" href="#dnd-list" id="tile-dnd">' + icon('stop', 'stat-ic') + '<b>' + dnd.length + '</b>Do not drive</a><a class="stat s-defects" href="#/inspections?defects=1" id="tile-defects">' + icon('wrench', 'stat-ic') + '<b>' + defs.length + '</b>Open defects</a>' +
-      (BD && isAdmin() ? BD.adminTile() : '') + '</div>' +
+      (BD && isAdmin() ? BD.adminTile() : '') + (LT && isAdmin() ? LT.adminTile() : '') + '</div>' +
       (SF && isAdmin() ? SF.adminDash() : '') +
       (BD && isAdmin() ? '<h2>Equipment paperwork</h2>' + BD.adminCard() : '') +
       (dnd.length ? '<div class="card dnd-card" id="dnd-list"><h2 style="margin-top:0">⛔ Do not drive</h2>' + dnd.map(function (u) { return '<div><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> ' + dndBadge(u.id) + ' <span class="muted">' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return esc(d.item_label) + (d.note ? ': ' + esc(d.note) : ''); }).join(' · ') + '</span></div>'; }).join('') + '</div>' : '') +
@@ -516,7 +516,7 @@
       '<a class="btn big sec" href="#/flha/new" id="go-flha">' + icon('hardhat') + ' Start FLHA</a><a class="btn big sec report-btn" href="#/incident/new" id="go-incident">' + icon('siren') + ' Report incident</a>' +
       '<a class="btn big sec inspector-btn" href="#/inspector" id="go-inspector">' + icon('eye') + ' Show inspector (binder)</a></div>' +
       (SF ? SF.todoTiles(BD ? BD.todoTile() : '') : '') +
-      equipCard() +
+      equipCard() + (LT ? LT.driverCard() : '') +
       '<h2>My units</h2>' + (mine.length ? mine.map(function (u) {
         var warn = reminders(u.id).filter(function (i) { return i.cat === 'document' && (i.level === 'expired' || i.level === 'window1' || i.level === 'window2'); });
         var defs = openDefects(u.id), dnd = doNotDrive(u.id);
@@ -835,6 +835,7 @@
     if (p === '/sync') return pages.sync();
     if (p === '/equipment') return pages.equipment();
     if (BD && BD.route(p, r.q)) return;
+    if (LT && LT.route(p, r.q)) return;
     if (SF && SF.route(p, r.q)) return;
     go('#/');
   }
@@ -1483,6 +1484,7 @@
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
   if (window.FleetBinder) BD = window.FleetBinder(CTX);
+  if (window.FleetTickets) LT = window.FleetTickets(CTX);
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }

@@ -1236,4 +1236,92 @@ do $$ begin
   end if;
 end $$;
 
+-- =====================================================================
+-- 12. Load tickets (field / truck tickets) — one row per paper ticket a driver hauls.
+--     Drivers add and edit only their own tickets (until the office approves them);
+--     admins see every unit and driver. Paper-ticket photos: safety-files bucket, loads/<driver id>/...
+--     Volumes in cubic metres (m³). No rates or billing here on purpose.
+-- =====================================================================
+create table if not exists public.load_tickets (
+  id            uuid primary key default gen_random_uuid(),
+  driver_id     uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  ticket_date   date not null default current_date,
+  ticket_number text,                                                    -- number printed on the paper ticket
+  unit_id       uuid references public.units (id) on delete set null,   -- truck
+  trailer_id    uuid references public.units (id) on delete set null,   -- tank / vac trailer (optional)
+  customer      text,                                                    -- operator / customer
+  po_afe        text,                                                    -- customer reference: PO, AFE or cost centre
+  from_location text,                                                    -- pickup: LSD, lease, battery, tank
+  to_location   text,                                                    -- delivery: disposal / facility, LSD
+  product       text,                                                    -- produced water, fresh water, crude ...
+  volume_m3     numeric(10,2),
+  loads         integer not null default 1,
+  start_time    time,
+  end_time      time,
+  hours         numeric(6,2),
+  notes         text,
+  photo_paths   text[] not null default '{}',
+  status        text not null default 'submitted',
+  approved_by   uuid references public.profiles (id) on delete set null,
+  approved_at   timestamptz,
+  created_by    uuid default auth.uid() references public.profiles (id) on delete set null,
+  deleted       boolean not null default false,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  synced_at     timestamptz not null default now(),
+  constraint load_tickets_status_chk check (status in ('submitted', 'approved')),
+  constraint load_tickets_volume_chk check (volume_m3 is null or (volume_m3 >= 0 and volume_m3 <= 1000)),
+  constraint load_tickets_loads_chk  check (loads between 0 and 50),
+  constraint load_tickets_hours_chk  check (hours is null or (hours >= 0 and hours <= 48)),
+  constraint load_tickets_text_chk   check (char_length(coalesce(ticket_number, '')) <= 60 and char_length(coalesce(customer, '')) <= 120
+    and char_length(coalesce(po_afe, '')) <= 60 and char_length(coalesce(from_location, '')) <= 160 and char_length(coalesce(to_location, '')) <= 160
+    and char_length(coalesce(product, '')) <= 80 and char_length(coalesce(notes, '')) <= 2000)
+);
+create index if not exists load_tickets_synced_idx on public.load_tickets (synced_at);
+create index if not exists load_tickets_driver_idx on public.load_tickets (driver_id, ticket_date);
+create index if not exists load_tickets_unit_idx   on public.load_tickets (unit_id, ticket_date);
+create index if not exists load_tickets_trailer_idx on public.load_tickets (trailer_id);
+create index if not exists load_tickets_approved_by_idx on public.load_tickets (approved_by);
+create index if not exists load_tickets_created_by_idx on public.load_tickets (created_by);
+drop trigger if exists fleet_stamp on public.load_tickets;
+create trigger fleet_stamp before insert or update on public.load_tickets for each row execute function public.fleet_stamp();
+
+-- only the office approves: a driver's insert or edit is always "submitted"
+create or replace function public.load_ticket_guard() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not public.is_admin() then
+    new.status := 'submitted'; new.approved_by := null; new.approved_at := null;
+  elsif new.status = 'approved' and (tg_op = 'INSERT' or old.status is distinct from 'approved') then
+    new.approved_by := coalesce(new.approved_by, auth.uid()); new.approved_at := coalesce(new.approved_at, now());
+  elsif new.status = 'submitted' then
+    new.approved_by := null; new.approved_at := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists load_ticket_guard on public.load_tickets;
+create trigger load_ticket_guard before insert or update on public.load_tickets for each row execute function public.load_ticket_guard();
+revoke execute on function public.load_ticket_guard() from public, anon, authenticated;
+
+alter table public.load_tickets enable row level security;
+drop policy if exists load_tickets_read   on public.load_tickets;
+drop policy if exists load_tickets_insert on public.load_tickets;
+drop policy if exists load_tickets_update on public.load_tickets;
+drop policy if exists load_tickets_delete on public.load_tickets;
+create policy load_tickets_read   on public.load_tickets for select to authenticated
+  using (public.is_admin() or (public.is_member() and driver_id = (select auth.uid())));
+create policy load_tickets_insert on public.load_tickets for insert to authenticated
+  with check (public.is_admin() or (public.is_member() and driver_id = (select auth.uid())));
+create policy load_tickets_update on public.load_tickets for update to authenticated
+  using (public.is_admin() or (public.is_member() and driver_id = (select auth.uid()) and status = 'submitted'))
+  with check (public.is_admin() or (public.is_member() and driver_id = (select auth.uid())));
+create policy load_tickets_delete on public.load_tickets for delete to authenticated using (public.is_admin());
+grant select, insert, update, delete on public.load_tickets to authenticated;
+revoke all on public.load_tickets from anon;
+
+-- paper-ticket photos: loads/<driver id>/...  (reading is covered by safety_files_read: own folder or admin)
+drop policy if exists load_files_insert on storage.objects;
+create policy load_files_insert on storage.objects for insert to authenticated with check (
+  bucket_id = 'safety-files' and split_part(name, '/', 1) = 'loads' and (public.is_admin() or (public.is_member() and split_part(name, '/', 2) = (select auth.uid())::text)));
+
 -- Done. Next: Authentication > Providers > Email must be enabled (it is by default).

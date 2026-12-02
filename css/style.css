@@ -293,6 +293,7 @@ nav#nav .ic{width:18px;height:18px;opacity:.8}
   .menu{display:inline-flex}
   .top-name{display:none}
   nav#nav{position:fixed;top:var(--top);left:0;bottom:0;width:min(86vw,320px);background:#fff;box-shadow:8px 0 30px rgba(0,0,0,.18);max-height:none;overflow-y:auto;padding:.5rem .5rem 5.5rem;z-index:30;display:none}
+  body.has-nav nav#nav{z-index:26;bottom:calc(60px + env(safe-area-inset-bottom));padding-bottom:1.5rem}  /* open menu sits above the refresh chip and ends at the tab bar */
   nav#nav.open{display:flex}
   nav#nav a,nav#nav .linkbtn{color:#374151;padding:.6rem .7rem;border-radius:8px}
   nav#nav a.on{background:color-mix(in srgb,var(--primary) 9%,#fff);color:var(--primary);font-weight:650}
@@ -354,3 +355,13 @@ body.inspector-mode{background:#fff;padding-bottom:0}
 body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(safe-area-inset-bottom))}
 @media (min-width:1000px){body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:1rem}}
 .draft-note{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+/* load tickets */
+.s-loads{--c:#0369a1;background:#fff}
+.tbl .num,th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lt-month{display:flex;gap:.4rem;align-items:flex-end;flex-wrap:wrap}.lt-month label{min-width:150px}.lt-month .btn{margin-bottom:2px}
+.lt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.8rem;margin-bottom:.5rem}.lt-grid .card{margin:0}
+.lt-tot tfoot th{border-top:2px solid var(--line)}
+.lt-mine-n{display:flex;gap:1.2rem;flex-wrap:wrap;margin:.2rem 0 .4rem}.lt-mine-n b{font-size:1.5rem;display:block;line-height:1.1}
+.lt-photos{display:flex;gap:.5rem;flex-wrap:wrap;margin:.4rem 0}.lt-photos .thumb{max-width:140px}
+.lt-kv th{text-align:left;width:9rem;color:#4b5563}
+.lt-list td:first-child{white-space:nowrap}
