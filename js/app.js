@@ -382,7 +382,7 @@
       (!online() ? '<div class="flash warn">You are offline. The first sign-in on a phone or computer needs service; after that the app works offline.</div>' : '') +
       '<form data-form="login" class="grid" style="grid-template-columns:1fr">' + field('Email', 'email', (cached && cached.email) || q.email || '', { type: 'email', required: true, extra: 'autocomplete="username" autocapitalize="none"' }) +
       field('Password', 'password', '', { type: 'password', required: true, extra: 'autocomplete="current-password"' }) + '<button>Log in</button></form>' +
-      '<div class="actions" style="justify-content:space-between"><a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a></div></div>' +
+      '<div class="actions" style="justify-content:space-between"><a href="#/signup">Create an account</a><a href="#/forgot" id="forgot-password-link">Forgot password?</a></div></div>' +
       '<p class="muted" style="text-align:center">Data is shared with your team and kept on this device so it works without service.</p>', true);
   };
   pages.signup = function () {
@@ -392,12 +392,32 @@
       '<p class="muted">The very first account becomes the admin. Everyone else can use the app once an admin approves them (or right away if an admin added their email first).</p><a href="#/">Back to log in</a></div>', true);
   };
   pages.forgot = function () {
-    layout('Reset password', '<div class="card">' + brandBlock() + '<form data-form="forgot" class="grid" style="grid-template-columns:1fr">' + field('Email', 'email', '', { type: 'email', required: true }) +
-      '<button>Email me a reset link</button></form><p><a href="#/">Back to log in</a></p></div>', true);
+    layout('Reset password', '<div class="card">' + brandBlock() + '<h2 style="margin-top:0">Forgot password</h2>' +
+      '<form data-form="forgot" class="grid" style="grid-template-columns:1fr">' + field('Email', 'email', '', { type: 'email', required: true, extra: 'autocomplete="username" autocapitalize="none"' }) +
+      '<button>Email me a reset link</button></form>' +
+      '<p class="muted">You will get a link to this app. Open it and tap the button — a chat preview will not use it up.</p>' +
+      '<p><a href="#/">Back to log in</a></p></div>', true);
   };
   pages.pending = function (q) {
     layout('Waiting for approval', '<div class="card">' + brandBlock() + '<h2>Waiting for approval</h2><p>Your account <b>' + esc(q.email || '') + '</b> was created. An admin needs to approve it in <b>Users</b> before you can see the fleet.</p>' +
       '<div class="actions"><button data-act="recheck">Check again</button><button class="sec" data-act="logout">Log out</button></div></div>', true);
+  };
+  pages.signinLink = function (q) {
+    var th = String((q && (q.th || q.t)) || '').trim();
+    var typ = String((q && q.type) || 'magiclink').toLowerCase();
+    var email = String((q && q.email) || '').trim();
+    var isReset = typ === 'recovery';
+    var body = '<div class="card" id="signin-link-page">' + brandBlock() +
+      '<h2 style="margin-top:0">' + (isReset ? 'Reset your password' : 'Sign in') + '</h2>';
+    if (!th) {
+      body += '<div class="flash err">This sign-in link is missing its code. Ask for a new one.</div><p><a href="#/">Back to log in</a></p></div>';
+    } else {
+      body += '<p>Chat previews cannot sign you in. Tap the button to open the fleet app' +
+        (isReset ? ' — then you will choose a new password' : '') + '.</p>' +
+        (email ? '<p class="muted">Signing in as ' + esc(email) + '</p>' : '') +
+        '<div class="actions"><button type="button" class="btn" id="signin-link-tap" data-act="signin-link-tap" data-th="' + esc(th) + '" data-type="' + esc(typ) + '">Tap to sign in</button></div></div>';
+    }
+    layout(isReset ? 'Reset password' : 'Sign in', body, true);
   };
 
   function prettyDay(iso) {
@@ -652,7 +672,7 @@
   function inviteLinkBox() {
     if (!lastInvite || !lastInvite.link) return '';
     return '<div class="card" id="invite-link-box"><p><b>Sign-in link for ' + esc(lastInvite.email) + '</b></p>' +
-      '<p class="muted">Send this privately — it signs them into the app. Use it if the email does not arrive.</p>' +
+      '<p class="muted">Send this privately. They must open it and tap “Tap to sign in” — a chat preview will not use up the link.</p>' +
       '<label>Sign-in link<input type="text" readonly id="invite-link-input" data-invite-link="1" value="' + esc(lastInvite.link) + '"></label>' +
       '<div class="actions"><button type="button" class="btn" data-act="copy-invite-link" data-link="' + esc(lastInvite.link) + '">Copy sign-in link</button></div></div>';
   }
@@ -675,7 +695,7 @@
   function showInviteResult(data, email) {
     if (data && data.link) lastInvite = { email: data.email || email, link: data.link };
     if (data && data.emailed) flash('ok', 'Invite emailed to ' + (data.email || email) + '. They can also open the app and tap “Create an account” if the email does not arrive.');
-    else if (data && data.link) flash('warn', (data.error ? data.error + ' ' : 'The invite email could not be sent. ') + 'Copy the sign-in link below and send it to ' + (data.email || email) + ' yourself.');
+    else if (data && data.link) flash(data.error ? 'warn' : 'ok', (data.error ? data.error + ' ' : '') + (data.message || ('Copy the sign-in link below and send it to ' + (data.email || email) + ' yourself.')));
     else flash('err', 'Could not send the invite' + (data && data.error ? ': ' + data.error : '.') + ' They are pre-approved and can still open the app and tap “Create an account”.');
   }
   function copyInviteLink(link) {
@@ -1189,6 +1209,7 @@
     var r = parseHash(), p = r.path, m;
     if (!configured) return pages.setup();
     if (!user) {
+      if (p === '/signin-link') return pages.signinLink(r.q);
       if (p === '/signup') return pages.signup();
       if (p === '/forgot') return pages.forgot();
       if (p === '/pending') return pages.pending(r.q);
@@ -1234,7 +1255,9 @@
       var prep = Promise.resolve();
       if (S.meta.owner && S.meta.owner !== p.id) prep = S.clearAll();
       return prep.then(function () { return S.saveLocal('profiles', p); }).then(function () { return setIdentity(p); }).then(function () {
-        startAutoSync(); flash('ok', 'Signed in. Downloading the latest data…'); go('#/');
+        startAutoSync();
+        if (recovery) { flash('ok', 'Signed in. Set a password to finish.'); go('#/account'); }
+        else { flash('ok', 'Signed in. Downloading the latest data…'); go('#/'); }
         return S.sync().then(function () {
           var items = reminders(), ex = items.filter(function (i) { return i.level === 'expired'; }).length, w1 = items.filter(function (i) { return i.level === 'window1'; }).length;
           if (ex || w1) toast('Reminders: ' + ex + ' expired / overdue, ' + w1 + ' due within ' + windows().w1 + ' days.');
@@ -1462,9 +1485,14 @@
   };
   forms.forgot = function (f, d) {
     if (needOnline()) return;
-    sb.auth.resetPasswordForEmail(String(d.email).trim(), { redirectTo: location.origin + location.pathname }).then(function (r) {
-      flash(r.error ? 'err' : 'ok', r.error ? r.error.message : 'If that email has an account, a reset link is on its way.'); go('#/');
-    });
+    var email = String(d.email || '').trim();
+    if (!email) { flash('err', 'Enter your email.'); return render(); }
+    // Sends a recovery email. The link in that email must be the in-app
+    // click-through page (see supabase/email-templates/recovery.html).
+    sb.auth.resetPasswordForEmail(email, { redirectTo: appRedirect() }).then(function (r) {
+      flash(r.error ? 'err' : 'ok', r.error ? r.error.message : 'If that email has an account, a reset link is on its way. Open it and tap the button — a chat preview will not use up the link.');
+      go('#/');
+    }).catch(function (e) { flash('err', errText(e)); render(); });
   };
   forms.password = function (f, d) {
     if (needOnline()) return;
@@ -1626,6 +1654,21 @@
 
   // ---------- actions ----------
   var acts = {};
+  acts['signin-link-tap'] = function (el) {
+    if (needOnline()) return;
+    var th = (el && el.getAttribute('data-th')) || '', typ = ((el && el.getAttribute('data-type')) || 'magiclink').toLowerCase();
+    if (!th) { flash('err', 'This sign-in link is missing its code. Ask for a new one.'); return render(); }
+    var btn = document.getElementById('signin-link-tap');
+    if (btn) btn.disabled = true;
+    // Token is verified only on this tap — opening or previewing the page must not consume it.
+    sb.auth.verifyOtp({ token_hash: th, type: typ }).then(function (r) {
+      if (r.error) { flash('err', r.error.message || 'This sign-in link is invalid or has expired. Ask for a new one.'); return render(); }
+      var u = r.data && r.data.user;
+      if (!u) { flash('err', 'Could not sign in with that link.'); return render(); }
+      if (typ === 'recovery' || typ === 'invite') recovery = true;
+      return afterSignIn(u);
+    }).catch(function (e) { flash('err', errText(e)); render(); });
+  };
   acts['draft-discard'] = function () { clearDraft(location.hash); lastHash = null; render(); };
   acts['refresh-now'] = function () { saveDrafts(); render(); };
   acts['sw-reload'] = function () {
@@ -2031,10 +2074,19 @@
     if (configured && id) { user = { id: id.id, email: id.email, name: id.full_name || id.email, role: id.role }; startAutoSync(); }
     if (sb) {
       sb.auth.onAuthStateChange(function (ev) {
-        var fromInvite = ev === 'SIGNED_IN' && (authLinkType === 'invite' || authLinkType === 'recovery');
+        var typ = authLinkType;
+        try {
+          var h = location.hash || '';
+          var q = h.indexOf('?') >= 0 ? h.slice(h.indexOf('?') + 1) : '';
+          var live = new URLSearchParams(q).get('type');
+          if (live) typ = live.toLowerCase();
+        } catch (e) { }
+        var fromInvite = ev === 'SIGNED_IN' && (typ === 'invite' || typ === 'recovery');
         if (ev !== 'PASSWORD_RECOVERY' && !fromInvite) return;
         recovery = true;
         setTimeout(function () {
+          // The tap button on #/signin-link owns sign-in; do not auto-verify or double afterSignIn.
+          if (/^#\/signin-link/.test(location.hash || '')) return;
           if (user) return go('#/account');
           sb.auth.getUser().then(function (r) { if (r.data.user) afterSignIn(r.data.user).then(function () { recovery = true; go('#/account'); }); });
         }, 0);

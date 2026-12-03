@@ -1,0 +1,15 @@
+<!--
+  Prepared Invite email template.
+  Paste into the Supabase dashboard (Authentication → Email Templates → Invite user)
+  when the click-through sample is approved to go live. Not applied to the live project yet.
+
+  The live app currently gives Chad a copyable click-through link instead of sending this
+  email (the built-in mailer would still use a preview-consumable /verify URL until this
+  template is pasted). The token stays in the hash; the person must tap “Tap to sign in”.
+-->
+<h2>You are invited to Anarchy Logistics Fleet Manager</h2>
+<p>This sign-in link is for {{ .Email }}.</p>
+<p>
+  <a href="https://chad514.github.io/anarchy-fleet/#/signin-link?th={{ .TokenHash }}&amp;type=invite&amp;email={{ .Email }}">Tap to sign in</a>
+</p>
+<p>After you sign in you may be asked to choose a password. This link works once.</p>

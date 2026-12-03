@@ -1,0 +1,15 @@
+<!--
+  Prepared Magic Link email template.
+  Paste into the Supabase dashboard (Authentication → Email Templates → Magic Link)
+  when the click-through sample is approved to go live. Not applied to the live project yet.
+
+  The default ConfirmationURL is a /auth/v1/verify GET that a chat preview can consume.
+  This template points at the in-app page instead. The token stays in the hash, so a
+  preview request to GitHub Pages never receives it. The person must tap “Tap to sign in”.
+-->
+<h2>Sign in to Anarchy Logistics</h2>
+<p>Use this link to open the fleet app as {{ .Email }}.</p>
+<p>
+  <a href="https://chad514.github.io/anarchy-fleet/#/signin-link?th={{ .TokenHash }}&amp;type=magiclink&amp;email={{ .Email }}">Tap to sign in</a>
+</p>
+<p>This link works once. If you did not ask to sign in, you can ignore this email.</p>

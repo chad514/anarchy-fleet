@@ -1,0 +1,15 @@
+<!--
+  Prepared Recovery (reset password) email template.
+  Paste this into the Supabase dashboard (Authentication → Email Templates → Reset password)
+  when the click-through sample is approved to go live. Not applied to the live project yet.
+
+  The default ConfirmationURL is a /auth/v1/verify GET that a chat preview can consume.
+  This template points at the in-app page instead. The token stays in the hash, so a
+  preview request to GitHub Pages never receives it. The person must tap “Tap to sign in”.
+-->
+<h2>Reset your Anarchy Logistics password</h2>
+<p>You asked to reset the password for {{ .Email }}.</p>
+<p>
+  <a href="https://chad514.github.io/anarchy-fleet/#/signin-link?th={{ .TokenHash }}&amp;type=recovery&amp;email={{ .Email }}">Tap to sign in and choose a new password</a>
+</p>
+<p>This link works once. If you did not ask for a reset, you can ignore this email.</p>

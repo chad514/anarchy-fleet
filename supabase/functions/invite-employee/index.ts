@@ -69,9 +69,42 @@ function mailHint(err: unknown) {
   return { code: code || "mail_error", message: msg };
 }
 
-function actionLink(data: unknown) {
+function hashedToken(data: unknown) {
+  const d = data as { properties?: { hashed_token?: string }; hashed_token?: string };
+  return String(d?.properties?.hashed_token || d?.hashed_token || "");
+}
+
+function generateType(data: unknown, fallback: string) {
+  const d = data as {
+    properties?: { verification_type?: string; action_link?: string };
+    verification_type?: string;
+    action_link?: string;
+  };
+  const props = d?.properties || {};
+  let typ = String(props.verification_type || d?.verification_type || fallback || "magiclink");
+  const action = String(props.action_link || d?.action_link || "");
+  if (action) {
+    try {
+      const t = new URL(action).searchParams.get("type");
+      if (t) typ = t;
+    } catch { /* ignore */ }
+  }
+  if (typ === "signup") typ = "invite";
+  return typ;
+}
+
+function tokenFromActionLink(data: unknown) {
   const d = data as { properties?: { action_link?: string }; action_link?: string };
-  return d?.properties?.action_link || d?.action_link || null;
+  const action = d?.properties?.action_link || d?.action_link || "";
+  if (!action) return "";
+  try { return new URL(action).searchParams.get("token") || ""; } catch { return ""; }
+}
+
+function clickThroughLink(redirect: string, hashed: string, typ: string, email: string) {
+  const base = redirect.endsWith("/") ? redirect : redirect + "/";
+  const q = "th=" + encodeURIComponent(hashed) + "&type=" + encodeURIComponent(typ) +
+    (email ? "&email=" + encodeURIComponent(email) : "");
+  return base + "#/signin-link?" + q;
 }
 
 async function findUserByEmail(admin: ReturnType<typeof createClient>, email: string) {
@@ -127,7 +160,6 @@ Deno.serve(async (req: Request) => {
   const fullName = String(body.full_name || body.name || "").trim();
   const role = body.role === "admin" ? "admin" : "employee";
   const redirect = redirectTo(body);
-  const sendMail = action !== "link";
   const profileId = String(body.profile_id || "").trim();
 
   let targetProfile: { id: string; email: string | null; full_name: string | null; role: string } | null = null;
@@ -187,40 +219,12 @@ Deno.serve(async (req: Request) => {
     await admin.from("profiles").update({ email, updated_at: new Date().toISOString() }).eq("id", targetProfile.id);
   }
 
-  let emailed = false;
+  // One generateLink only. Do not also inviteUserByEmail / signInWithOtp —
+  // that mints a second token and can invalidate the email. The link is an
+  // in-app click-through page so chat / link previews cannot use the token up.
+  let link: string | null = null;
   let mailError: { code: string; message: string } | null = null;
 
-  if (sendMail) {
-    try {
-      if (!existing) {
-        const { error } = await admin.auth.admin.inviteUserByEmail(email, {
-          data: fullName ? { full_name: fullName } : {},
-          redirectTo: redirect,
-        });
-        if (error) {
-          if (/already|registered|exists/i.test(error.message || "")) {
-            existing = existing || await findUserByEmail(admin, email);
-          } else {
-            mailError = mailHint(error);
-          }
-        } else {
-          emailed = true;
-        }
-      }
-      if (existing && !emailed) {
-        const { error } = await admin.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: redirect, shouldCreateUser: false },
-        });
-        if (error) mailError = mailHint(error);
-        else emailed = true;
-      }
-    } catch (e) {
-      mailError = mailHint(e);
-    }
-  }
-
-  let link: string | null = null;
   try {
     const still = existing || await findUserByEmail(admin, email);
     const type = still ? "magiclink" : "invite";
@@ -233,15 +237,18 @@ Deno.serve(async (req: Request) => {
       },
     });
     if (error) {
-      if (!link) mailError = mailError || mailHint(error);
+      mailError = mailHint(error);
     } else {
-      link = actionLink(data);
+      const typ = generateType(data, type);
+      const th = hashedToken(data) || tokenFromActionLink(data);
+      if (!th) mailError = { code: "invite_failed", message: "Could not create a sign-in link." };
+      else link = clickThroughLink(redirect, th, typ, email);
     }
   } catch (e) {
-    mailError = mailError || mailHint(e);
+    mailError = mailHint(e);
   }
 
-  if (!link && !emailed) {
+  if (!link) {
     return json(req, 200, {
       ok: false,
       emailed: false,
@@ -254,10 +261,11 @@ Deno.serve(async (req: Request) => {
 
   return json(req, 200, {
     ok: true,
-    emailed,
+    emailed: false,
     email,
     link,
-    code: emailed ? null : (mailError?.code || null),
-    error: emailed ? null : (mailError?.message || null),
+    code: null,
+    error: null,
+    message: "Copy the sign-in link below and send it to " + email + " yourself. They must tap “Tap to sign in” — a chat preview will not use up the link.",
   });
 });
