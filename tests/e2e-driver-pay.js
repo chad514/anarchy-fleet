@@ -19,6 +19,7 @@ const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
 const today = ymd(new Date());
 const lastMonthDay = (() => { const d = new Date(); d.setDate(1); d.setDate(0); d.setDate(15); return ymd(d); })();
+const noFscNote = t => !/fuel surcharge is not included|FSC not included|\(no FSC\)|no FSC/i.test(t || '');
 const phoneShot = async (p, name) => {
   await p.evaluate(() => {
     document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -75,6 +76,8 @@ const phoneShot = async (p, name) => {
   ok(await Aphone.p.evaluate(() => !!document.getElementById('user-pay-percent')), 'admin user screen has a Driver pay % field');
   await Aphone.p.fill('#user-pay-percent', '25');
   await phoneShot(Aphone.p, 'driver-pay-admin-percent');
+  await phoneShot(Aphone.p, 'no-fsc-note-admin-percent');
+  ok(await Aphone.p.evaluate(() => !/fuel surcharge is not included|FSC not included|no FSC/i.test(document.querySelector('main').textContent)), 'admin % edit has no fuel-surcharge disclaimer');
   await Aphone.p.click('#user-save'); await Aphone.p.waitForSelector('text=User saved'); await syncNow(Aphone.p);
   ok(Number((await q('select pay_percent from driver_pay_settings where driver_id=$1', [dan]))[0].pay_percent) === 25, 'admin saved Dan\'s pay % as 25');
 
@@ -104,17 +107,17 @@ const phoneShot = async (p, name) => {
   await D.p.fill('#lt-form [name=to_location]', '01-14-072-08W6');
   await D.p.fill('#lt-form [name=product]', 'Produced water');
   await D.p.fill('#lt-form [name=volume_m3]', '28');
-  await D.p.fill('#lt-form [name=hours]', '3');
   await until(D.p, () => {
     const box = document.getElementById('lt-driver-pay');
     return box && /\$672\.00/.test(box.textContent) && /\$201\.60/.test(box.textContent) && /\$24\.00/.test(box.textContent);
   }, null, 8000, 'Kelt pay box');
   ok(await D.p.evaluate(() => {
     const box = document.getElementById('lt-driver-pay').textContent;
-    return /\$24\.00/.test(box) && /\$672\.00/.test(box) && /\$201\.60/.test(box) && /30%/.test(box) && /Example data/.test(box) && !/FSC|fuel surcharge \$/i.test(box) && !/\$2\.40|\$67\.20/.test(box);
-  }), 'ticket form shows Kelt $24/m³ × 28 = $672 and my pay 30% = $201.60; no FSC');
+    return /Cube/.test(box) && /\$24\.00/.test(box) && /\$672\.00/.test(box) && /\$201\.60/.test(box) && /30%/.test(box) && /Example data/.test(box) && !/Hourly|Wait|Chain-ups/.test(box) && !/FSC|fuel surcharge/i.test(box) && !/\$2\.40|\$67\.20/.test(box);
+  }), 'ticket form shows cube 28 m³ × $24 = $672 and my pay 30% = $201.60; no extra components, no FSC caption');
   ok(await D.p.evaluate(() => !document.getElementById('lt-rates')), 'drivers still do not get the office rates panel');
   await phoneShot(D.p, 'driver-pay-ticket-rate');
+  await phoneShot(D.p, 'no-fsc-note-ticket-rate');
   await D.p.click('#lt-save'); await D.p.waitForSelector('#lt-list'); await syncNow(D.p);
 
   // Whitecap $41 × 20 m³ = $820, 30% = $246.00
@@ -124,7 +127,6 @@ const phoneShot = async (p, name) => {
   await D.p.fill('#lt-form [name=from_location]', 'Aquaterra');
   await D.p.fill('#lt-form [name=to_location]', '5-9-64-4W6');
   await D.p.fill('#lt-form [name=volume_m3]', '20');
-  await D.p.fill('#lt-form [name=hours]', '2');
   await until(D.p, () => { const box = document.getElementById('lt-driver-pay'); return box && /\$820\.00/.test(box.textContent) && /\$246\.00/.test(box.textContent); }, null, 8000, 'Whitecap pay box');
   ok(await D.p.evaluate(() => /\$41\.00/.test(document.getElementById('lt-driver-pay').textContent) && /\$820\.00/.test(document.getElementById('lt-driver-pay').textContent) && /\$246\.00/.test(document.getElementById('lt-driver-pay').textContent)), 'Whitecap $41 × 20 m³ = $820, 30% = $246.00');
   await D.p.click('#lt-save'); await D.p.waitForSelector('#lt-list'); await syncNow(D.p);
@@ -140,8 +142,36 @@ const phoneShot = async (p, name) => {
   ok(await D.p.evaluate(() => {
     const box = document.getElementById('lt-driver-pay').textContent;
     return /no rate/i.test(box) && !/\$/.test(box);
-  }), 'unmatched ticket shows "no rate" and no dollar amount (never a default rate)');
+  }) && noFscNote(await D.p.evaluate(() => document.getElementById('lt-driver-pay').textContent)), 'unmatched ticket shows "no rate" and no dollar amount (never a default rate), with no FSC caption');
   await phoneShot(D.p, 'driver-pay-ticket-no-rate');
+  await phoneShot(D.p, 'no-fsc-note-ticket-no-rate');
+  await D.p.click('#lt-save'); await D.p.waitForSelector('#lt-list'); await syncNow(D.p);
+
+  // Kelt office card (same values as the tickets e2e fixture): $215/h, $150 wait, $100 chain-up
+  await db.query("insert into customer_rates (customer, basis, rate_hour, rate_wait, chainup_charge, fsc_type, fsc_value) values ('Kelt Exploration Ltd','both',215,150,100,'percent',10)");
+  await syncNow(A.p);
+  await syncNow(D.p);
+  ok(await D.p.evaluate(() => __fleet.store.list('customer_rates').length === 0 && (__fleet.store.list('driver_customer_pay_rates') || []).some(r => Number(r.rate_hour) === 215 && Number(r.rate_wait) === 150 && Number(r.chainup_charge) === 100 && r.fsc_type == null)), 'driver phone holds sanitized $215/h, $150 wait, $100 chain-up and not the raw customer card');
+
+  // Mixed ticket: 28 m³ × $24 + 2 h × $215 + 1 h wait × $150 + 2 chain-ups × $100 = $1,452; 30% = $435.60
+  await go(D.p, '#/load/new', '#lt-form');
+  await D.p.fill('#lt-form [name=ticket_number]', 'K-MIX');
+  await D.p.fill('#lt-form [name=customer]', 'Kelt');
+  await D.p.fill('#lt-form [name=from_location]', '11-31-073-08W6');
+  await D.p.fill('#lt-form [name=to_location]', '01-14-072-08W6');
+  await D.p.fill('#lt-form [name=volume_m3]', '28');
+  await D.p.fill('#lt-form [name=hours]', '2');
+  await D.p.fill('#lt-form [name=wait_hours]', '1');
+  await D.p.fill('#lt-form [name=chain_ups]', '2');
+  await until(D.p, () => {
+    const box = document.getElementById('lt-driver-pay');
+    return box && /\$1,452\.00/.test(box.textContent) && /\$435\.60/.test(box.textContent);
+  }, null, 8000, 'mixed pay box');
+  ok(await D.p.evaluate(() => {
+    const box = document.getElementById('lt-driver-pay').textContent;
+    return /Cube/.test(box) && /\$672\.00/.test(box) && /Hourly/.test(box) && /\$430\.00/.test(box) && /Wait/.test(box) && /\$150\.00/.test(box) && /Chain-ups/.test(box) && /\$200\.00/.test(box) && /Total/.test(box) && /\$1,452\.00/.test(box) && /\$435\.60/.test(box) && /Example data/.test(box) && !/FSC|fuel surcharge|no FSC/i.test(box);
+  }), 'mixed ticket shows 28 m³ × $24 + 2 h × $215 + 1 h wait × $150 + 2 × $100 = $1,452 and my pay $435.60; no FSC caption');
+  await phoneShot(D.p, 'no-fsc-note-ticket-mixed');
   await D.p.click('#lt-save'); await D.p.waitForSelector('#lt-list'); await syncNow(D.p);
 
   // Previous-month ticket so the statement can page back
@@ -153,12 +183,14 @@ const phoneShot = async (p, name) => {
   // Monthly statement
   await go(D.p, '#/my-pay', '#lt-pay-statement');
   const st = await D.p.evaluate(() => document.querySelector('main').textContent);
-  ok(/K-28/.test(st) && /W-20/.test(st) && /X-99/.test(st) && /no rate/.test(st), 'statement lists this month\'s tickets including the no-rate one');
-  ok(/\$672\.00/.test(st) && /\$201\.60/.test(st) && /\$820\.00/.test(st) && /\$246\.00/.test(st) && /30%/.test(st), 'statement shows Kelt $672 / $201.60 and Whitecap $820 / $246.00 at 30%');
-  ok(/\$1,492\.00/.test(st) && /\$447\.60/.test(st), 'statement totals line-haul $1,492.00 and pay $447.60');
-  ok(!/S-HIDDEN/.test(st) && !/FSC|fuel surcharge \$/i.test(st), 'statement has no other driver\'s tickets and no FSC');
+  ok(/K-28/.test(st) && /W-20/.test(st) && /X-99/.test(st) && /K-MIX/.test(st) && /no rate/.test(st), 'statement lists this month\'s tickets including the no-rate one and the mixed ticket');
+  ok(/\$672\.00/.test(st) && /\$201\.60/.test(st) && /\$820\.00/.test(st) && /\$246\.00/.test(st) && /30%/.test(st), 'statement shows cube-only Kelt $672 / $201.60 and Whitecap $820 / $246.00 at 30%');
+  ok(/\$430\.00/.test(st) && /\$150\.00/.test(st) && /\$200\.00/.test(st) && /\$1,452\.00/.test(st) && /\$435\.60/.test(st), 'statement shows the mixed ticket breakdown and $1,452 / $435.60');
+  ok(/\$2,944\.00/.test(st) && /\$883\.20/.test(st), 'statement totals pay base $2,944.00 and pay $883.20');
+  ok(!/S-HIDDEN/.test(st) && noFscNote(st) && !/FSC|fuel surcharge/i.test(st), 'statement has no other driver\'s tickets and no FSC caption');
   ok(await D.p.evaluate(() => !!document.getElementById('lt-pay-pct-edit') && document.getElementById('lt-pay-pct-input').value === '30'), 'statement includes the driver pay % editor at 30%');
   await phoneShot(D.p, 'driver-pay-statement');
+  await phoneShot(D.p, 'no-fsc-note-statement');
 
   // Home tiles + pie + % editor
   await go(D.p, '#/', '#lt-pay-month');
@@ -170,15 +202,18 @@ const phoneShot = async (p, name) => {
     });
     return { tiles, pie: (document.getElementById('lt-pay-pie') || {}).textContent || '', overview: (document.getElementById('lt-pay-overview') || {}).textContent || '', editor: !!document.getElementById('lt-pay-pct-edit'), input: (document.getElementById('lt-pay-pct-input') || {}).value };
   });
-  ok(home.tiles['tile-pay-loads'] && /3/.test(home.tiles['tile-pay-loads']), 'home: 3 loads this month');
-  ok(/76/.test(home.tiles['tile-pay-m3'] || ''), 'home: 76 m³ this month (28+20+28)');
-  ok(/\$1,492\.00/.test(home.tiles['tile-pay-linehaul'] || ''), 'home: line-haul tile $1,492.00');
-  ok(/\$447\.60/.test(home.tiles['tile-pay-mine'] || ''), 'home: my pay tile $447.60');
+  ok(home.tiles['tile-pay-loads'] && /4/.test(home.tiles['tile-pay-loads']), 'home: 4 loads this month');
+  ok(/104/.test(home.tiles['tile-pay-m3'] || ''), 'home: 104 m³ this month (28+20+28+28)');
+  ok(/\$2,944\.00/.test(home.tiles['tile-pay-linehaul'] || ''), 'home: pay-base tile $2,944.00');
+  ok(/\$883\.20/.test(home.tiles['tile-pay-mine'] || ''), 'home: my pay tile $883.20');
   ok(/30%/.test(home.tiles['tile-pay-pct'] || ''), 'home: my % tile 30%');
-  ok(/Driver share/.test(home.pie) && /Truck share/.test(home.pie) && /\$447\.60/.test(home.pie) && /\$1,044\.40/.test(home.pie), 'home pie shows driver $447.60 vs truck $1,044.40');
-  ok(home.editor && home.input === '30' && /Example data/.test(home.overview), 'home shows the driver % editor at 30% and an example-data label');
+  ok(!/no FSC/i.test(JSON.stringify(home.tiles)), 'home pay tiles do not say no FSC');
+  ok(/Driver share/.test(home.pie) && /Truck share/.test(home.pie) && /\$883\.20/.test(home.pie) && /\$2,060\.80/.test(home.pie), 'home pie shows driver $883.20 vs truck $2,060.80');
+  ok(home.editor && home.input === '30' && /Example data/.test(home.overview) && noFscNote(home.overview), 'home shows the driver % editor at 30% and an example-data label, with no FSC caption');
+  ok(/\$2,164\.00/.test(home.overview) && /\$430\.00/.test(home.overview) && /\$150\.00/.test(home.overview) && /\$200\.00/.test(home.overview) && /\$2,944\.00/.test(home.overview) && /\$883\.20/.test(home.overview), 'home This month breakdown lists cube $2,164, hourly $430, wait $150, chain-ups $200, total $2,944 and my pay $883.20');
   await syncNow(D.p);
   await phoneShot(D.p, 'driver-pay-home');
+  await phoneShot(D.p, 'no-fsc-note-home');
 
   // Loads list still has no dollars / no FSC
   await go(D.p, '#/loads', '#lt-list');
@@ -191,7 +226,15 @@ const phoneShot = async (p, name) => {
   // Admin can open Dan's statement
   await syncNow(A.p);
   await go(A.p, '#/driver-pay/' + dan, '#lt-pay-statement');
-  ok(await A.p.evaluate(() => /K-28/.test(document.body.textContent) && /\$672\.00/.test(document.body.textContent) && /30%/.test(document.body.textContent) && !/S-HIDDEN/.test(document.body.textContent)), 'admin can view Dan\'s statement with his tickets and 30% pay');
+  ok(await A.p.evaluate(() => /K-28/.test(document.body.textContent) && /K-MIX/.test(document.body.textContent) && /\$672\.00/.test(document.body.textContent) && /\$1,452\.00/.test(document.body.textContent) && /30%/.test(document.body.textContent) && !/S-HIDDEN/.test(document.body.textContent)), 'admin can view Dan\'s statement with his tickets and 30% pay');
+  const Aphone2 = await mk();
+  await go(Aphone2.p, '', 'form[data-form=login]');
+  await Aphone2.p.fill('form[data-form=login] [name=email]', 'owner@anarchy.test'); await Aphone2.p.fill('form[data-form=login] [name=password]', 'OwnerPass1!');
+  await Aphone2.p.click('form[data-form=login] button'); await Aphone2.p.waitForSelector('#tile-expired'); await synced(Aphone2.p);
+  await go(Aphone2.p, '#/driver-pay', '#lt-pay-admin-list');
+  const adminList = await Aphone2.p.evaluate(() => document.querySelector('main').textContent);
+  ok(/Dan Driver/.test(adminList) && noFscNote(adminList), 'admin driver-pay list has no fuel-surcharge disclaimer');
+  await phoneShot(Aphone2.p, 'no-fsc-note-admin-pay-list');
 
   ok(errors.length === 0, 'no page JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close(); await db.end();

@@ -720,7 +720,7 @@
     layout('Edit user', '<h1>Edit user — ' + esc(u.name || u.email || 'employee') + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
       field('Email', 'email', u.email || '', { type: 'email', extra: 'autocapitalize="none"', hint: u.email ? '' : 'Add their email, Save, then use Send sign-in email below to create their login.' }) +
       select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], u.role) + select('Status', 'active', [['1', 'Active'], ['0', 'Disabled (cannot see data)']], u.active ? '1' : '0') +
-      field('Driver pay %', 'pay_percent', (LT && LT.payPercent && LT.payPercent(u.id) != null ? LT.payPercent(u.id) : ''), { type: 'number', extra: 'min="0" max="100" step="0.01" inputmode="decimal" id="user-pay-percent"', hint: 'Share of line-haul (lane rate × m³). Fuel surcharge is not included. The driver can also change this whenever.' }) +
+      field('Driver pay %', 'pay_percent', (LT && LT.payPercent && LT.payPercent(u.id) != null ? LT.payPercent(u.id) : ''), { type: 'number', extra: 'min="0" max="100" step="0.01" inputmode="decimal" id="user-pay-percent"', hint: 'Share of cube + hourly + wait + chain-ups (when those are on the ticket). The driver can also change this whenever.' }) +
       '</div><div class="actions"><button id="user-save">Save</button><a class="btn sec" href="#/users">Back</a> <a class="btn sec" href="#/driver-pay/' + u.id + '">Pay statement</a></div></form>' +
       inviteLinkBox() +
       '<div class="card" id="user-login-box"><h2 style="margin-top:0">Create login / Send sign-in email</h2>' +
@@ -919,7 +919,8 @@
     var pay = LT && LT.payOverviewTiles ? LT.payOverviewTiles(user.id) : null;
     var payBlock = pay ? ('<h2 class="dash-h">This month</h2><div class="dash-grid" id="lt-pay-month">' + pay.tiles.map(dashTile).join('') + '</div>' +
       '<div class="card lt-pay-overview" id="lt-pay-overview">' + (LT.payPie ? LT.payPie(pay.sum.pay, pay.sum.truck) : '') +
-      '<p class="muted">Example data — line-haul is the lane rate × m³. Fuel surcharge is not included. Your pay is line-haul × your pay %.</p>' +
+      (LT.payMonthBreakdown ? LT.payMonthBreakdown(pay.sum) : '') +
+      '<p class="muted">Example data — your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' +
       (LT.payPctEditor ? LT.payPctEditor(user.id) : '') + '</div>') : '';
     layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' +
       dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +

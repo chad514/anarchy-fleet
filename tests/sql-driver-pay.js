@@ -1,4 +1,4 @@
-// SQL / RLS tests for driver pay (fleet_31). Line-haul is lane rate × m³ only; FSC stays hidden from drivers.
+// SQL / RLS tests for driver pay (fleet_31 + fleet_32). Cube is lane rate × m³; pay base also adds hourly, wait and chain-ups when present. FSC stays hidden from drivers.
 // Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-driver-pay.js
 const { Client } = require('pg');
 const url = process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp';
@@ -28,6 +28,7 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
 
   const kelt = await as(driver, () => q("select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6', null, 28) as j"));
   ok(kelt.rows[0].j.matched === true && Number(kelt.rows[0].j.rate_m3) === 24 && Number(kelt.rows[0].j.line_haul) === 672, 'preview: Kelt alias × 28 m³ at $24 = $672 line-haul');
+  ok(Number(kelt.rows[0].j.pay_base) === 672 && kelt.rows[0].j.hourly == null, 'preview: cube-only pay_base equals line-haul $672');
   ok(!('fsc' in kelt.rows[0].j) && !('fsc_type' in kelt.rows[0].j) && !('fsc_value' in kelt.rows[0].j) && !('total' in kelt.rows[0].j), 'preview_line_haul returns no FSC or ticket total');
 
   const white = await as(driver, () => q("select public.preview_line_haul('Whitecap Resources Inc','Aquaterra','5-9-64-4W6', 8, 20) as j"));
@@ -37,8 +38,8 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(miss.rows[0].j.matched === false, 'preview: unmatched customer is not priced (no default rate)');
 
   const cols = (await q("select attname from pg_attribute where attrelid='public.driver_line_haul_lanes'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
-  ok(!cols.some(c => /fsc|hour|notes|source|confidence/i.test(c)), 'driver_line_haul_lanes view has no FSC, hourly, notes or source columns: ' + cols.join(', '));
-  ok(['id', 'customer', 'from_location', 'to_location', 'rate_m3'].every(c => cols.includes(c)), 'sanitized lane view has the fields the matcher needs');
+  ok(!cols.some(c => /fsc|notes|source|confidence/i.test(c)), 'driver_line_haul_lanes view has no FSC, notes or source columns: ' + cols.join(', '));
+  ok(['id', 'customer', 'from_location', 'to_location', 'rate_m3', 'rate_hour'].every(c => cols.includes(c)), 'sanitized lane view has the fields the matcher needs, including lane hourly');
 
   const lanes = await as(driver, () => q('select * from public.driver_line_haul_lanes where not deleted'));
   ok(lanes.rowCount === 2 && lanes.rows.every(r => r.rate_m3 != null && r.fsc_type === undefined && r.fsc_value === undefined), 'driver can read sanitized lane $/m³, and those rows have no FSC fields');
@@ -48,6 +49,11 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(cards.rowCount === 0, 'driver cannot read customer_rates');
   const snaps = await as(driver, () => q('select * from public.load_ticket_rates'));
   ok(snaps.rowCount === 0, 'driver cannot read load_ticket_rates');
+
+  const extraCols = (await q("select attname from pg_attribute where attrelid='public.driver_customer_pay_rates'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
+  ok(!extraCols.some(c => /fsc|rate_m3|other_charge|notes|source|confidence/i.test(c)), 'driver_customer_pay_rates has no FSC, m³, other charges, notes or source: ' + extraCols.join(', '));
+  ok(['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge'].every(c => extraCols.includes(c)), 'sanitized extras view has hourly, wait and chain-up fields');
+
 
   ok(await fails(admin, "insert into public.driver_pay_settings (driver_id, pay_percent) values ($1, 30)", [driver]) === false, 'admin can set a driver pay %');
   const own = await as(driver, () => q('select pay_percent from public.driver_pay_settings where driver_id=$1', [driver]));
@@ -72,9 +78,27 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(sam, () => q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, customer, from_location, to_location, volume_m3) values ($1, (timezone('America/Edmonton', now()))::date, 'S-99', 'Kelt', '11-31-073-08W6', '01-14-072-08W6', 28)", [sam]));
 
   const mine = await as(driver, () => q('select * from public.my_ticket_pay(null, null)'));
-  ok(mine.rowCount === 1 && mine.rows[0].ticket_number === 'K-28' && Number(mine.rows[0].line_haul) === 672 && Number(mine.rows[0].pay_percent) === 30 && Number(mine.rows[0].driver_pay) === 201.6, 'my_ticket_pay: driver sees only their Kelt ticket, $672 line-haul, 30% = $201.60');
+  ok(mine.rowCount === 1 && mine.rows[0].ticket_number === 'K-28' && Number(mine.rows[0].line_haul) === 672 && Number(mine.rows[0].pay_base) === 672 && Number(mine.rows[0].pay_percent) === 30 && Number(mine.rows[0].driver_pay) === 201.6, 'my_ticket_pay: driver sees only their Kelt ticket, $672 cube / pay base, 30% = $201.60');
   const mineKeys = Object.keys(mine.rows[0]);
-  ok(!mineKeys.some(k => /fsc|total|cost/i.test(k)), 'my_ticket_pay columns have no FSC, total or cost: ' + mineKeys.join(', '));
+  ok(!mineKeys.some(k => /fsc|cost/i.test(k)) && !mineKeys.includes('total'), 'my_ticket_pay columns have no FSC, ticket total or cost: ' + mineKeys.join(', '));
+
+  // Kelt card from the existing office fixtures: $215/h, $150 wait, $100 chain-up
+  await as(admin, () => q("insert into public.customer_rates (customer, basis, rate_hour, rate_wait, chainup_charge, fsc_type, fsc_value) values ('Kelt Exploration Ltd','both',215,150,100,'percent',10)"));
+  const extras = await as(driver, () => q("select * from public.driver_customer_pay_rates where not is_default"));
+  ok(extras.rowCount === 1 && Number(extras.rows[0].rate_hour) === 215 && Number(extras.rows[0].rate_wait) === 150 && Number(extras.rows[0].chainup_charge) === 100 && extras.rows[0].fsc_type === undefined && extras.rows[0].rate_m3 === undefined, 'driver can read sanitized hourly / wait / chain-up, with no FSC or m³');
+  const cardsAfter = await as(driver, () => q('select * from public.customer_rates'));
+  ok(cardsAfter.rowCount === 0, 'driver still cannot read customer_rates after the extras view exists');
+
+  const mixedPrev = await as(driver, () => q("select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6', null, 28, 2, 1, 2) as j"));
+  const mj = mixedPrev.rows[0].j;
+  ok(mj.matched && Number(mj.line_haul) === 672 && Number(mj.hourly) === 430 && Number(mj.wait) === 150 && Number(mj.chain) === 200 && Number(mj.pay_base) === 1452 && !('fsc' in mj), 'preview mixed: 28 m³ × $24 + 2 h × $215 + 1 h wait × $150 + 2 × $100 = $1,452 pay base, no FSC');
+
+  await as(driver, () => q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups) values ($1, (timezone('America/Edmonton', now()))::date, 'K-MIX', 'Kelt', '11-31-073-08W6', '01-14-072-08W6', 28, 2, 1, 2)", [driver]));
+  const mine2 = await as(driver, () => q('select * from public.my_ticket_pay(null, null) order by ticket_number'));
+  const k28 = mine2.rows.find(r => r.ticket_number === 'K-28');
+  const kmix = mine2.rows.find(r => r.ticket_number === 'K-MIX');
+  ok(k28 && Number(k28.line_haul) === 672 && Number(k28.pay_base) === 672 && k28.hourly == null && Number(k28.driver_pay) === 201.6, 'my_ticket_pay: cube-only K-28 is still $672 / $201.60 when hours, wait and chain-ups are missing');
+  ok(kmix && Number(kmix.line_haul) === 672 && Number(kmix.hourly) === 430 && Number(kmix.wait) === 150 && Number(kmix.chain) === 200 && Number(kmix.pay_base) === 1452 && Number(kmix.driver_pay) === 435.6, 'my_ticket_pay mixed: $1,452 pay base, 30% = $435.60');
 
   const peek = await fails(driver, 'select * from public.my_ticket_pay(null, $1)', [sam]);
   ok(peek === '42501', 'driver cannot request another driver\'s statement via my_ticket_pay');

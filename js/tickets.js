@@ -806,12 +806,12 @@
     document.addEventListener('input', function (e) {
       var t = e.target;
       if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
-      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles'].indexOf(t.name) >= 0) paintDriverPay();
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups'].indexOf(t.name) >= 0) paintDriverPay();
     });
     document.addEventListener('change', function (e) {
       var t = e.target;
       if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
-      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles'].indexOf(t.name) >= 0) paintDriverPay();
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups'].indexOf(t.name) >= 0) paintDriverPay();
     });
     C.forms.lt = function (f, d) {
       var A = admin(), uid = me().id, id = f.dataset.id || null, old = id ? S().get('load_tickets', id) : null, again = d.again === '1';
@@ -1721,6 +1721,22 @@
       var row = paySetting(uid);
       return row && row.pay_percent != null && row.pay_percent !== '' ? +row.pay_percent : null;
     }
+    function payCardRows() {
+      var raw = S().list('customer_rates') || [];
+      if (raw.length) return raw;
+      return S().list('driver_customer_pay_rates') || [];
+    }
+    function payCard(customer) {
+      var key = rateCustKey(customer), rows = payCardRows();
+      return (key && rows.filter(function (r) { return !r.deleted && !r.is_default && rateCustKey(r.customer) === key; })[0])
+        || rows.filter(function (r) { return !r.deleted && r.is_default; })[0]
+        || null;
+    }
+    function qtyOf(v) {
+      if (v == null || v === '') return null;
+      var n = +v;
+      return (n > 0) ? n : null;
+    }
     function lineHaulFor(t) {
       if (!t) return null;
       var lane = matchLane(t);
@@ -1729,18 +1745,72 @@
       if (vol == null || !(vol > 0)) return null;
       return { rate: +lane.rate_m3, volume: vol, amount: r2(+lane.rate_m3 * vol), lane: lane };
     }
-    function payFor(t, uid) {
+    // Cube tickets: pay base = lane × m³ + hourly + wait + chain-ups present on the ticket.
+    // Hourly: lane rate_hour if set, else the customer / default card. Wait and chain-up stay on the card.
+    // Never a default m³ rate. FSC is not used.
+    function payBaseFor(t) {
       var lh = lineHaulFor(t);
+      if (!lh) return null;
+      var lane = lh.lane, card = payCard(t && t.customer), parts = {
+        cube: { qty: lh.volume, rate: lh.rate, amount: lh.amount }
+      };
+      var hourRate = (lane && lane.rate_hour != null && lane.rate_hour !== '') ? +lane.rate_hour
+        : (card && card.rate_hour != null && card.rate_hour !== '' ? +card.rate_hour : null);
+      var hours = qtyOf(t.hours);
+      if (hourRate != null && hours != null) parts.hourly = { qty: hours, rate: hourRate, amount: r2(hourRate * hours) };
+      var waitRate = card && card.rate_wait != null && card.rate_wait !== '' ? +card.rate_wait : null;
+      var waitHrs = qtyOf(t.wait_hours);
+      if (waitRate != null && waitHrs != null) parts.wait = { qty: waitHrs, rate: waitRate, amount: r2(waitRate * waitHrs) };
+      var chainRate = card && card.chainup_charge != null && card.chainup_charge !== '' ? +card.chainup_charge : null;
+      var chains = qtyOf(t.chain_ups);
+      if (chainRate != null && chains != null) parts.chain = { qty: chains, rate: chainRate, amount: r2(chainRate * chains) };
+      var base = r2((parts.cube.amount || 0) + (parts.hourly ? parts.hourly.amount : 0) + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
+      return { lineHaul: lh, parts: parts, base: base, lane: lane, card: card };
+    }
+    function payFor(t, uid) {
+      var base = payBaseFor(t);
       var pct = payPercent(uid || (t && t.driver_id));
-      if (!lh) return { matched: false, lineHaul: null, percent: pct, pay: null, truck: null };
-      var pay = pct == null ? null : r2(lh.amount * pct / 100);
-      return { matched: true, lineHaul: lh, percent: pct, pay: pay, truck: pay == null ? null : r2(lh.amount - pay) };
+      if (!base) return { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
+      var pay = pct == null ? null : r2(base.base * pct / 100);
+      return { matched: true, lineHaul: base.lineHaul, parts: base.parts, base: base.base, percent: pct, pay: pay, truck: pay == null ? null : r2(base.base - pay) };
+    }
+    function payPartLine(label, qty, unit, rate, amount, id) {
+      var right = unit === 'chain'
+        ? (n2(qty) + ' × ' + money(rate) + ' = ' + money(amount))
+        : (unit === 'h'
+          ? (n2(qty) + ' h × ' + money(rate) + '/h = ' + money(amount))
+          : (n2(qty) + ' m³ × ' + money(rate) + '/m³ = ' + money(amount)));
+      return '<div' + (id ? ' id="' + id + '"' : '') + '><span>' + esc(label) + '</span><b>' + right + '</b></div>';
+    }
+    function payBreakdownHtml(info, ids) {
+      ids = ids || {};
+      if (!info || !info.matched) return '';
+      var p = info.parts, rows = '';
+      if (p.cube) rows += payPartLine('Cube', p.cube.qty, 'm³', p.cube.rate, p.cube.amount, ids.cube);
+      if (p.hourly) rows += payPartLine('Hourly', p.hourly.qty, 'h', p.hourly.rate, p.hourly.amount, ids.hourly);
+      if (p.wait) rows += payPartLine('Wait', p.wait.qty, 'h', p.wait.rate, p.wait.amount, ids.wait);
+      if (p.chain) rows += payPartLine('Chain-ups', p.chain.qty, 'chain', p.chain.rate, p.chain.amount, ids.chain);
+      rows += '<div class="lt-pay-total"' + (ids.total ? ' id="' + ids.total + '"' : '') + '><span>Total</span><b>' + money(info.base) + '</b></div>';
+      var pctLbl = info.percent == null ? 'not set' : (r2(info.percent) + '%');
+      rows += '<div' + (ids.pay ? ' id="' + ids.pay + '"' : '') + '><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div>';
+      if (info.truck != null) rows += '<div><span>Truck share</span><b>' + money(info.truck) + '</b></div>';
+      return '<div class="lt-pay-rows">' + rows + '</div>';
+    }
+    function payStatementLines(info) {
+      var p = info.parts, bits = [];
+      if (p.cube) bits.push('<span>Cube ' + n2(p.cube.qty) + ' m³ × ' + money(p.cube.rate) + '/m³ = <b>' + money(p.cube.amount) + '</b></span>');
+      if (p.hourly) bits.push('<span>Hourly ' + n2(p.hourly.qty) + ' h × ' + money(p.hourly.rate) + '/h = <b>' + money(p.hourly.amount) + '</b></span>');
+      if (p.wait) bits.push('<span>Wait ' + n2(p.wait.qty) + ' h × ' + money(p.wait.rate) + '/h = <b>' + money(p.wait.amount) + '</b></span>');
+      if (p.chain) bits.push('<span>Chain-ups ' + n2(p.chain.qty) + ' × ' + money(p.chain.rate) + ' = <b>' + money(p.chain.amount) + '</b></span>');
+      bits.push('<span>Total <b>' + money(info.base) + '</b></span>');
+      bits.push('<span>My pay' + (info.percent != null ? ' (' + r2(info.percent) + '%)' : '') + ' <b>' + (info.pay != null ? money(info.pay) : '—') + '</b></span>');
+      return bits.join('');
     }
     function ticketFromForm() {
       var f = document.getElementById('lt-form');
       if (!f || !f.elements) return null;
       var el = function (n) { return f.elements[n] ? f.elements[n].value : ''; };
-      return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), driver_id: el('driver_id') || (me() && me().id) };
+      return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), hours: el('hours'), wait_hours: el('wait_hours'), chain_ups: el('chain_ups'), driver_id: el('driver_id') || (me() && me().id) };
     }
     function driverPayHtml(t) {
       var info = payFor(t || {}, (t && t.driver_id) || (me() && me().id));
@@ -1749,16 +1819,10 @@
       var body;
       if (!info.matched) {
         body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>' +
-          '<p class="muted">No matching lane rate for this customer, lane and volume. Line-haul is rate × m³ only — a default rate is never used. Fuel surcharge is not included.</p>';
+          '<p class="muted">No matching lane rate for this customer, lane and volume. Cube is the lane rate × m³ — a default rate is never used.</p>';
       } else {
-        var lh = info.lineHaul;
-        body = '<div class="lt-pay-rows">' +
-          '<div><span>Lane rate</span><b>' + money(lh.rate) + '/m³</b></div>' +
-          '<div><span>Line-haul</span><b id="lt-pay-linehaul">' + n2(lh.volume) + ' m³ × ' + money(lh.rate) + ' = ' + money(lh.amount) + '</b></div>' +
-          '<div><span>My pay (' + esc(pctLbl) + ')</span><b id="lt-pay-mine">' + (info.pay == null ? '—' : money(info.pay)) + '</b></div>' +
-          (info.truck != null ? '<div><span>Truck share</span><b>' + money(info.truck) + '</b></div>' : '') +
-          '</div>' +
-          '<p class="muted">Example data — figures use the saved pay %. Fuel surcharge is not included and is not shown.</p>';
+        body = payBreakdownHtml(info, { cube: 'lt-pay-linehaul', hourly: 'lt-pay-hourly', wait: 'lt-pay-wait', chain: 'lt-pay-chain', total: 'lt-pay-total', pay: 'lt-pay-mine' }) +
+          '<p class="muted">Example data — figures use the saved pay %.</p>';
       }
       if (pct == null) body += '<p class="muted">Set your pay % on Home or My pay. You can change it whenever.</p>';
       return body;
@@ -1787,7 +1851,7 @@
       var own = me() && me().id === uid;
       var label = own ? 'My pay %' : 'Driver pay %';
       return '<form data-form="driver-pay-pct" data-driver="' + uid + '" class="lt-pay-edit" id="lt-pay-pct-edit">' +
-        '<label>' + esc(label) + ' <span class="hint">Share of line-haul (lane rate × m³). Fuel surcharge is not included. You can change this whenever.</span>' +
+        '<label>' + esc(label) + ' <span class="hint">Share of cube + hourly + wait + chain-ups (when those are on the ticket). You can change this whenever.</span>' +
         '<input type="number" name="pay_percent" id="lt-pay-pct-input" min="0" max="100" step="0.01" inputmode="decimal" value="' + (p == null ? '' : p) + '" required></label>' +
         '<div class="actions"><button class="btn" id="lt-pay-pct-save">Save pay %</button></div></form>';
     }
@@ -1805,12 +1869,30 @@
       ym = ym || month0();
       var list = all().filter(function (t) { return t.driver_id === uid && String(t.ticket_date).slice(0, 7) === ym; });
       var rows = list.map(function (t) { return { t: t, info: payFor(t, uid) }; });
-      var line = 0, pay = 0, m3 = 0, n = list.length;
+      var line = 0, pay = 0, m3 = 0, n = list.length, cube = 0, hourly = 0, wait = 0, chain = 0;
       rows.forEach(function (r) {
         m3 += +r.t.volume_m3 || 0;
-        if (r.info.matched) { line += r.info.lineHaul.amount; if (r.info.pay != null) pay += r.info.pay; }
+        if (r.info.matched) {
+          line += r.info.base;
+          cube += r.info.parts.cube ? r.info.parts.cube.amount : 0;
+          hourly += r.info.parts.hourly ? r.info.parts.hourly.amount : 0;
+          wait += r.info.parts.wait ? r.info.parts.wait.amount : 0;
+          chain += r.info.parts.chain ? r.info.parts.chain.amount : 0;
+          if (r.info.pay != null) pay += r.info.pay;
+        }
       });
-      return { ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), pay: r2(pay), truck: r2(line - pay) };
+      return { ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay) };
+    }
+    function payMonthBreakdown(s) {
+      if (!s || !s.line) return '';
+      var rows = '';
+      if (s.cube) rows += '<div><span>Cube</span><b id="lt-pay-home-cube">' + money(s.cube) + '</b></div>';
+      if (s.hourly) rows += '<div><span>Hourly</span><b id="lt-pay-home-hourly">' + money(s.hourly) + '</b></div>';
+      if (s.wait) rows += '<div><span>Wait</span><b id="lt-pay-home-wait">' + money(s.wait) + '</b></div>';
+      if (s.chain) rows += '<div><span>Chain-ups</span><b id="lt-pay-home-chain">' + money(s.chain) + '</b></div>';
+      rows += '<div class="lt-pay-total"><span>Total</span><b id="lt-pay-home-total">' + money(s.line) + '</b></div>';
+      rows += '<div><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div>';
+      return '<div class="lt-pay-rows" id="lt-pay-month-breakdown">' + rows + '</div>';
     }
     function payPie(driverAmt, truckAmt) {
       var d = Math.max(0, +driverAmt || 0), t = Math.max(0, +truckAmt || 0), tot = d + t;
@@ -1842,8 +1924,8 @@
         tiles: [
           { id: 'tile-pay-loads', ic: 'fileText', cls: 's-loads', val: s.n, title: 'Loads this month', sub: monthLabel(s.ym), href: href },
           { id: 'tile-pay-m3', ic: 'fileText', cls: 's-units', val: n2(s.m3) || '0', title: 'm³ this month', sub: 'Volume on your tickets', href: href },
-          { id: 'tile-pay-linehaul', ic: 'fileText', cls: 's-loads', val: s.line ? money(s.line) : '—', title: 'Line-haul revenue', sub: 'Lane rate × m³ (no FSC)', href: href },
-          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: (s.line && s.percent != null) ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of line-haul'), href: href },
+          { id: 'tile-pay-linehaul', ic: 'fileText', cls: 's-loads', val: s.line ? money(s.line) : '—', title: 'Pay base', sub: 'Cube + hourly + wait + chain-ups', href: href },
+          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: (s.line && s.percent != null) ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of pay base'), href: href },
           { id: 'tile-pay-pct', ic: 'settings', cls: 's-window2', val: pctLbl, title: 'My %', sub: 'Change this whenever', href: href }
         ]
       };
@@ -1870,16 +1952,20 @@
           var t = r.t, info = r.info;
           var lane = (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '';
           var amt = info.matched
-            ? ('<div class="lt-pay-item-amt"><span>' + n2(info.lineHaul.volume) + ' m³ × ' + money(info.lineHaul.rate) + '/m³ = <b>' + money(info.lineHaul.amount) + '</b></span>' +
-               '<span>Pay' + (info.percent != null ? ' (' + r2(info.percent) + '%)' : '') + ' <b>' + (info.pay != null ? money(info.pay) : '—') + '</b></span></div>')
+            ? ('<div class="lt-pay-item-amt">' + payStatementLines(info) + '</div>')
             : '<div class="lt-pay-item-amt"><span class="lt-pay-status">no rate</span></div>';
           return '<li class="lt-pay-item"><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_number || 'Ticket') + '</b> · ' + esc(t.ticket_date || '') + '</a>' +
             '<div class="muted">' + esc(t.customer || '') + (lane ? ' · ' + lane : '') + '</div>' + amt + '</li>';
         }).join('') || '<li class="muted">No tickets this month.</li>') +
         '</ul></div>';
-      var totals = '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div><div><span>Line-haul</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
+      var totals = '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
+        (s.cube ? '<div><span>Cube</span><b>' + money(s.cube) + '</b></div>' : '') +
+        (s.hourly ? '<div><span>Hourly</span><b>' + money(s.hourly) + '</b></div>' : '') +
+        (s.wait ? '<div><span>Wait</span><b>' + money(s.wait) + '</b></div>' : '') +
+        (s.chain ? '<div><span>Chain-ups</span><b>' + money(s.chain) + '</b></div>' : '') +
+        '<div><span>Total</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
-        '<p class="page-lead">Monthly statement. The current month resets on the 1st (America/Edmonton). Line-haul is the matching lane rate × m³. Fuel surcharge is not included. Example data — figures use the saved pay %.</p>' +
+        '<p class="page-lead">Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket. Example data — figures use the saved pay %.</p>' +
         '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
         payPctEditor(uid) + totals + (s.line ? payPie(s.pay, s.truck) : '') + table);
     }
@@ -1892,7 +1978,7 @@
         var pct = s.percent == null ? '—' : (r2(s.percent) + '%');
         return '<tr><td>' + esc(u.name || u.email || '') + '</td><td>' + esc(u.role) + '</td><td>' + pct + '</td><td>' + s.n + '</td><td>' + (s.line ? money(s.line) : '—') + '</td><td>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
       }).join('');
-      C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of their own line-haul (lane rate × m³) for ' + esc(monthLabel(ym)) + '. Fuel surcharge is not included. Drivers can also set their own %.</p>' +
+      C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of cube + hourly + wait + chain-ups on their tickets for ' + esc(monthLabel(ym)) + '. Drivers can also set their own %.</p>' +
         '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay %</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +
         (rows || '<tr><td colspan="7" class="muted">No users.</td></tr>') + '</tbody></table></div>');
     }
@@ -1920,6 +2006,6 @@
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

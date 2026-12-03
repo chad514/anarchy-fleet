@@ -107,6 +107,7 @@ const V40_STORES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'm
       expected: (window.FleetSync && FleetSync.IDB_VERSION) || null,
       hasPay: names.indexOf('driver_pay_settings') >= 0,
       hasLanes: names.indexOf('driver_line_haul_lanes') >= 0,
+      hasExtras: names.indexOf('driver_customer_pay_rates') >= 0,
       hasOutboxStore: names.indexOf('outbox') >= 0,
       unitNotes: u && u.notes,
       unitNumber: u && u.unit_number,
@@ -117,8 +118,8 @@ const V40_STORES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'm
       body: document.body.innerText
     };
   }, { unitId: unit.id, ticketId: pendingTicketId });
-  ok(afterInit.version === afterInit.expected && afterInit.expected >= 12, 'upgrade bumped IndexedDB to ' + afterInit.version + ' (IDB_VERSION ' + afterInit.expected + ')');
-  ok(afterInit.hasPay && afterInit.hasLanes, 'upgrade created driver_pay_settings and driver_line_haul_lanes without wiping the DB');
+  ok(afterInit.version === afterInit.expected && afterInit.expected >= 13, 'upgrade bumped IndexedDB to ' + afterInit.version + ' (IDB_VERSION ' + afterInit.expected + ')');
+  ok(afterInit.hasPay && afterInit.hasLanes && afterInit.hasExtras, 'upgrade created driver_pay_settings, driver_line_haul_lanes and driver_customer_pay_rates without wiping the DB');
   ok(afterInit.unitNumber === '03' && afterInit.unitNotes === pendingNotes, 'existing unit data survived the upgrade: ' + JSON.stringify({ n: afterInit.unitNumber, notes: afterInit.unitNotes }));
   ok(afterInit.ticketNotes === pendingTicketNotes, 'pending outbox ticket data survived the upgrade');
   ok(afterInit.outbox.indexOf('tickets:' + pendingTicketId) >= 0, 'pending outbox row survived the upgrade');
