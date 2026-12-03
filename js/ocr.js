@@ -127,6 +127,221 @@
     [/emulsion/i, 'Emulsion'], [/drilling\s+(?:fluid|mud)|\bmud\b/i, 'Drilling fluid / mud'], [/sludge/i, 'Sludge'], [/rinse/i, 'Rinse water'], [/salt\s*water/i, 'Salt water'], [/brine/i, 'Brine'], [/slop/i, 'Slop oil']
   ];
 
+  // ---------- Nordic Energy combination waybill / bill of lading ----------
+  function isWaybill(text) {
+    var t = String(text || '');
+    // Header words are often mangled (NORDIC ENERGY → "MIN EVEREY CANADA CORE", BILL OF LADING missing).
+    var header = /combination\s+waybill|bill\s*of\s*lading|nordic\s+energy|\bwaybill\b/i.test(t)
+      || /evere?y\s+canada\s+cor|energy\s+canada\s+cor/i.test(t);
+    var party = /received\s*from|delivered\s*to/i.test(t);
+    var marks = [/total\s*hrs/i, /non\s*-?\s*regu[li1]at/i, /trailer\s*no\.?/i, /24\s*HR\s+CONTACT/i, /7210\s*71/i, /canary\s*-?\s*compressor/i, /afe\s*stamp/i]
+      .filter(function (re) { return re.test(t); }).length;
+    if (header && (party || marks >= 2)) return true;
+    if (party && marks >= 3) return true;
+    return false;
+  }
+  function uniqueKnown(raw, known) {
+    var k = nameKey(raw); if (!k || !known || !known.length) return null;
+    var i, kk, exact = [], pref = [];
+    for (i = 0; i < known.length; i++) {
+      kk = nameKey(known[i]); if (!kk) continue;
+      if (kk === k) exact.push(known[i]);
+      else if (kk.indexOf(k + ' ') === 0) pref.push(known[i]);
+    }
+    if (exact.length === 1) return { value: exact[0], how: 'exact' };
+    if (!exact.length && pref.length === 1) return { value: pref[0], how: 'contains' };
+    return null;
+  }
+  function waybillUnit(raw) {
+    var s = String(raw || '').toUpperCase().replace(/[^A-Z0-9\-]/g, '');
+    if (!s) return null;
+    var m = /^([A-Z]{1,3}-?\d{2,4}|\d{2,4})$/.exec(s);
+    return m ? m[1] : null;
+  }
+  function parseWaybill(lines, text, ctx) {
+    if (!isWaybill(text)) return null;
+    ctx = ctx || {};
+    var out = {}, today = ctx.today, known = ctx.customers || [], joined = text;
+    function put(k, v) { if (v && v.value != null && v.value !== '' && !out[k]) out[k] = v; }
+
+    // Ticket # is printed at the top right, usually with no "Ticket #" label.
+    (function () {
+      var top = lines.slice(0, 10).map(function (L) { return L.text; }).join(' ');
+      var skip = /physical\s+address|mailing\s+address|dispatch|office|county|grande\s+prairie|#\s*\d{2,3}\s*-/i;
+      var nums = [], i, L, m, re = /\b(\d{5,6})\b/g;
+      for (i = 0; i < Math.min(lines.length, 10); i++) {
+        L = lines[i];
+        if (skip.test(L.text) && !/waybill|bill of lading|nordic/i.test(L.text)) continue;
+        re.lastIndex = 0;
+        while ((m = re.exec(L.text))) {
+          if (/^(20\d{2,3})$/.test(m[1])) continue; // 2026, or OCR '20726' for the year
+          if (/^7210/.test(m[1])) continue; // street number in the Nordic address
+          nums.push(m[1]);
+        }
+      }
+      if (nums.length === 1) put('ticket_number', { value: nums[0] });
+      else if (nums.length) {
+        var six = nums.filter(function (n) { return n.length === 6 && !/^7210/.test(n) && !/^20\d{2,3}$/.test(n); });
+        var uniq6 = six.filter(function (n, i, a) { return a.indexOf(n) === i; });
+        if (uniq6.length === 1) { put('ticket_number', { value: uniq6[0] }); return; }
+        // Prefer a number on a short line or next to WAYBILL.
+        var best = null;
+        for (i = 0; i < Math.min(lines.length, 10); i++) {
+          if (/waybill|bill of lading/i.test(lines[i].text) || (lines[i].text.replace(/\s/g, '').length <= 8 && /\b\d{5,6}\b/.test(lines[i].text))) {
+            m = lines[i].text.match(/\b(\d{5,6})\b/);
+            if (m && !/^7210/.test(m[1]) && !/^20\d{2,3}$/.test(m[1])) { best = m[1]; break; }
+          }
+        }
+        if (best) put('ticket_number', { value: best });
+      }
+    })();
+
+    // Date, often "Nov 8" plus a boxed year "20 26".
+    (function () {
+      var d = parseDate(joined, today);
+      if (d) { put('ticket_date', d); return; }
+      var m = /\bDate\b[\s.:]*([A-Za-z]{3,9})[\s.,]+(\d{1,2})\b[\s\S]{0,48}?(?:20\s*)?(\d{2})\b/i.exec(joined);
+      if (m) {
+        var mo = MON[m[1].slice(0, 4).toLowerCase()] || MON[m[1].slice(0, 3).toLowerCase()];
+        var y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+        if (mo && validDate(y, mo, +m[2])) put('ticket_date', { value: iso(y, mo, +m[2]) });
+      }
+    })();
+
+    // Truck No. / Trailer No.
+    (function () {
+      var mt = /Truck\s*No\.?\s*[:.\s]*([A-Za-z]{0,3}\s*-?\s*\d{2,4})/i.exec(joined);
+      var u = mt && waybillUnit(mt[1]);
+      if (u) put('truck', { value: u });
+      var mr = /Trailer\s*No\.?\s*[:.\s]*([A-Za-z]{0,3}\s*-?\s*\d{2,4})/i.exec(joined);
+      u = mr && waybillUnit(mr[1]);
+      if (u) put('trailer', { value: u });
+    })();
+
+    // Driver name (admin can map this to the driver picker).
+    (function () {
+      var m = /\bDriver\b[:.\s]*([A-Za-z][A-Za-z'\-]+(?:\s+[A-Za-z][A-Za-z'\-]+)?)/i.exec(joined);
+      if (!m) return;
+      var name = m[1].replace(/\s+/g, ' ').trim();
+      if (name.length < 3 || /^(contact|received|truck|trailer|date|product|district)\b/i.test(name)) return;
+      var people = ctx.drivers || [], hit = uniqueKnown(name, people.map(function (p) { return p.name || p; }));
+      put('driver', hit ? { value: hit.value, note: hit.how === 'exact' ? '' : 'matched to a driver on file' } : { value: name, flag: 'check', note: 'driver name from the ticket' });
+    })();
+
+    // Customer = Received From (not Delivered To). A loose "FROM" is only kept when it uniquely matches a known customer.
+    (function () {
+      var m = /RECEIVED\s*FROM\b[:.\s]*([A-Za-z][A-Za-z0-9 .&'\/-]{0,50})/i.exec(joined);
+      var loose = false;
+      if (!m) { m = /\bFROM\b[:.\s]*([A-Za-z][A-Za-z0-9 .&'\/-]{0,50})/i.exec(joined); loose = !!m; }
+      if (!m) return;
+      var raw = m[1].replace(/\b(LSD|Contact|AFE|PRODUCT|UN)\b[\s\S]*/i, '').replace(/[\s,;:.\-]+$/, '').trim();
+      if (raw.length < 2 || raw.length > 60 || !/[A-Za-z]{2}/.test(raw)) return;
+      var nm = uniqueKnown(raw, known) || (!loose && nearest(raw, known));
+      if (nm) put('customer', { value: nm.value, raw: raw, note: nm.how === 'exact' ? '' : 'matched to a customer you already use' });
+      else if (!loose) put('customer', { value: raw, flag: 'check', note: 'new customer name' });
+    })();
+
+    // From LSD is in the Received From / LSD box; To LSD is written by the Delivered To / Signature box.
+    (function () {
+      var all = [], i, found, nearFrom = [], nearTo = [];
+      lines.forEach(function (L, li) {
+        lsdsIn(L.text).forEach(function (x) {
+          all.push({ lsd: x, line: L.text, i: li });
+        });
+      });
+      // Also try a looser LSD (missing spaces or lowercase w already handled).
+      if (!all.length) {
+        var loose = /(?:\bLSD\b[:.\s]*)?(\d{1,2})\s*[-–]\s*(\d{1,2})\s*[-–]\s*(\d{2,3})\s*[-–]\s*(\d{1,2})\s*W\s*([1-6])\b/ig, mm;
+        while ((mm = loose.exec(digitsFix(joined)))) {
+          all.push({ lsd: mm[1].padStart(2, '0') + '-' + mm[2].padStart(2, '0') + '-' + mm[3].padStart(3, '0') + '-' + mm[4].padStart(2, '0') + 'W' + mm[5], line: mm[0], i: -1 });
+        }
+      }
+      all.forEach(function (x) {
+        var around = x.line, prev = x.i > 0 ? lines[x.i - 1].text : '', next = x.i >= 0 && x.i + 1 < lines.length ? lines[x.i + 1].text : '';
+        var blk = (prev + ' ' + around + ' ' + next);
+        if (/\bLSD\b|received\s*from/i.test(blk) && !/delivered\s*to|signature/i.test(blk)) nearFrom.push(x);
+        else if (/delivered\s*to|signature/i.test(blk)) nearTo.push(x);
+      });
+      if (nearFrom[0]) put('from_location', { value: nearFrom[0].lsd });
+      if (nearTo[0] && (!nearFrom[0] || nearTo[0].lsd !== nearFrom[0].lsd)) put('to_location', { value: nearTo[0].lsd });
+      if (!out.from_location && all[0]) put('from_location', { value: all[0].lsd, flag: 'check', note: 'LSD found on the waybill' });
+      if (!out.to_location && all[1] && all[1].lsd !== (out.from_location && out.from_location.value)) put('to_location', { value: all[1].lsd, flag: 'check', note: 'LSD found on the waybill' });
+    })();
+
+    // Product: prefer the handwritten commodity on the checked Non Regulated row; do not invent "Produced water".
+    (function () {
+      var line = '', i, L;
+      for (i = 0; i < lines.length; i++) {
+        L = lines[i].text;
+        if (/non\s*-?\s*regu[li1]at/i.test(L)) { line = L; break; }
+      }
+      if (line) {
+        var hand = line.replace(/.*non\s*-?\s*regu[li1]ated\s*product\s*[-:]?\s*/i, '').replace(/\s+\d+(?:\.\d+)?\s*$/, '').replace(/qty\.?\s*m.*/i, '').trim();
+        if (/non\s*b\.?\s*w\.?\s*water/i.test(line) || /non\s*b\.?\s*w\.?\s*water/i.test(hand)) {
+          put('product', { value: 'non BW water', flag: 'check', note: 'handwritten commodity on the checked row' });
+        } else if (hand && /water/i.test(hand) && hand.length >= 4 && hand.length <= 40 && !/class|shipping|properly|dangerous/i.test(hand)) {
+          put('product', { value: hand, flag: 'check', note: 'handwritten commodity on the checked row' });
+        }
+      }
+    })();
+
+    // Qty m³, often at the end of the Non Regulated Product row.
+    (function () {
+      var i, L, m, n;
+      for (i = 0; i < lines.length; i++) {
+        L = lines[i].text;
+        if (/non\s*-?\s*regu[li1]at|qty\.?\s*m/i.test(L)) {
+          m = L.match(/(\d+(?:\.\d+)?)\s*[\]\)]?\s*$/);
+          if (!m) m = L.match(/(\d+(?:\.\d+)?)\s*(?:m\s*[3³])?\s*$/i);
+          // "yor Py Wate 2 28" — take the last number in range
+          if (!m) {
+            var alln = L.match(/\d+(?:\.\d+)?/g) || [];
+            if (alln.length) m = [null, alln[alln.length - 1]];
+          }
+          if (m) { n = +m[1]; if (n >= 0.01 && n <= 1000 && n !== 3 && n !== 6.1) { put('volume_m3', { value: n }); return; } }
+        }
+      }
+    })();
+
+    // Wait time / chain-ups: only a labeled billing field. Never the Hazards checklist "Chains" box.
+    (function () {
+      var m = /WAIT(?:ING)?(?:\s*(?:TIME|HRS?|HOURS?))\b[:.\s]*(\d+(?:\.\d+)?)(\s*min)?/i.exec(joined);
+      if (!m) return;
+      var n = +m[1];
+      if (m[2]) n = Math.round(n / 60 * 100) / 100;
+      if (n >= 0 && n <= 48) put('wait_hours', { value: n, flag: 'check', note: 'wait time from the ticket' });
+    })();
+    (function () {
+      // Require "chain-up(s)" — not the Hazards checklist label "Chains".
+      var i, L, m, n;
+      for (i = 0; i < lines.length; i++) {
+        L = lines[i].text;
+        m = /CHAIN[\s\-]*UPS?\b[:.\s#]*(\d+)\b/i.exec(L);
+        if (!m) continue;
+        n = +m[1];
+        if (n >= 0 && n <= 20) { put('chain_ups', { value: n, flag: 'check', note: 'chain-ups from the ticket' }); return; }
+      }
+    })();
+    // Total Hrs is always handwritten on these waybills and is frequently misread (6 → 4). Leave it blank for the driver.
+    (function () { return; })();
+
+    // Task / description of work → notes, only when the writing is readable.
+    (function () {
+      var m = /TASK\s*\/?\s*DESCRIPTION(?:\s+OF\s+WORK)?\s*[:.\s]*([^\n]+(?:\n[^\n]+){0,2})/i.exec(joined);
+      if (!m) return;
+      var raw = m[1].replace(/\b(TOTAL(?:\s+AMOUNT)?|GST|HST|HAZARDS|AMOUNT|RATE|24\s*HR\s+CONTACT|CONTACT\s+NUMBER)\b[\s\S]*/i, '').replace(/\s+/g, ' ').trim();
+      raw = raw.replace(/^[^A-Za-z0-9]+/, '').replace(/[\s,;:.\-]+$/, '');
+      if (/\d{3}[-.\s]?\d{3}[-.\s]?\d{4}/.test(raw)) return;
+      var words = raw.split(/\s+/).filter(function (w) { return /[A-Za-z]{3,}/.test(w); });
+      var real = words.filter(function (w) { return /[aeiouy]/i.test(w) && !/^[A-Z]{4,}$/.test(w); });
+      if (real.length >= 4 && raw.length >= 16 && raw.length <= 240 && !/odometer|highway|working alone/i.test(raw)) {
+        put('notes', { value: raw, flag: 'check', note: 'task / description of work' });
+      }
+    })();
+
+    return out;
+  }
+
   // ---------- main parser ----------
   // input: string, or { text, lines:[{ text, words:[{ text, conf, bbox:{x0,y0,x1,y1} }] }] }   ctx: { customers, locations, products, today }
   function parse(input, ctx) {
@@ -239,6 +454,13 @@
     put('chain_ups', numField('chain', 0, 20, true));
     put('axles', numField('axles', 1, 20, true));
     if (!out.axles) { for (var ai = 0; ai < lines.length && !out.axles; ai++) { var am = /\b(\d{1,2})\s*-?\s*axles?\b/i.exec(lines[ai].text); if (am && +am[1] >= 1 && +am[1] <= 20) out.axles = { value: +am[1], flag: 'check', note: 'axle count found without a label', from: lines[ai].text }; } }
+    var wb = parseWaybill(lines, lines.map(function (L) { return L.text; }).join('\n'), ctx);
+    if (wb) {
+      ['ticket_number', 'ticket_date', 'customer', 'from_location', 'to_location', 'product', 'volume_m3', 'hours', 'notes', 'truck', 'trailer', 'driver', 'wait_hours', 'chain_ups', 'axles', 'po_afe'].forEach(function (k) {
+        if (wb[k]) out[k] = wb[k];
+        else delete out[k];
+      });
+    }
     return { fields: out, lines: lines.length };
   }
   function avgConf(words) { var w = (words || []).filter(function (x) { return typeof x.conf === 'number'; }); return w.length ? w.reduce(function (n, x) { return n + x.conf; }, 0) / w.length : null; }

@@ -541,6 +541,7 @@
         return '<label class="check"><input type="checkbox" name="lt_keep_' + n + '" data-lt-keep="' + n + '" checked> ' + C.photoTag(p) + '</label>'; }).join('') + '</div>' : '';
       C.layout(title, '<div class="page-head"><div><div class="eyebrow"><a href="' + listReturn(t) + '">Load tickets</a></div><h1>' + esc(title) + '</h1></div>' + (t.id ? '<div>' + statusPill(t) + ' ' + syncTag(t) + '</div>' : '') + '</div>' +
         '<form data-form="lt" data-id="' + (t.id || '') + '" class="card" id="lt-form"><input type="hidden" name="again" value="">' +
+        '<div class="lt-upload" id="lt-upload"><label class="btn photo-btn" id="lt-upload-btn">' + icon('camera') + ' Upload ticket<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><p class="muted" id="lt-upload-hint">Takes a photo of the paper ticket and fills what it can. Check each field — nothing is saved until you press Save.</p><div class="photo-row"><span class="thumbs" id="lt-thumbs"></span></div><div id="lt-ocr" class="ocr-box" aria-live="polite" hidden></div>' + keepHtml + '</div>' +
         '<div class="grid">' +
         C.field('Date *', 'ticket_date', t.ticket_date || C.today(), { type: 'date', required: true }) +
         C.field('Ticket #', 'ticket_number', t.ticket_number || '', { placeholder: 'number on the paper ticket', extra: 'autocapitalize="characters"' }) +
@@ -558,7 +559,6 @@
         C.field('Chain-ups', 'chain_ups', t.chain_ups || 0, { type: 'number', step: '1', hint: 'how many', extra: 'min="0" max="20" inputmode="numeric"' }) +
         '</div><div class="timer-row"><button type="button" class="btn sm sec" data-act="timer-toggle" id="lt-timer-toggle">' + icon('clock') + ' <span data-timer-label>' + (window.FleetTimer && window.FleetTimer.isOn() ? 'Hide timer' : 'Show timer') + '</span></button><span class="muted">Floating timer — fills Hours to the nearest half hour.</span></div>' + C.field('Notes', 'notes', t.notes || '', { type: 'textarea', placeholder: 'wait time and why, extra charges, anything the office should know' }) +
         (A && t.status !== 'approved' && !canApprove(t) ? needRateBanner(t, 'lt-need-rate') : '') + (A ? ratesPanel(t) : '') +
-        '<label>Photo of the paper ticket</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" capture="environment" data-lt-file hidden></label><span class="thumbs" id="lt-thumbs"></span></div><div id="lt-ocr" class="ocr-box" aria-live="polite" hidden></div>' + keepHtml +
         datalist('lt-customers', distinct('customer')) + datalist('lt-from', locHints(t.customer, 'from')) + datalist('lt-to', locHints(t.customer, 'to')) + datalist('lt-products', PRODUCTS.concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; }))) +
         '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') + '<button type="button" class="btn sec" data-act="lt-discard" id="lt-discard">' + (t.id ? 'Discard changes' : 'Discard') + '</button>' +
         (t.id ? '<a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a>' : '') +
@@ -629,10 +629,22 @@
 
     // ---- photo-to-autofill: reads the picked photo on the device and fills the form; the driver checks it and presses Save ----
     var ocrSeq = 0, ocrChain = Promise.resolve();
-    var OCR_LABEL = { ticket_number: 'Ticket #', ticket_date: 'Date', customer: 'Customer', po_afe: 'PO / AFE', from_location: 'From', to_location: 'To', product: 'Product', volume_m3: 'Volume', hours: 'Hours', wait_hours: 'Wait hours', chain_ups: 'Chain-ups', axles: 'Axles' };
+    var OCR_LABEL = { ticket_number: 'Ticket #', ticket_date: 'Date', driver_id: 'Driver', unit_id: 'Truck', trailer_id: 'Trailer', customer: 'Customer', po_afe: 'PO / AFE', from_location: 'From', to_location: 'To', product: 'Product', volume_m3: 'Volume', hours: 'Hours', wait_hours: 'Wait hours', chain_ups: 'Chain-ups', axles: 'Axles', notes: 'Notes' };
+    var OCR_NEED = ['ticket_date', 'ticket_number', 'unit_id', 'customer', 'from_location', 'to_location', 'product', 'volume_m3', 'hours', 'wait_hours', 'chain_ups'];
+    function ocrUnitKey(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+    function ocrMatchUnit(raw, kind) {
+      var k = ocrUnitKey(raw); if (!k) return null;
+      var list = (kind === 'trailer' ? trailers() : trucks()).filter(function (u) { return ocrUnitKey(u.unit_number) === k; });
+      return list.length === 1 ? list[0] : null;
+    }
     function ocrCtx() {
-      return { customers: distinct('customer'), locations: distinct('from_location').concat(distinct('to_location')),
-        products: PRODUCTS.filter(function (p) { return p !== 'Other'; }).concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; })), today: new Date() };
+      var cards = S().list('customer_rates').filter(function (r) { return !r.is_default && r.customer; }).map(function (r) { return r.customer; });
+      var cust = distinct('customer').concat(cards.filter(function (c) { return distinct('customer').indexOf(c) < 0; }));
+      return { customers: cust, locations: distinct('from_location').concat(distinct('to_location')),
+        products: PRODUCTS.filter(function (p) { return p !== 'Other'; }).concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; })),
+        units: liveUnits().map(function (u) { return { id: u.id, unit_number: u.unit_number, type: u.type }; }),
+        drivers: S().list('profiles').filter(function (p) { return p.active; }).map(function (p) { return { id: p.id, name: p.full_name || p.email }; }),
+        today: new Date() };
     }
     function ocrState() { return DRAFT && DRAFT.ocr; }
     function ocrPaint() {
@@ -650,7 +662,14 @@
       }
       box.innerHTML = h; box.hidden = !h;
       var f = document.getElementById('lt-form');
+      if (f) f.querySelectorAll('label.ocr-miss').forEach(function (lab) { lab.classList.remove('ocr-miss'); });
       if (f && o.filled) Object.keys(o.filled).forEach(function (k) { var el = f.elements[k], lab = el && el.closest && el.closest('label'); if (lab && !o.cleared[k]) { lab.classList.add(o.filled[k].flag ? 'ocr-check' : 'ocr-filled'); lab.classList.add('ocr-filled'); if (o.filled[k].note) lab.setAttribute('data-ocr-note', o.filled[k].note); } });
+      if (f && o.state === 'done') OCR_NEED.forEach(function (k) {
+        var el = f.elements[k], lab = el && el.closest && el.closest('label');
+        var blank = el && String(el.value || '').trim() === '';
+        if (k === 'chain_ups' && el && String(el.value || '').trim() === '0' && !(o.filled && o.filled[k])) blank = true;
+        if (lab && el && blank && !(o.filled && o.filled[k])) lab.classList.add('ocr-miss');
+      });
     }
     function ocrRun(file, force) {
       if (!window.FleetOcr || !DRAFT || !file.orig) return;
@@ -668,8 +687,22 @@
     function ocrApply(res, file, force) {
       var o = DRAFT.ocr, f = document.getElementById('lt-form'), isNew = !DRAFT.id || DRAFT.id === 'new';
       o.kept = []; if (!f) { o.state = 'done'; return; }
-      Object.keys(res.fields).forEach(function (k) {
-        var el = f.elements[k], v = res.fields[k]; if (!el || v.value == null || v.value === '') return;
+      var fields = res.fields || {};
+      if (fields.truck && !fields.unit_id) {
+        var tu = ocrMatchUnit(fields.truck.value, 'truck');
+        if (tu) fields.unit_id = { value: tu.id, note: 'matched to unit ' + tu.unit_number };
+      }
+      if (fields.trailer && !fields.trailer_id) {
+        var ru = ocrMatchUnit(fields.trailer.value, 'trailer');
+        if (ru) fields.trailer_id = { value: ru.id, note: 'matched to unit ' + ru.unit_number };
+      }
+      if (fields.driver && !fields.driver_id && f.elements.driver_id) {
+        var want = String(fields.driver.value || '').trim().toLowerCase(), hits = [].filter.call(f.elements.driver_id.options, function (op) { return op.value && String(op.text || '').trim().toLowerCase() === want; });
+        if (!hits.length) hits = [].filter.call(f.elements.driver_id.options, function (op) { var t = String(op.text || '').trim().toLowerCase(); return op.value && (t.indexOf(want) === 0 || want.indexOf(t) === 0) && Math.min(t.length, want.length) >= 4; });
+        if (hits.length === 1) fields.driver_id = { value: hits[0].value, note: 'matched to a driver on file' };
+      }
+      Object.keys(fields).forEach(function (k) {
+        var el = f.elements[k], v = fields[k]; if (!el || v.value == null || v.value === '') return;
         var cur = String(el.value || ''), sugg = el.getAttribute && el.getAttribute('data-axle-suggested') === '1';
         var mine = o.filled[k] && o.filled[k].file === file.id && !(o.cleared[k]);
         var ok = !(DRAFT.touched && DRAFT.touched[k]) && (cur === '' || (k === 'chain_ups' && cur === '0') || sugg || mine || (k === 'ticket_date' && isNew && !o.filled[k]));
@@ -688,7 +721,7 @@
       Object.keys(o.filled).forEach(function (k) {
         var el = f.elements[k]; if (!el) return;
         if (k in o.old) { el.value = o.old[k]; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
-        var lab = el.closest('label'); if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+        var lab = el.closest('label'); if (lab) { lab.classList.remove('ocr-filled', 'ocr-check', 'ocr-miss'); lab.removeAttribute('data-ocr-note'); }
       });
       o.filled = {}; o.old = {}; o.cleared = {}; o.state = 'done'; o.kept = []; ocrPaint(); C.toast('Autofill undone.');
     }
@@ -698,14 +731,14 @@
       (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
       var o = DRAFT.ocr, lab = t.closest('label');
       if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
-      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check', 'ocr-miss'); lab.removeAttribute('data-ocr-note'); }
     }, true);
     document.addEventListener('change', function (e) {
       var t = e.target; if (!e.isTrusted || !t || !t.name || !t.closest || !t.closest('#lt-form') || !DRAFT || t.type === 'file') return;
       (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
       var o = DRAFT.ocr, lab = t.closest('label');
       if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
-      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check', 'ocr-miss'); lab.removeAttribute('data-ocr-note'); }
     }, true);
     function thumbs() {
       var el = document.getElementById('lt-thumbs'); if (!el || !DRAFT) return;
