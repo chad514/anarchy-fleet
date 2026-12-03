@@ -217,21 +217,20 @@ The menu is now grouped: **Home · Equipment · Safety · People · Admin**. The
 Workers see a **Things to do** list on Home, with buttons to Start pre-trip, Start FLHA and Report incident.
 Files go to the private `safety-files` Storage bucket (10 MB max, JPEG/PNG/PDF).
 
-## 6e. Truck & trailer binder (paperwork for Alberta, CVSA roadside and US DOT)
+## 6e. Truck & trailer binder (paperwork for Alberta and CVSA roadside)
 
 Every truck and trailer has a **Binder** button (Units list, unit page, driver Home, and *Equipment → Binders*).
-The binder is a checklist of the **paperwork** (not mechanical items) an Alberta peace officer, a CVSA roadside
-inspector or a US DOT officer expects, with a status per item: **On file**, **Missing**, **Expired**,
+The binder is a checklist of the **paperwork** (not mechanical items) an Alberta peace officer or a CVSA roadside
+inspector expects, with a status per item: **On file**, **Missing**, **Expired**,
 **Expires ≤ 30 days**, **N/A** or **Each trip**.
 
 - Registration, insurance (pink card) and CVIP use the dates already on the unit. Entering a newer expiry in the binder (admins) also updates the unit.
 - Every item can have a **photo or PDF** (kept in `safety-files/binder/<unit id>/`), an expiry date, a document number, notes and a "paper copy is in the unit" tick.
-- **Where a unit runs** turns items on or off: *Runs outside Alberta* (ELD packet, blank logs, trip permits), *Crosses into the US*
-  (MCS-90, ELD packet, blank logs, trip permits), *Hauls dangerous goods* (TDG shipping document, TDG certificate), *Leased* (lease copy), *Oversize* (permit).
-  Set company defaults on *Binders*, override per unit on its binder page. Admins can also mark any single item N/A for a unit.
-- **IRP cab card, IFTA licence, USDOT number and UCR receipt are switched off** (not needed by Anarchy right now): they are hidden
-  from binders, the requirement list, Show inspector, dashboard counts and Things to do, whatever the unit switches say. To bring
-  them back, tick *Show IRP / IFTA / USDOT / UCR items* under *Binders → Company defaults* (stored as `settings.binder_defaults.show_optional`).
+- **Hauls dangerous goods** turns the TDG shipping document and TDG certificate on or off. Set the company default on *Binders*,
+  override per unit on its binder page. Admins can also mark any single item N/A for a unit.
+  Extra-provincial, US DOT, lease / owner-operator and oversize / overweight requirements (ELD info packet, blank paper logs,
+  MCS-90, IRP, IFTA, USDOT, UCR, lease copy, oversize permit, trip permit) were removed from the catalogue for Alberta-only
+  operation. Existing `binder_docs` rows and files for those keys are left intact and simply not shown.
 - **Tank trailers:** an admin sets *Tank trailer* (and optionally the tank spec, e.g. TC406 / TC407 / TC412 / TC331 / MC306) on the trailer's
   binder page. The trailer binder then shows the periodic tank tests marked on the tank — **V** external visual, **K** leakage, **I** internal
   visual, **P** pressure, **UC** upper coupler area — each with the date done, the facility registration number, a report upload, and an
@@ -242,19 +241,17 @@ inspector or a US DOT officer expects, with a status per item: **On file**, **Mi
   rear heads (V 6 months, P 2 years), corrosive service (I yearly; US UC 2 years), chlorine (K, P 2 years) or crude (B620: V, K 2.5 years).
 - **Hose certificates:** any number of product / transfer hoses per trailer — hose ID / serial, test or cert date, interval (default yearly,
   per 49 CFR 180.416 for MC 330/331 delivery hoses; admins can change it), next due and a photo / PDF of the certificate.
-- **Drivers** see the binders of the units they picked (or are assigned), can add papers (e.g. today's bill of lading or a trip permit)
+- **Drivers** see the binders of the units they picked (or are assigned), can add papers (e.g. today's bill of lading)
   even with no service, and can't mark items N/A. **Admins** see and edit every unit.
-- **Show inspector** (driver Home, bottom tab, or a binder page): a large, plain screen with the carrier name, NSC/SFC number (USDOT only when the hidden items are on),
+- **Show inspector** (driver Home, bottom tab, or a binder page): a large, plain screen with the carrier name, NSC/SFC number,
   each unit's plate and VIN, and one-tap buttons for each document. Files are saved on the phone when a binder is opened with service
-  (or with *Save for no service*), so they open at the roadside with no signal. Alberta accepts electronic IRP cab cards and IFTA licences
-  only if they open with no service — keep paper copies too.
+  (or with *Save for no service*), so they open at the roadside with no signal.
 - Missing / expired binder items appear on the admin dashboard (*Units with binder gaps* tile and *Binder paperwork* card) and in each driver's *Things to do*.
 
 **Requirement list (Dec 2026)** — Truck: registration; insurance pink card; CVIP certificate/decal (accepted in the US for 49 CFR 396.17);
-Safety Fitness Certificate copy; NSC Standard 13 Schedule 1; ELD packet + blank logs
-(15 days Canada / 8 days US) if outside AB or into the US; MCS-90 (49 CFR 387.7(f)) if into the US; [hidden by default: IRP cab card, IFTA licence, USDOT/MC, UCR];
-lease copy if leased; oversize permit if used. Trailer: registration; CVIP; insurance schedule (recommended); lease; oversize permit; tank tests V K I P UC if a tank trailer; hose certificates.
-Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 s.12), TDG shipping document if DG, trip permits.
+Safety Fitness Certificate copy; NSC Standard 13 Schedule 1.
+Trailer: registration; CVIP; insurance schedule (recommended); tank tests V K I P UC if a tank trailer; hose certificates.
+Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 s.12), TDG shipping document if DG.
 Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
 This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
 

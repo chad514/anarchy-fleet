@@ -1,18 +1,15 @@
-/* Fleet Manager — truck & trailer binder: the paperwork Alberta (NSC), CVSA roadside inspectors and
-   US DOT / FMCSA expect for each unit. Status per item (on file / missing / expired / expiring / N/A),
+/* Fleet Manager — truck & trailer binder: the paperwork Alberta (NSC) and CVSA roadside inspectors
+   expect for each unit. Status per item (on file / missing / expired / expiring / N/A),
    photo or PDF per item (kept on the phone for roadside use with no service) and a big "Show inspector" view.
-   Plugs into app.js like safety.js. Paperwork only — not mechanical items. */
+   Plugs into app.js like safety.js. Paperwork only — not mechanical items.
+   Extra-provincial / US DOT / lease / oversize requirement rows were removed (Alberta-only operation). */
 (function () {
   'use strict';
   // ---------- requirement list (as researched Dec 2026; see README "Binder sources") ----------
   // tags: AB = Alberta provincial, EP = Canada extra-provincial (NSC / federal), CVSA = roadside inspection, US = US DOT / FMCSA
   // req: 'always' | 'if' (cond flag must be on) | 'rec' (recommended)   ·   auto: unit date column used for the expiry
   var FLAGS = [
-    ['extra_provincial', 'Runs outside Alberta', 'federal hours-of-service / ELD rules, trip permits'],
-    ['crosses_us', 'Crosses into the US', 'US insurance (MCS-90), ELD / blank logs, trip permits'],
     ['hauls_dg', 'Hauls dangerous goods', 'TDG shipping documents and TDG training certificate'],
-    ['leased', 'Leased / owner-operator unit', 'copy of the lease in the unit'],
-    ['oversize', 'Runs on oversize / overweight permits', 'permit in the unit'],
     ['tank_trailer', 'Tank trailer (highway tank)', 'periodic tank tests V K I P UC and hose certificates', 'trailer']
   ];
   // ---- tank trailer periodic tests: CSA B620 Table 7.1 (TDG Regs Part 5) and 49 CFR 180.407(c). Months; null = not required for that spec ----
@@ -40,24 +37,6 @@
       why: 'A copy must be carried in each vehicle that needs the certificate (11,794 kg+ in Alberta, 4,500 kg+ outside Alberta).', src: ['https://www.alberta.ca/pre-entry-requirements-commercial-carriers'] },
     { key: 'nsc13', sec: 'truck', title: 'Trip inspection schedule (NSC Standard 13, Schedule 1)', tags: ['AB', 'CVSA'], req: 'always',
       why: 'The complete trip inspection schedule must be in the vehicle and produced on request. (This app shows the Schedule 1 items in every pre-trip.)', src: ['https://kings-printer.alberta.ca/documents/Regs/2009_121.pdf'] },
-    { key: 'irp', sec: 'truck', optional: true, title: 'IRP cab card (apportioned registration)', tags: ['EP', 'US', 'CVSA'], req: 'if', cond: 'extra_provincial', expires: true,
-      why: 'For apportioned (IRP) plates: the cab card must be carried in the vehicle it describes. Alberta accepts an electronic copy if it opens with no service.', src: ['https://www.ontario.ca/files/2024-03/mto-international-registration-plan-irp-15-carrier-manual-en-2024-03-11.pdf', 'https://open.alberta.ca/dataset/f93f4d2d-7925-4372-9eb1-47a8afbb55a0/resource/5e699862-020f-432c-b900-483b6fad02f3/download/jsg-peace-officer-bulletin-18-2018.pdf'] },
-    { key: 'ifta', sec: 'truck', optional: true, title: 'IFTA licence copy (decals on both sides of the cab)', tags: ['EP', 'US', 'CVSA'], req: 'if', cond: 'extra_provincial', expires: true,
-      why: 'A legible copy of the IFTA licence in each qualified vehicle; expires Dec 31 each year. Not needed if you only run Alberta.', src: ['https://www.iftach.org/manuals/2017/AA/Articles%20of%20Agreement%20January%202017.pdf'] },
-    { key: 'eld', sec: 'truck', title: 'ELD info packet (user manual, data-transfer sheet, malfunction sheet)', tags: ['EP', 'US', 'CVSA'], req: 'if', cond: 'ep_or_us',
-      why: 'Canada (federal carriers): user manual + data-transfer + malfunction instructions. US: data-transfer + malfunction sheets (US manual rule rescinded July 2026). Electronic copies OK. Alberta-only carriers have no ELD rule.', src: ['https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-313/section-77.html', 'https://www.ecfr.gov/current/title-49/section-395.22'] },
-    { key: 'blank_logs', sec: 'truck', title: 'Blank paper logs — 15 days (Canada) / 8 days (US)', tags: ['EP', 'US', 'CVSA'], req: 'if', cond: 'ep_or_us',
-      why: 'For an ELD malfunction: at least 15 days of blank daily logs in Canada, 8 days of blank graph-grids in the US.', src: ['https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-313/section-77.html', 'https://www.ecfr.gov/current/title-49/section-395.22'] },
-    { key: 'usdot', sec: 'truck', optional: true, title: 'USDOT number / MC authority (copy; number on both doors)', tags: ['US'], req: 'if', cond: 'crosses_us', numberLabel: 'USDOT number',
-      why: 'A USDOT number is required before running in the US (MC authority + BOC-3 process agents if for-hire regulated freight). Carrying the registration letter is recommended.', src: ['https://www.ecfr.gov/current/title-49/section-385.301', 'https://www.fmcsa.dot.gov/faq/what-operating-authority-mc-number-and-who-needs-it'] },
-    { key: 'mcs90', sec: 'truck', title: 'Proof of US insurance (MCS-90 endorsement), English copy', tags: ['US'], req: 'if', cond: 'crosses_us',
-      why: 'Vehicles of Canadian carriers must carry a legible English copy of the MCS-90 (or MCS-82) in the US, or be refused entry (49 CFR 387.7(f)).', src: ['https://www.ecfr.gov/current/title-49/section-387.7'] },
-    { key: 'ucr', sec: 'truck', optional: true, title: 'UCR registration receipt (current year)', tags: ['US'], req: 'rec', cond: 'crosses_us', expires: true,
-      why: 'Canadian carriers in US interstate commerce must register in UCR every year; carrying the receipt is recommended.', src: ['https://plan.ucr.gov/frequently-asked-questions/'] },
-    { key: 'lease', sec: 'truck', title: 'Lease / owner-operator agreement copy', tags: ['US', 'AB'], req: 'if', cond: 'leased', expires: true,
-      why: 'US: a copy of the lease (or a statement of its terms) must be carried in the equipment (49 CFR 376.11). Recommended in Alberta too.', src: ['https://www.ecfr.gov/current/title-49/subtitle-B/chapter-III/subchapter-B/part-376/subpart-B/section-376.11'] },
-    { key: 'oversize', sec: 'truck', title: 'Oversize / overweight permit', tags: ['AB', 'CVSA'], req: 'if', cond: 'oversize', expires: true, numberLabel: 'Permit number',
-      why: 'Keep the permit and its conditions with the unit while running on it.', src: ['https://www.alberta.ca/commercial-vehicle-oversize-and-overweight-permits'] },
     // ---- trailer ----
     { key: 'registration', sec: 'trailer', title: 'Trailer registration certificate', tags: ['AB', 'CVSA'], req: 'always', auto: 'registration_expiry', expires: true,
       why: 'Carry the trailer\'s registration (keep it in the truck binder when the trailer has no document box).', src: ['https://commercial-driver-training.511.alberta.ca/module/module/4'] },
@@ -65,10 +44,6 @@
       why: 'Trailers need their own annual CVIP certificate and decal; accepted in the US as the annual inspection.', src: ['https://www.alberta.ca/vehicle-inspection-program-commercial-vehicles', 'https://www.fmcsa.dot.gov/safety/do-canadian-provincial-inspections-meet-fmcsa-standards'] },
     { key: 'insurance', sec: 'trailer', title: 'Trailer insurance / policy schedule', tags: ['AB'], req: 'rec', auto: 'insurance_expiry', expires: true,
       why: 'Liability usually rides on the power unit\'s policy; keep the schedule listing the trailer.', src: ['https://www.canlii.org/en/ab/laws/regu/alta-reg-314-2002/latest/alta-reg-314-2002.html'] },
-    { key: 'lease', sec: 'trailer', title: 'Trailer lease / interchange agreement', tags: ['US', 'AB'], req: 'if', cond: 'leased', expires: true,
-      why: 'Copy of the lease or interchange agreement with the equipment (49 CFR 376.11).', src: ['https://www.ecfr.gov/current/title-49/subtitle-B/chapter-III/subchapter-B/part-376/subpart-B/section-376.11'] },
-    { key: 'oversize', sec: 'trailer', title: 'Oversize / overweight permit', tags: ['AB', 'CVSA'], req: 'if', cond: 'oversize', expires: true, numberLabel: 'Permit number',
-      why: 'Keep the permit and its conditions with the unit.', src: ['https://www.alberta.ca/commercial-vehicle-oversize-and-overweight-permits'] },
     // ---- tank trailer: periodic test & inspection (marked on the tank as e.g. "03/26 V K 1234") ----
     { key: 'tank_v', sec: 'tank', code: 'V', title: 'V — External visual inspection', tags: ['AB', 'EP', 'CVSA', 'US'], req: 'if', cond: 'tank_trailer', tank: true,
       why: 'Shell, heads, welds, piping, valves, relief devices, emergency shut-offs, markings and tank-to-chassis securement. Usually every year (6 months for TC 350, and for TC/DOT 407 / 412 vacuum-loaded tanks with full-opening rear heads).', src: TANK_SRC },
@@ -87,17 +62,12 @@
       why: 'A copy of the bill of lading (or waybill / manifest) must be in the vehicle while hauling the goods (AR 313/2002 s.12).', src: ['https://www.canlii.org/en/ab/laws/regu/alta-reg-313-2002/latest/alta-reg-313-2002.html'] },
     { key: 'tdg_doc', sec: 'trip', title: 'TDG shipping document (within reach) + ERAP if required', tags: ['AB', 'EP', 'CVSA', 'US'], req: 'if', cond: 'hauls_dg', perTrip: true,
       why: 'Dangerous goods: shipping document within the driver\'s reach (US: hazmat shipping papers).', src: ['https://tc.canada.ca/en/dangerous-goods/tdg-bulletin-tdg-training'] },
-    { key: 'trip_permit', sec: 'trip', title: 'Trip permit (temporary registration / fuel)', tags: ['EP', 'US'], req: 'if', cond: 'ep_or_us', perTrip: true, expires: true,
-      why: 'Only when the unit enters a jurisdiction it is not plated / IFTA-licensed for.', src: ['https://open.alberta.ca/dataset/da0a07b9-4be8-48ab-807e-574a78d8a043/resource/ff267997-26e2-43fe-a68b-0da1f99e586c/download/trans-commercial-safety-in-alberta-2022-complete.pdf'] },
     // ---- driver (lives in the driver's safety file) ----
     { key: 'licence', sec: 'driver', title: 'Driver\'s licence (class + air brake)', tags: ['AB', 'CVSA', 'US'], req: 'always', driver: 'licence_expiry', why: 'Valid licence for the vehicle class. Canadian licence is accepted in the US.', src: ['https://cvsa.org/inspections/all-inspection-levels'] },
     { key: 'medical', sec: 'driver', title: 'Medical (on file with the licence)', tags: ['AB', 'CVSA', 'US'], req: 'always', driver: 'medical_expiry', why: 'Class 1–4 drivers need a current medical; US accepts the Canadian licence medical.', src: ['https://cvsa.org/inspections/all-inspection-levels'] },
     { key: 'hos', sec: 'driver', title: 'Hours of service: today + previous 14 days (Canada) / 7 days (US)', tags: ['EP', 'CVSA', 'US'], req: 'always', perTrip: true, why: 'Shown from the ELD or paper logs on request.', src: ['https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-313/fulltext.html'] },
     { key: 'tdg_cert', sec: 'driver', title: 'TDG training certificate', tags: ['AB', 'EP', 'CVSA'], req: 'if', cond: 'hauls_dg', ticket: 'TDG', why: 'Driver must carry a valid TDG training certificate and show it on request.', src: ['https://tc.canada.ca/en/dangerous-goods/tdg-bulletin-tdg-training'] }
   ];
-  // IRP, IFTA, USDOT and UCR are switched off for Anarchy (Dec 2026). They come back only when an admin ticks
-  // "Show IRP / IFTA / USDOT / UCR items" (settings.binder_defaults.show_optional) — no unit flag turns them on.
-  var OPTIONAL_LABEL = 'Show IRP / IFTA / USDOT / UCR items';
   var TAG = { AB: 'Alberta', EP: 'Canada extra-provincial', CVSA: 'CVSA', US: 'US DOT' };
   var SEC = { truck: 'Truck / tractor binder', trailer: 'Trailer binder', tank: 'Tank tests (V K I P UC)', hose: 'Hose certificates', trip: 'Each trip / load', driver: 'Driver documents (in your safety file)' };
   var ST = { ok: 'On file', soon: 'Due ≤ 30 days', expired: 'Expired', missing: 'Missing', na: 'N/A', trip: 'Each trip', today: 'Not done today' };
@@ -120,13 +90,10 @@
     }
     function rowOf(u, key) { return S().get('binder_docs', rowId(u.id, key)) || S().list('binder_docs').filter(function (r) { return r.unit_id === u.id && r.item_key === key; })[0] || null; }
     function defaults() { var d = C.DB.settings.binder_defaults; return d && typeof d === 'object' ? d : {}; }
-    function showOptional() { return defaults().show_optional === true; }
-    function enabled(it) { return !it.optional || showOptional(); }
     function flag(u, f) {
-      if (f === 'ep_or_us') return flag(u, 'extra_provincial') || flag(u, 'crosses_us');
       return u[f] === true || u[f] === false ? u[f] : !!defaults()[f];
     }
-    function itemsFor(u) { return ITEMS.filter(enabled).filter(function (i) { return u.type === 'trailer' ? (i.sec === 'trailer' || (i.sec === 'tank' && flag(u, 'tank_trailer'))) : (i.sec !== 'trailer' && i.sec !== 'tank'); }).concat(u.type === 'trailer' ? hoseItems(u) : []); }
+    function itemsFor(u) { return ITEMS.filter(function (i) { return u.type === 'trailer' ? (i.sec === 'trailer' || (i.sec === 'tank' && flag(u, 'tank_trailer'))) : (i.sec !== 'trailer' && i.sec !== 'tank'); }).concat(u.type === 'trailer' ? hoseItems(u) : []); }
     // one binder row per hose: item_key hose_<random>; doc_number = hose ID / serial
     function hoseItem(key, row) {
       return { key: key, sec: 'hose', hose: true, title: 'Hose ' + (row && row.doc_number ? row.doc_number : '(new)'), tags: ['AB', 'EP', 'US'], req: 'always', numberLabel: 'Hose ID / serial number',
@@ -194,7 +161,7 @@
       if (out.st === 'ok' && !copy && it.auto) out.note = 'Date on the unit record — no copy uploaded yet';
       return out;
     }
-    function condText(c) { return { extra_provincial: 'unit stays in Alberta', crosses_us: 'unit does not cross into the US', hauls_dg: 'no dangerous goods', leased: 'not a leased unit', oversize: 'no oversize permits', ep_or_us: 'unit stays in Alberta', tank_trailer: 'not a tank trailer' }[c] || c; }
+    function condText(c) { return { hauls_dg: 'no dangerous goods', tank_trailer: 'not a tank trailer' }[c] || c; }
     function binder(u) { return itemsFor(u).map(function (it) { return status(u, it); }); }
     // gaps that count on dashboards: required, unit paperwork (not trip / driver), missing or expired
     function unitSec(s) { return ['truck', 'trailer', 'tank', 'hose'].indexOf(s.item.sec) >= 0; }
@@ -203,7 +170,7 @@
     function liveUnits() { return C.DB.units.filter(function (u) { return u.status !== 'sold'; }); }
     function pill(st, it) { var cls = { ok: 'p-green', soon: 'p-amber', expired: 'p-red', missing: 'p-red', na: 'p-grey', trip: 'p-blue', today: 'p-amber' }[st]; var txt = it && (it.tank || it.hose) ? ({ ok: 'Up to date', soon: 'Due ≤ 30 days', expired: 'Overdue' }[st] || ST[st]) : ST[st]; return '<span class="pill ' + cls + '" data-st="' + st + '">' + esc(txt) + '</span>'; }
     function tags(it) { return it.tags.map(function (t) { return '<span class="tag tag-' + t.toLowerCase() + '">' + esc(TAG[t]) + '</span>'; }).join(''); }
-    function reqText(it) { return it.req === 'always' ? 'Required' : it.req === 'rec' ? 'Recommended' + (it.cond ? ' · if ' + FLAGS.concat([['ep_or_us', 'runs outside Alberta or into the US']]).filter(function (f) { return f[0] === it.cond; }).map(function (f) { return f[1].toLowerCase(); })[0] : '') : 'Required if ' + FLAGS.concat([['ep_or_us', 'runs outside Alberta or into the US']]).filter(function (f) { return f[0] === it.cond; }).map(function (f) { return f[1].toLowerCase(); })[0]; }
+    function reqText(it) { return it.req === 'always' ? 'Required' : it.req === 'rec' ? 'Recommended' + (it.cond ? ' · if ' + FLAGS.filter(function (f) { return f[0] === it.cond; }).map(function (f) { return f[1].toLowerCase(); })[0] : '') : 'Required if ' + FLAGS.filter(function (f) { return f[0] === it.cond; }).map(function (f) { return f[1].toLowerCase(); })[0]; }
     function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return url; } }
     function cachedTag(p) { var f = S().files[p]; return f ? '<span class="offline-tag" title="Saved on this device — opens with no service">' + icon('check', 'ic-xs') + ' on this phone</span>' : ''; }
     function fileBtns(paths, big) {
@@ -365,7 +332,6 @@
     C.forms['bd-defaults'] = function (f, d) {
       if (!admin()) return;
       var s = C.DB.settings, o = {}; FLAGS.forEach(function (x) { if (!x[3]) o[x[0]] = d[x[0]] === 'on'; });
-      o.show_optional = d.show_optional === 'on';
       s.binder_defaults = o; C.saveSettings(s, 'Company binder defaults saved.');
     };
     C.acts['bd-cache'] = function (el) {
@@ -383,16 +349,15 @@
         .sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; });
       var d = defaults();
       C.layout('Binders', '<div class="page-head"><h1>' + icon('binder') + ' Truck &amp; trailer binders</h1>' + (units.length ? '<div class="actions"><a class="btn" href="#/inspector">' + icon('eye') + ' Show inspector</a></div>' : '') + '</div>' +
-        '<p class="muted">What Alberta, CVSA roadside inspectors and US DOT expect in each unit — paperwork only.</p>' +
+        '<p class="muted">What Alberta and CVSA roadside inspectors expect in each unit — paperwork only.</p>' +
         '<div class="card table-wrap"><table class="tbl" id="binders-table"><thead><tr><th>Unit</th><th>On file</th><th>Missing / expired</th><th>Due ≤ 30 days</th><th></th></tr></thead><tbody>' +
         (units.map(function (u) { var c = summary(binder(u)); return '<tr data-unit="' + u.id + '"><td><a href="#/binder/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(u.type) + '</span></td><td>' + c.ok + '</td><td>' + (c.bad ? '<span class="pill p-red">' + c.bad + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (c.soon ? '<span class="pill p-amber">' + c.soon + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>'; }).join('') ||
           '<tr><td colspan="5" class="muted">' + (admin() ? 'No units yet.' : 'Pick your truck and trailer on your home screen to see their binders.') + '</td></tr>') + '</tbody></table></div>' +
         (admin() ? '<h2>Company defaults</h2><form class="card" data-form="bd-defaults" id="bd-defaults"><p class="muted">Applies to every unit unless the unit\'s binder says otherwise. Please confirm these for Anarchy Logistics.</p>' +
           FLAGS.filter(function (f) { return !f[3]; }).map(function (f) { return '<label class="confirm"><input type="checkbox" name="' + f[0] + '"' + (d[f[0]] ? ' checked' : '') + '><span>' + esc(f[1]) + ' <span class="hint">— ' + esc(f[2]) + '</span></span></label>'; }).join('') +
-          '<label class="confirm"><input type="checkbox" name="show_optional"' + (showOptional() ? ' checked' : '') + '><span>' + esc(OPTIONAL_LABEL) + ' <span class="hint">— off: these items are hidden everywhere (binder, inspector, dashboard, to-dos)</span></span></label>' +
           '<div class="actions"><button>Save defaults</button></div></form>' +
           '<h2>Requirement list &amp; sources</h2><div class="card table-wrap"><table class="tbl"><thead><tr><th>Item</th><th>Where</th><th>Rule</th><th>Source</th></tr></thead><tbody>' +
-          ITEMS.filter(enabled).concat([hoseItem('hose', { doc_number: '(each product / transfer hose)' })]).map(function (it) { return '<tr><td><b>' + esc(it.title) + (it.tank || it.hose ? '<div class="muted">Default ' + every(it.hose ? 12 : tankDefault(it.code, '')) + '</div>' : '') + '</b><div class="muted">' + esc(SEC[it.sec]) + '</div></td><td>' + tags(it) + '</td><td>' + esc(reqText(it)) + '</td><td>' + it.src.map(function (x) { return '<a href="' + esc(x) + '" target="_blank" rel="noopener">' + esc(host(x)) + '</a>'; }).join('<br>') + '</td></tr>'; }).join('') +
+          ITEMS.concat([hoseItem('hose', { doc_number: '(each product / transfer hose)' })]).map(function (it) { return '<tr><td><b>' + esc(it.title) + (it.tank || it.hose ? '<div class="muted">Default ' + every(it.hose ? 12 : tankDefault(it.code, '')) + '</div>' : '') + '</b><div class="muted">' + esc(SEC[it.sec]) + '</div></td><td>' + tags(it) + '</td><td>' + esc(reqText(it)) + '</td><td>' + it.src.map(function (x) { return '<a href="' + esc(x) + '" target="_blank" rel="noopener">' + esc(host(x)) + '</a>'; }).join('<br>') + '</td></tr>'; }).join('') +
           '</tbody></table><p class="muted">General guide compiled Dec 2026 — check with your safety officer, insurer or Alberta Transportation for your exact operation.</p></div>' : ''));
     }
     // ---- show inspector: big, clean, one tap per document ----
@@ -407,10 +372,10 @@
       else units = mineIds().map(function (id) { return S().get('units', id); }).filter(Boolean);
       units = units.filter(canSee);
       if (!units.length) return C.layout('Show inspector', '<div class="card"><h1>Show inspector</h1><p>Pick your truck and trailer on your home screen first.</p><a class="btn" href="#/portal">My equipment</a></div>');
-      var s = C.DB.settings, sfc = null, dot = null;
-      units.forEach(function (u) { var r1 = rowOf(u, 'sfc'), r2 = showOptional() ? rowOf(u, 'usdot') : null; if (r1 && r1.doc_number) sfc = r1.doc_number; if (r2 && r2.doc_number) dot = r2.doc_number; });
+      var s = C.DB.settings, sfc = null;
+      units.forEach(function (u) { var r1 = rowOf(u, 'sfc'); if (r1 && r1.doc_number) sfc = r1.doc_number; });
       var html = '<div class="inspector"><div class="insp-top no-print"><a class="btn sec" href="' + (q.unit ? '#/binder/' + q.unit : '#/binders') + '">' + icon('x') + ' Close</a><span class="muted">Hand the phone to the officer</span></div>' +
-        '<div class="insp-carrier"><div class="insp-co">' + esc(s.company_name) + '</div>' + (sfc ? '<div>NSC / Safety Fitness Certificate: <b>' + esc(sfc) + '</b></div>' : '') + (dot ? '<div>USDOT: <b>' + esc(dot) + '</b></div>' : '') + '</div>' +
+        '<div class="insp-carrier"><div class="insp-co">' + esc(s.company_name) + '</div>' + (sfc ? '<div>NSC / Safety Fitness Certificate: <b>' + esc(sfc) + '</b></div>' : '') + '</div>' +
         units.map(function (u) {
           var list = binder(u).filter(function (x) { return x.item.sec !== 'driver' && x.st !== 'na' && (x.files.length || x.exp || (x.row && (x.row.in_vehicle || x.row.doc_number)) || x.inspection); });
           return '<section class="insp-unit" data-unit="' + u.id + '"><h2>' + icon(u.type === 'trailer' ? 'trailer' : 'truck') + ' Unit ' + esc(u.unit_number) + '</h2>' +
