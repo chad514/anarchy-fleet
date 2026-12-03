@@ -478,8 +478,12 @@
     var self = this, changed = 0;
     return TABLES.reduce(function (p, table) {
       return p.then(function () {
-        var cur = full ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
-        var seen = full ? {} : null;
+        // Profiles are few, and a hard-deleted user never appears in an incremental
+        // cursor, so a stale local "ghost" would otherwise stay on the device until
+        // someone taps Re-download everything. Reconcile profiles on every pull.
+        var fullThis = !!full || table === 'profiles';
+        var cur = fullThis ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
+        var seen = fullThis ? {} : null;
         var page = function (off) {
           var q = self.client.from(table).select('*');
           if (since) q = q.gt('synced_at', since);
