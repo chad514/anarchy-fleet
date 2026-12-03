@@ -56,10 +56,49 @@
     }
     var WAIT_ALL = 150; // owner rule: wait is $150/hr for every customer; CSV import keeps this
     function custKey(c) { return String(c || '').trim().toLowerCase(); }
-    function locKey(s) { return String(s || '').trim().toLowerCase(); }
+    // Matcher-only alias: tickets entered as "Kelt" use the "Kelt Exploration Ltd" card and lanes.
+    // Does not rename stored tickets or cards. Do not add other aliases here.
+    function rateCustKey(c) {
+      var k = custKey(c);
+      return k === 'kelt' ? 'kelt exploration ltd' : k;
+    }
+    // Pad LSD segments the same way OCR does (14-29-074-8w6 = 14-29-074-08w6).
+    // Partial shorts such as 11-31 or 1-14 match a longer LSD on the shared prefix (11-31 = 11-31-073-08W6).
+    // Non-LSD names (facilities) stay literal.
+    function locParts(s) {
+      var t = String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+      if (!t) return null;
+      var mer = '', body = t, wm = t.match(/^(.+?)w([1-6])$/);
+      if (wm) { body = wm[1].replace(/-+$/, ''); mer = 'w' + wm[2]; }
+      var parts = body.split('-').filter(Boolean);
+      if (!parts.length || parts.length > 4 || !parts.every(function (p) { return /^\d{1,3}$/.test(p); })) return null;
+      var widths = [2, 2, 3, 2];
+      var out = parts.map(function (p, i) { return p.padStart(widths[i], '0'); });
+      if (mer) out.push(mer);
+      return out;
+    }
+    function locKey(s) {
+      var p = locParts(s);
+      if (!p) return String(s || '').trim().toLowerCase();
+      var mer = p.length && /^w[1-6]$/.test(p[p.length - 1]) ? p.pop() : '';
+      return mer ? p.join('-') + mer : p.join('-');
+    }
+    function locMatch(a, b) {
+      function split(p) {
+        var mer = p.length && /^w[1-6]$/.test(p[p.length - 1]) ? p[p.length - 1] : '';
+        return { mer: mer, num: mer ? p.slice(0, -1) : p.slice() };
+      }
+      var pa = locParts(a), pb = locParts(b);
+      if (!pa || !pb) return locKey(a) === locKey(b);
+      var A = split(pa), B = split(pb), n = Math.min(A.num.length, B.num.length), i;
+      if (A.mer && B.mer && A.mer !== B.mer) return false;
+      if (!n) return false;
+      for (i = 0; i < n; i++) if (A.num[i] !== B.num[i]) return false;
+      return true;
+    }
     function customerRow(name) {
-      var key = custKey(name), rows = S().list('customer_rates');
-      return (key && rows.filter(function (r) { return !r.is_default && custKey(r.customer) === key; })[0]) || null;
+      var key = rateCustKey(name), rows = S().list('customer_rates');
+      return (key && rows.filter(function (r) { return !r.is_default && rateCustKey(r.customer) === key; })[0]) || null;
     }
     function defaultRow() { return S().list('customer_rates').filter(function (r) { return r.is_default; })[0] || null; }
     function laneLabel(l) {
@@ -100,8 +139,8 @@
       return html;
     }
     function axleRows(customer) {
-      var key = custKey(customer);
-      return S().list('customer_axle_rates').filter(function (r) { return key && custKey(r.customer) === key; })
+      var key = rateCustKey(customer);
+      return S().list('customer_axle_rates').filter(function (r) { return key && rateCustKey(r.customer) === key; })
         .sort(function (a, b) { return (+a.axles) - (+b.axles); });
     }
     function axleRow(customer, ax) {
@@ -124,14 +163,15 @@
       return base;
     }
     function lanesFor(customer) {
-      var key = custKey(customer);
-      return S().list('lane_rates').filter(function (l) { return key && custKey(l.customer) === key; })
+      var key = rateCustKey(customer);
+      return S().list('lane_rates').filter(function (l) { return key && rateCustKey(l.customer) === key; })
         .sort(function (a, b) { return laneLabel(a).localeCompare(laneLabel(b), 'en', { numeric: true }); });
     }
     function matchScore(lane, from, to) {
-      var lf = locKey(lane.from_location), lt = locKey(lane.to_location), tf = locKey(from), tt = locKey(to);
-      var fm = !lf ? 'any' : (!tf ? 'no' : (lf === tf ? 'yes' : 'no'));
-      var tm = !lt ? 'any' : (!tt ? 'no' : (lt === tt ? 'yes' : 'no'));
+      var lf = String(lane.from_location || '').trim(), lt = String(lane.to_location || '').trim();
+      var tf = String(from || '').trim(), tt = String(to || '').trim();
+      var fm = !lf ? 'any' : (!tf ? 'no' : (locMatch(lf, tf) ? 'yes' : 'no'));
+      var tm = !lt ? 'any' : (!tt ? 'no' : (locMatch(lt, tt) ? 'yes' : 'no'));
       if (fm === 'no' || tm === 'no') return 0;
       if (fm === 'yes' && tm === 'yes') return 3;
       if (fm === 'yes' || tm === 'yes') return 2;
@@ -173,16 +213,24 @@
       base.effective_date = lane.effective_date || base.effective_date;
       return base;
     }
-    function cardRates(t) {
-      var c = customerRow(t && t.customer); return c ? pickRates(c, 'customer') : pickRates(defaultRow(), 'default');
+    function withoutDefaultM3(r) {
+      if (!r || r.src !== 'default') return r;
+      r.rate_m3 = null;
+      if (r.basis === 'm3') r.basis = 'both';
+      return r;
     }
-    // live rates: lane+axles > lane any-axles > customer+axles > customer card > Default. Wait / chain-up / other stay on the card.
+    function cardRates(t) {
+      var c = customerRow(t && t.customer); return c ? pickRates(c, 'customer') : withoutDefaultM3(pickRates(defaultRow(), 'default'));
+    }
+    // live rates: lane+axles > lane any-axles > customer+axles > customer card > Default (hourly / wait / chain-up only; no default per-m³).
+    // Wait / chain-up / other stay on the card. A ticket with no lane and no customer (or axle) main rate has no amount.
     function liveRates(t) {
-      var card = customerRow(t && t.customer) || defaultRow(), lane = matchLane(t);
+      var own = customerRow(t && t.customer), card = own || defaultRow(), lane = matchLane(t);
       if (lane) return mergeLane(card, lane, 'lane');
       var ar = axleRow(t && t.customer, ticketAxles(t));
       if (ar) return mergeAxle(card, ar, 'customer');
-      return card ? pickRates(card, customerRow(t && t.customer) ? 'customer' : 'default') : null;
+      if (own) return pickRates(own, 'customer');
+      return withoutDefaultM3(pickRates(defaultRow(), 'default'));
     }
     // charged rates: special override, else approval snapshot, else a lane the office picked, else the live match. Admin only.
     function ratesFor(t) {
@@ -201,16 +249,16 @@
       return liveRates(t);
     }
     function locHints(customer, side) {
-      var key = custKey(customer), seen = {}, out = [];
+      var key = rateCustKey(customer), seen = {}, out = [];
       function add(v) { v = String(v || '').trim(); if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; out.push(v); } }
       var lists = S().list('lane_rates').concat(S().list('lane_location_hints'));
       lists.forEach(function (l) {
-        if (key && custKey(l.customer) !== key) return;
+        if (key && rateCustKey(l.customer) !== key) return;
         if (!key && customer) return;
         add(side === 'from' ? l.from_location : l.to_location);
       });
       all().forEach(function (t) {
-        if (key && custKey(t.customer) !== key) return;
+        if (key && rateCustKey(t.customer) !== key) return;
         if (!key) add(side === 'from' ? t.from_location : t.to_location);
         else add(side === 'from' ? t.from_location : t.to_location);
       });
@@ -236,7 +284,9 @@
       if (r.src === 'approved') return 'locked when approved' + (lane ? ' (lane: ' + lane + ')' : '');
       if (r.src === 'lane') return 'lane rates' + (lane ? ': ' + lane : '');
       if (r.axle_row) return 'customer rates · ' + r.axle_row.axles + ' axles';
-      return r.src === 'customer' ? 'customer rates' : 'default rates';
+      if (r.src === 'customer') return 'customer rates';
+      if (r.src === 'default' && !hasMainRate(r)) return 'no rate set';
+      return 'default rates';
     }
     function laneCol(t) {
       var r = ratesFor(t);
@@ -311,7 +361,7 @@
       var A = admin();
       return list.reduce(function (s, t) {
         s.n++; s.m3 += +t.volume_m3 || 0; s.hours += +t.hours || 0; s.wait += +t.wait_hours || 0; s.chain += +t.chain_ups || 0;
-        if (A) { var a = amounts(t); s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.af += a.fsc; s.ao += a.other; s.amt += a.total; }
+        if (A) { var a = amounts(t); if (hasMainRate(a.rates)) { s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.af += a.fsc; s.ao += a.other; s.amt += a.total; } }
         return s;
       }, { n: 0, m3: 0, hours: 0, wait: 0, chain: 0, av: 0, ah: 0, aw: 0, ac: 0, af: 0, ao: 0, amt: 0 });
     }
@@ -439,7 +489,7 @@
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td><td class="hide-sm hide-md">' + esc(t.product || '') + '</td>' +
               '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
               '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
-              (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
+              (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
           }) +
           '<p class="muted">Tickets are grouped by month. Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? ' (with dollar amounts by month, unit, driver and customer).' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row so you can estimate pay. Blank rows at the bottom of each month are included. It does not include company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       } else {
@@ -453,7 +503,7 @@
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td>' +
               '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
               '<td>' + esc(qtyText(t)) + '</td>' +
-              (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
+              (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
               '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
           }) +
           '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
@@ -548,7 +598,11 @@
       if (auto && used && o && o.source === 'lane' && o.lane_id !== auto.id) laneNote = 'Office picked lane <b>' + esc(used) + '</b> (auto-match would be ' + esc(laneLabel(auto)) + '). ' + 'Lane billing overrides the customer card; wait, chain-up and other charges still come from the card.';
       if (!o && auto) laneNote = 'Auto-matched lane <b>' + esc(laneLabel(auto)) + '</b> (exact match beats a one-sided match; lane billing overrides the customer card). Wait, chain-up and other charges still come from the card.';
       var laneOpts = [['auto', auto ? 'Auto — ' + laneLabel(auto) : 'Auto — customer card (no matching lane)']].concat(lanes.map(function (l) { return [l.id, laneLabel(l) + ' · ' + (BASIS_SHORT[l.basis] || l.basis) + (l.rate_m3 != null ? ' · ' + money(l.rate_m3) + '/m³' : '') + (l.rate_hour != null ? ' · ' + money(l.rate_hour) + '/hr' : '')]; }));
-      var breakdown = a && a.rates ? esc(rateSrcLabel(a.rates)) + ': ' + money(a.vol) + ' volume + ' + money(a.hr) + ' hourly + ' + money(a.wait) + ' wait + ' + money(a.chain) + ' chain-ups + ' + money(a.fsc) + ' FSC + ' + money(a.other) + ' other = <b>' + money(a.total) + '</b> (as last saved)' : 'Rates come from a matching lane, else the customer (or default) card, on the Rates page' + (a ? ' — none set for this customer yet.' : ' once the ticket is saved.');
+      var priced = a && hasMainRate(a.rates);
+      var breakdown = priced ? esc(rateSrcLabel(a.rates)) + ': ' + money(a.vol) + ' volume + ' + money(a.hr) + ' hourly + ' + money(a.wait) + ' wait + ' + money(a.chain) + ' chain-ups + ' + money(a.fsc) + ' FSC + ' + money(a.other) + ' other = <b>' + money(a.total) + '</b> (as last saved)' : (t.id ? 'No rate — no matching lane (and no customer hourly rate), so this ticket has no amount. It is not priced at a default per-m³ rate.' : 'Rates come from a matching lane, else the customer card, on the Rates page once the ticket is saved.');
+      if (t.id && !priced && !(o && o.source === 'override')) {
+        laneNote = 'No matching lane rate — flagged as no rate, with no amount, until the office adds a lane or a customer rate.';
+      }
       return '<fieldset class="lt-rates" id="lt-rates"><legend>Rates and amount (office only)</legend>' +
         '<p class="muted" style="margin-top:0">' + breakdown + '</p>' +
         '<p class="muted" id="lt-lane-used">' + laneNote + '</p>' +
@@ -908,6 +962,7 @@
       var clash = !isDef && customerRow(name); if (clash && clash.id !== id) return C.toast('There is already a rate for ' + clash.customer + '.');
       var m = { rate_m3: C.num(d.rate_m3), rate_hour: C.num(d.rate_hour), rate_wait: C.num(d.rate_wait), chainup_charge: C.num(d.chainup_charge), fsc_value: C.num(d.fsc_value), other_charges: readCharges(f, 'rc_') };
       if ([m.rate_m3, m.rate_hour, m.rate_wait, m.chainup_charge, m.fsc_value].concat(m.other_charges.map(function (c) { return c.amount; })).some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
+      if (isDef && m.rate_m3 != null) return C.toast('There is no default per-m³ rate. Add a lane or a customer rate instead.');
       var old = id ? S().get('customer_rates', id) : null;
       S().save('customer_rates', Object.assign({}, old || {}, m, { id: id || window.FleetSync.uuid(), customer: name, is_default: isDef, basis: ['m3', 'hourly'].indexOf(d.basis) >= 0 ? d.basis : 'both',
         fsc_type: ['percent', 'hour', 'm3'].indexOf(d.fsc_type) >= 0 ? d.fsc_type : 'none', fsc_effective: C.dt(d.fsc_effective), effective_date: C.dt(d.effective_date), source: C.str(d.source), confidence: d.confidence === 'unknown' ? 'unknown' : 'known', notes: C.str(d.notes), created_by: old ? old.created_by : me().id, deleted: false }))
@@ -1237,7 +1292,7 @@
     function asDT(s) { if (!s) return null; var d = new Date(s); return isNaN(d) ? null : d; }
     var MONEY = '"$"#,##0.00';
     function cols() {
-      var A = admin(), rt = function (k) { return function (t) { var r = ratesFor(t); return r && r[k] != null ? +r[k] : null; }; }, am = function (k) { return function (t) { return ratesFor(t) ? amounts(t)[k] : null; }; };
+      var A = admin(), rt = function (k) { return function (t) { var r = ratesFor(t); return r && r[k] != null ? +r[k] : null; }; }, am = function (k) { return function (t) { return hasMainRate(ratesFor(t)) ? amounts(t)[k] : null; }; };
       var c = [
         ['Date', function (t) { return asDate(t.ticket_date); }, 11], ['Ticket #', function (t) { return t.ticket_number || ''; }, 12], ['Driver', function (t) { return driverLabel(t.driver_id); }, 18],
         ['Truck', function (t) { return unitLabel(t.unit_id); }, 9], ['Trailer', function (t) { return unitLabel(t.trailer_id); }, 9],
