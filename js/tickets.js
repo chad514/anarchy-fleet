@@ -16,6 +16,7 @@
     function month0() { return C.today().slice(0, 7); }
     function shiftMonth(m, n) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + n; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + C.pad(mo + 1); }
     function monthLabel(m) { if (m === 'all') return 'All months'; var d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1); return d.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' }); }
+    function monthSheetName(ym) { var names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return /^\d{4}-\d{2}$/.test(ym || '') ? names[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4) : 'No date'; }
     function n2(v) { return v == null || v === '' ? '' : (Math.round(+v * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
     function r2(v) { return Math.round((+v || 0) * 100) / 100; }
     function money(v) { return '$' + (Math.round((+v || 0) * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -323,7 +324,7 @@
     function byUnit(list) { return groupBy(list, function (t) { return t.unit_id; }, function (k) { return k ? unitLabel(k) : '(no truck)'; }); }
     function byDriver(list) { return groupBy(list, function (t) { return t.driver_id || ('name:' + (t.driver_name || '')); }, function (k) { var t = list.filter(function (x) { return (x.driver_id || ('name:' + (x.driver_name || ''))) === k; })[0]; return t ? driverLabel(t.driver_id, t.driver_name) : k; }); }
     function byCustomer(list) { return groupBy(list, function (t) { return (t.customer || '').trim(); }, function (k) { return k || '(no customer)'; }); }
-    function byMonth(list) { return groupBy(list, function (t) { return String(t.ticket_date).slice(0, 7); }, function (k) { return k; }); }
+    function byMonth(list) { return groupBy(list, function (t) { return String(t.ticket_date).slice(0, 7); }, function (k) { return monthSheetName(k); }); }
     function byLane(list) { return groupBy(list, function (t) { return laneCol(t) || '(customer card)'; }, function (k) { return k; }); }
     function byAxles(list) { return groupBy(list, function (t) { return ticketAxles(t) != null ? String(ticketAxles(t)) : ''; }, function (k) { return k ? k + ' axles' : '(no axles)'; }); }
     function distinct(field) {
@@ -364,6 +365,28 @@
     }
 
     // ---------- list page ----------
+    function listByMonth(list) {
+      var groups = [], idx = {};
+      (list || []).forEach(function (t) {
+        var k = String(t.ticket_date || '').slice(0, 7) || 'unknown';
+        if (!idx[k]) { idx[k] = { key: k, label: k === 'unknown' ? 'No date' : monthLabel(k), tickets: [] }; groups.push(idx[k]); }
+        idx[k].tickets.push(t);
+      });
+      return groups;
+    }
+    function monthListHtml(list, colCount, head, rowFn) {
+      if (!list.length) {
+        return '<div class="card table-wrap" id="lt-list"><table class="tbl lt-list"><thead>' + head + '</thead><tbody><tr><td colspan="' + colCount + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr></tbody></table></div>';
+      }
+      var groups = listByMonth(list), A = admin();
+      return '<div id="lt-list" class="lt-month-groups">' + groups.map(function (g) {
+        var s = sum(g.tickets);
+        var meta = s.n + ' ticket' + (s.n === 1 ? '' : 's') + ' · ' + n2(s.m3) + ' m³';
+        if (A && s.amt) meta += ' · ' + money(s.amt);
+        return '<details class="lt-month-block" data-month="' + esc(g.key) + '" open><summary><span class="lt-month-title">' + esc(g.label) + '</span> <span class="muted">' + meta + '</span></summary>' +
+          '<div class="card table-wrap"><table class="tbl lt-list"><thead>' + head + '</thead><tbody>' + g.tickets.map(rowFn).join('') + '</tbody></table></div></details>';
+      }).join('') + '</div>';
+    }
     function pageList(q) {
       var f = readFilter(q), A = admin(), list = applyFilter(f), tot = sum(list), monthView = f.view === 'month';
       var unitOpts = [['', 'All units']].concat(liveUnits().map(function (u) { return [u.id, u.unit_number + ' (' + u.type + ')']; }));
@@ -403,9 +426,9 @@
         (A ? totTable('By driver', byDriver(list), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(list), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(list), 'lt-by-lane') + totTable('By axles', byAxles(list), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(list), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
       var table;
       if (monthView) {
+        var mHead = '<tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num hide-sm">Axles</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr>';
         table = '<h2>Tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
-          '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num hide-sm">Axles</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
-          (list.length ? list.map(function (t) {
+          monthListHtml(list, A ? 13 : 11, mHead, function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
               (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
               '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
@@ -414,12 +437,12 @@
               '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
               '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
               (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
-          }).join('') : '<tr><td colspan="' + (A ? 13 : 11) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
-          '<p class="muted">Volumes are in cubic metres (m³). Export gives every ticket in this filter with all fields, plus a Totals sheet' + (A ? ' (by month, unit, driver and customer, with dollar amounts).' : ' (by month, unit and customer).') + '</p>';
+          }) +
+          '<p class="muted">Tickets are grouped by month. Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? ' (with dollar amounts by month, unit, driver and customer).' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row so you can estimate pay. Blank rows at the bottom of each month are included. It does not include company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       } else {
+        var aHead = '<tr><th>Date</th><th>Ticket #</th><th>Unit</th>' + (A ? '<th>Driver</th>' : '') + '<th>Customer</th><th class="hide-sm">From → To</th><th class="num hide-sm">Axles</th><th>m³ / hours</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr>';
         table = '<h2>All tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
-          '<div class="card table-wrap"><table class="tbl lt-list" id="lt-list"><thead><tr><th>Date</th><th>Ticket #</th><th>Unit</th>' + (A ? '<th>Driver</th>' : '') + '<th>Customer</th><th class="hide-sm">From → To</th><th class="num hide-sm">Axles</th><th>m³ / hours</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr></thead><tbody>' +
-          (list.length ? list.map(function (t) {
+          monthListHtml(list, A ? 10 : 8, aHead, function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
               '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
               (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
@@ -429,8 +452,8 @@
               '<td>' + esc(qtyText(t)) + '</td>' +
               (A ? '<td class="num">' + (amounts(t).rates ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
               '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
-          }).join('') : '<tr><td colspan="' + (A ? 10 : 8) + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr>') + '</tbody></table></div>' +
-          '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', newest first. Export uses the filters on this screen.</p>';
+          }) +
+          '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
       C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + stats + totals + table);
     }
@@ -1221,6 +1244,13 @@
         ['Product', function (t) { return t.product || ''; }, 16], ['Volume (m³)', function (t) { return t.volume_m3 == null ? null : +t.volume_m3; }, 11],
         ['Hours', function (t) { return t.hours == null ? null : +t.hours; }, 7],
         ['Wait hours', function (t) { return t.wait_hours == null ? null : +t.wait_hours; }, 10], ['Chain-ups', function (t) { return +t.chain_ups || 0; }, 10]];
+      if (!A) {
+        var empty = function () { return null; };
+        insertAfter(c, 'Volume (m³)', [['m³ rate', empty, 10]]);
+        insertAfter(c, 'Hours', [['Rate', empty, 10]]);
+        insertAfter(c, 'Wait hours', [['Wait rate', empty, 10]]);
+        insertAfter(c, 'Chain-ups', [['Chain-up rate', empty, 12], ['Total', empty, 12], ['My %', empty, 8], ['My pay', empty, 12]]);
+      }
       if (A) {
         c.splice(7, 0, ['Lane', function (t) { return laneCol(t) || '(customer card)'; }, 22]);
         c = c.concat([
@@ -1234,41 +1264,294 @@
         ['Approved at', function (t) { return asDT(t.approved_at); }, 17], ['Notes', function (t) { return t.notes || ''; }, 40], ['Photos', function (t) { return (t.photo_paths || []).length; }, 7],
         ['Entered', function (t) { return asDT(t.created_at); }, 17], ['Last changed', function (t) { return asDT(t.updated_at); }, 17], ['Ticket ID', function (t) { return t.id; }, 37]]);
     }
-    function buildWorkbook(X, list, f) {
-      var A = admin(), wb = X.utils.book_new(), COLS = cols();
-      var aoa = [COLS.map(function (c) { return c[0]; })].concat(list.slice().reverse().map(function (t) { return COLS.map(function (c) { return c[1](t); }); }));
-      var ws = X.utils.aoa_to_sheet(aoa, { cellDates: true });
-      // date / number formats
+    function insertAfter(arr, name, items) {
+      var i = -1, n, args;
+      for (n = 0; n < arr.length; n++) if (arr[n][0] === name) { i = n; break; }
+      if (i < 0) return;
+      args = [i + 1, 0];
+      for (n = 0; n < items.length; n++) args.push(items[n]);
+      arr.splice.apply(arr, args);
+    }
+    function colLetter(n) {
+      var s = '', i = n + 1, m;
+      while (i) { m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+      return s;
+    }
+    function colIndex(COLS, name) {
+      var i;
+      for (i = 0; i < COLS.length; i++) if (COLS[i][0] === name) return i;
+      return -1;
+    }
+    function sheetRef(name) { return "'" + String(name || '').replace(/'/g, "''") + "'"; }
+    function rowTotalF(volCol, volRateCol, hoursCol, rateCol, waitCol, waitRateCol, chainCol, chainRateCol, row) {
+      var v = colLetter(volCol) + row, vr = colLetter(volRateCol) + row;
+      var h = colLetter(hoursCol) + row, r = colLetter(rateCol) + row;
+      var w = colLetter(waitCol) + row, wr = colLetter(waitRateCol) + row;
+      var c = colLetter(chainCol) + row, cr = colLetter(chainRateCol) + row;
+      var dH = 'Summary!$B$1', dM = 'Summary!$F$1', dC = 'Summary!$H$1';
+      var noM = 'OR(' + v + '="",AND(' + vr + '="",' + dM + '=""))';
+      var noH = 'OR(' + h + '="",AND(' + r + '="",' + dH + '=""))';
+      var noW = 'OR(' + w + '="",AND(' + wr + '="",' + dH + '=""))';
+      var noC = 'OR(' + c + '="",AND(' + cr + '="",' + dC + '=""))';
+      var mAmt = 'IF(' + noM + ',0,' + v + '*IF(' + vr + '="",' + dM + ',' + vr + '))';
+      var hAmt = 'IF(' + noH + ',0,' + h + '*IF(' + r + '="",' + dH + ',' + r + '))';
+      var wAmt = 'IF(' + noW + ',0,' + w + '*IF(' + wr + '="",' + dH + ',' + wr + '))';
+      var cAmt = 'IF(' + noC + ',0,' + c + '*IF(' + cr + '="",' + dC + ',' + cr + '))';
+      return 'IF(AND(' + noM + ',' + noH + ',' + noW + ',' + noC + '),"",' + mAmt + '+' + hAmt + '+' + wAmt + '+' + cAmt + ')';
+    }
+    function myPayF(totCol, pctCol, row) {
+      var t = colLetter(totCol) + row, p = colLetter(pctCol) + row, d = 'Summary!$D$1';
+      return 'IF(' + t + '="","",IF(AND(' + p + '="",' + d + '=""),"",' + t + '*IF(' + p + '="",' + d + ',' + p + ')))';
+    }
+    var PCT = '0%';
+    function applyDriverPayFormulas(X, ws, COLS, ticketCount) {
+      var vol = colIndex(COLS, 'Volume (m³)'), volRate = colIndex(COLS, 'm³ rate');
+      var hours = colIndex(COLS, 'Hours'), rate = colIndex(COLS, 'Rate');
+      var wait = colIndex(COLS, 'Wait hours'), waitRate = colIndex(COLS, 'Wait rate');
+      var chain = colIndex(COLS, 'Chain-ups'), chainRate = colIndex(COLS, 'Chain-up rate');
+      var tot = colIndex(COLS, 'Total'), myPct = colIndex(COLS, 'My %'), myPay = colIndex(COLS, 'My pay');
+      if (hours < 0 || rate < 0 || volRate < 0 || chainRate < 0 || tot < 0) return 0;
+      var lastData = ticketCount + EXPORT_BLANK_ROWS;
+      var set = function (r0, c, obj) { ws[X.utils.encode_cell({ r: r0, c: c })] = obj; };
+      var r, row;
+      for (r = 1; r <= lastData; r++) {
+        row = r + 1;
+        set(r, volRate, { t: 'n', z: MONEY });
+        set(r, rate, { t: 'n', z: MONEY });
+        set(r, waitRate, { t: 'n', z: MONEY });
+        set(r, chainRate, { t: 'n', z: MONEY });
+        set(r, tot, { t: 'n', f: rowTotalF(vol, volRate, hours, rate, wait, waitRate, chain, chainRate, row), z: MONEY });
+        set(r, myPct, { t: 'n', z: PCT });
+        set(r, myPay, { t: 'n', f: myPayF(tot, myPct, row), z: MONEY });
+      }
+      var totalRow0 = lastData + 1, first = 2, last = lastData + 1;
+      var sumF = function (c) { return 'SUM(' + colLetter(c) + first + ':' + colLetter(c) + last + ')'; };
+      set(totalRow0, 0, { t: 's', v: 'Month totals' });
+      [tot, myPay].forEach(function (c) { set(totalRow0, c, { t: 'n', f: sumF(c), z: MONEY }); });
+      var range = X.utils.decode_range(ws['!ref']);
+      range.e.r = Math.max(range.e.r, totalRow0);
+      range.e.c = Math.max(range.e.c, COLS.length - 1);
+      ws['!ref'] = X.utils.encode_range(range);
+      ws['!autofilter'] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastData, c: COLS.length - 1 } }) };
+      return totalRow0 + 1;
+    }
+    // Patch an uncompressed (STORE) .xlsx so every worksheet freezes the header row.
+
+    function crc32(u8) {
+      if (!crc32.t) {
+        var t = new Uint32Array(256), n, c, k;
+        for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c; }
+        crc32.t = t;
+      }
+      var crc = 0xFFFFFFFF;
+      for (var i = 0; i < u8.length; i++) crc = crc32.t[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+      return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+    function u32(u8, o, v) { u8[o] = v & 255; u8[o + 1] = (v >>> 8) & 255; u8[o + 2] = (v >>> 16) & 255; u8[o + 3] = (v >>> 24) & 255; }
+    function ru16(u8, o) { return u8[o] | (u8[o + 1] << 8); }
+    function ru32(u8, o) { return (u8[o] | (u8[o + 1] << 8) | (u8[o + 2] << 16) | (u8[o + 3] << 24)) >>> 0; }
+    function strFrom(u8, o, n) { var s = ''; for (var i = 0; i < n; i++) s += String.fromCharCode(u8[o + i]); return s; }
+    function utf8(s) { var o = []; for (var i = 0; i < s.length; i++) o.push(s.charCodeAt(i) & 0xFF); return new Uint8Array(o); }
+    var PANE = '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>';
+    var PANE_OLD = '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+    function freezeXlsxHeaders(buf) {
+      var src = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      var files = [], o = 0;
+      while (o + 30 <= src.length && src[o] === 0x50 && src[o + 1] === 0x4b && src[o + 2] === 0x03 && src[o + 3] === 0x04) {
+        var method = ru16(src, o + 8), nameLen = ru16(src, o + 26), extraLen = ru16(src, o + 28);
+        var comp = ru32(src, o + 18), uncomp = ru32(src, o + 22);
+        var name = strFrom(src, o + 30, nameLen);
+        var dataStart = o + 30 + nameLen + extraLen;
+        var header = src.subarray(o, dataStart);
+        var data = src.subarray(dataStart, dataStart + comp);
+        var next = dataStart + comp;
+        if (method === 0 && /xl\/worksheets\/sheet\d+\.xml$/.test(name)) {
+          var text = strFrom(data, 0, data.length), nextText = text;
+          if (nextText.indexOf(PANE_OLD) >= 0 && nextText.indexOf('ySplit') < 0) nextText = nextText.split(PANE_OLD).join(PANE);
+          if (nextText.indexOf(' t="e"><f>') >= 0) nextText = nextText.split(' t="e"><f>').join('><f>');
+          if (nextText.indexOf(' t="e"><v>#NUM!</v></c>') >= 0) nextText = nextText.split(' t="e"><v>#NUM!</v></c>').join('/>');
+          if (nextText !== text) {
+            data = utf8(nextText);
+            var h = new Uint8Array(header);
+            u32(h, 14, crc32(data));
+            u32(h, 18, data.length);
+            u32(h, 22, data.length);
+            header = h;
+          }
+        }
+        files.push({ name: name, header: header, data: data, method: method });
+        o = next;
+      }
+      // skip to EOCD if we landed on CD (PK\1\2)
+      while (o + 4 <= src.length && !(src[o] === 0x50 && src[o + 1] === 0x4b && src[o + 2] === 0x05 && src[o + 3] === 0x06)) {
+        // central dir entry
+        if (src[o] === 0x50 && src[o + 1] === 0x4b && src[o + 2] === 0x01 && src[o + 3] === 0x02) {
+          var nlen = ru16(src, o + 28), elen = ru16(src, o + 30), clen = ru16(src, o + 32);
+          o += 46 + nlen + elen + clen;
+        } else break;
+      }
+      if (o + 22 > src.length || src[o] !== 0x50) throw new Error('Could not patch the Excel file (missing zip end).');
+      var commentLen = ru16(src, o + 20);
+      var eocdTail = src.subarray(o + 20, o + 22 + commentLen); // comment length + comment, we'll rebuild most of EOCD
+      // rebuild
+      var locals = [], central = [], offset = 0;
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i], local = new Uint8Array(f.header.length + f.data.length);
+        local.set(f.header, 0); local.set(f.data, f.header.length);
+        locals.push(local);
+        // build central directory entry from local header fields
+        var cd = new Uint8Array(46 + f.name.length);
+        cd[0] = 0x50; cd[1] = 0x4b; cd[2] = 0x01; cd[3] = 0x02;
+        cd[4] = 20; cd[5] = 0x03; // made by
+        // copy version needed through extra len from local (local offset 4, 26 bytes starting version needed)
+        for (var j = 0; j < 26; j++) cd[6 + j] = f.header[4 + j];
+        // cd layout: 6=ver need, 8=flag, 10=method, 12=time, 14=date, 16=crc, 20=comp, 24=uncomp, 28=namelen, 30=extra, 32=comment, 34=disk, 36=int attrs, 38=ext attrs, 42=offset
+        // After copying 26 bytes from local+4 into cd+6: cd[6..31] = local[4..29] which is ver, flag, method, time, date, crc, comp, uncomp, namelen, extra. Good.
+        // comment len, disk, int attrs already 0
+        u32(cd, 38, 0x81A40000); // ext attrs (optional)
+        u32(cd, 42, offset);
+        for (var k = 0; k < f.name.length; k++) cd[46 + k] = f.name.charCodeAt(k);
+        // If local had extra, we didn't copy extra into CD. SheetJS extras are usually empty.
+        var extraLen = ru16(f.header, 28);
+        if (extraLen) {
+          var cd2 = new Uint8Array(cd.length + extraLen);
+          cd2.set(cd, 0);
+          cd2.set(f.header.subarray(30 + f.name.length, 30 + f.name.length + extraLen), 46 + f.name.length);
+          cd = cd2;
+        }
+        central.push(cd);
+        offset += local.length;
+      }
+      var cdOff = offset, cdSize = 0;
+      central.forEach(function (c) { cdSize += c.length; });
+      var eocd = new Uint8Array(22 + commentLen);
+      eocd[0] = 0x50; eocd[1] = 0x4b; eocd[2] = 0x05; eocd[3] = 0x06;
+      eocd[8] = files.length & 255; eocd[9] = (files.length >> 8) & 255;
+      eocd[10] = eocd[8]; eocd[11] = eocd[9];
+      u32(eocd, 12, cdSize);
+      u32(eocd, 16, cdOff);
+      if (commentLen) eocd.set(src.subarray(o + 20, o + 22 + commentLen), 20);
+      var outLen = cdOff + cdSize + eocd.length, out = new Uint8Array(outLen), p = 0;
+      locals.forEach(function (b) { out.set(b, p); p += b.length; });
+      central.forEach(function (b) { out.set(b, p); p += b.length; });
+      out.set(eocd, p);
+      return out;
+    }
+
+
+    var EXPORT_BLANK_ROWS = 5;
+    function ticketsByMonth(list) {
+      var map = {}, keys = [];
+      (list || []).forEach(function (t) {
+        var k = String(t.ticket_date || '').slice(0, 7) || 'unknown';
+        if (!map[k]) { map[k] = []; keys.push(k); }
+        map[k].push(t);
+      });
+      keys.sort().reverse();
+      keys.forEach(function (k) {
+        map[k].sort(function (a, b) {
+          return String(a.ticket_date || '').localeCompare(String(b.ticket_date || '')) || String(a.created_at || '').localeCompare(String(b.created_at || ''));
+        });
+      });
+      return keys.map(function (k) { return { key: k, name: monthSheetName(k), tickets: map[k] }; });
+    }
+    function styleTicketSheet(X, ws, COLS) {
+      if (!ws['!ref']) return ws;
       var range = X.utils.decode_range(ws['!ref']);
       for (var r = 1; r <= range.e.r; r++) {
         COLS.forEach(function (c, ci) {
           var cell = ws[X.utils.encode_cell({ r: r, c: ci })]; if (!cell) return;
           if (cell.t === 'd') cell.z = ci === 0 ? 'yyyy-mm-dd' : 'yyyy-mm-dd hh:mm';
           else if (cell.t === 'n' && /\$/.test(c[0])) cell.z = MONEY;
+          else if (cell.t === 'n' && /^(m³ rate|Rate|Wait rate|Chain-up rate|Total|My pay|Est\. total|Est\. my pay)$/.test(c[0])) cell.z = MONEY;
+          else if (cell.t === 'n' && c[0] === 'My %') cell.z = PCT;
           else if (cell.t === 'n' && /^(Volume \(m³\)|Hours|Wait hours)$/.test(c[0])) cell.z = '0.00';
         });
       }
       ws['!cols'] = COLS.map(function (c) { return { wch: c[2] }; });
       ws['!autofilter'] = { ref: ws['!ref'] };
-      X.utils.book_append_sheet(wb, ws, 'Tickets');
-      // totals sheet
+      return ws;
+    }
+    function sheetAoa(X, COLS, tickets) {
+      var aoa = [COLS.map(function (c) { return c[0]; })].concat(tickets.map(function (t) { return COLS.map(function (c) { return c[1](t); }); }));
+      var blanks = COLS.map(function () { return ''; });
+      for (var i = 0; i < EXPORT_BLANK_ROWS; i++) aoa.push(blanks.slice());
+      var ws = styleTicketSheet(X, X.utils.aoa_to_sheet(aoa, { cellDates: true }), COLS);
+      var totalRow = 0;
+      if (!admin()) totalRow = applyDriverPayFormulas(X, ws, COLS, tickets.length);
+      return { ws: ws, totalRow: totalRow };
+    }
+
+    function buildWorkbook(X, list, f) {
+      var A = admin(), wb = X.utils.book_new(), COLS = cols();
+      var groups = ticketsByMonth(list), totalRows = {};
+      groups.forEach(function (g) {
+        var built = sheetAoa(X, COLS, g.tickets);
+        totalRows[g.name] = built.totalRow;
+        X.utils.book_append_sheet(wb, built.ws, g.name.slice(0, 31));
+      });
       var desc = ['Month: ' + monthLabel(f.month)];
       if (f.unit) desc.push('Unit: ' + unitLabel(f.unit)); if (f.driver) desc.push('Driver: ' + driverLabel(f.driver));
       if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status); if (f.q) desc.push('Search: ' + f.q);
       if (!A) desc.push('Driver: ' + me().name);
-      var T = [[(C.DB.settings.company_name || 'Fleet') + ' — load ticket totals'], [desc.join(' · ')], ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name], []], moneyRows = [];
+      var T, moneyRows = [];
+      if (!A) {
+        T = [
+          ['Default rate (/h)', null, 'Default %', null, 'Default m³ rate', null, 'Default chain-up rate', null, 'Used when a row\'s Rate, m³ rate, Chain-up rate or My % is blank. Your estimates, not company rates.'],
+          [],
+          [(C.DB.settings.company_name || 'Fleet') + ' — load ticket summary'],
+          [desc.join(' · ')],
+          ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name],
+          [],
+          ['This workbook is editable. Enter your own Rate after Hours, Wait rate after Wait hours, m³ rate after Volume, and Chain-up rate after Chain-ups. Total at the end of the row is Hours × Rate + Wait hours × Wait rate + m³ × m³ rate + Chain-ups × Chain-up rate. Enter My % as your share of the ticket (for example 25 for 25%) to get My pay. Formulas also work in the blank rows at the bottom of each month. The default rates and default % at the top of this sheet are used when a row is left blank.'],
+          ['This driver copy has no company rates or dollar amounts. The rate, Total and My pay columns are for your own estimates.'],
+          []
+        ];
+      } else {
+        T = [[(C.DB.settings.company_name || 'Fleet') + ' — load ticket summary'], [desc.join(' · ')], ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name], []];
+        T.push(['This workbook is editable. Use the blank rows at the bottom of each month for your own records.']);
+        T.push([]);
+      }
       var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.af), r2(x.ao), r2(x.amt)]); return l; };
       var block = function (title, rows) {
         T.push([title, 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : []));
         rows.forEach(function (x) { T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
         T.push(line('Total', sum(list))); if (A) moneyRows.push(T.length - 1); T.push([]);
       };
-      block('By month', byMonth(list)); block('By unit (truck)', byUnit(list)); if (A) block('By driver', byDriver(list)); block('By customer', byCustomer(list)); if (A) { block('By lane', byLane(list)); block('By axles', byAxles(list)); }
+      T.push(['Loads by month', 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : ['Est. total', 'Est. my pay']));
+      var monthHeader = T.length - 1;
+      groups.forEach(function (g) { var x = sum(g.tickets); x.label = g.name; T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
+      T.push(line('Total', sum(list))); if (A) moneyRows.push(T.length - 1);
+      var monthTotalRow = T.length - 1;
+      T.push([]);
+      block('By unit (truck)', byUnit(list)); if (A) block('By driver', byDriver(list)); block('By customer', byCustomer(list)); if (A) { block('By lane', byLane(list)); block('By axles', byAxles(list)); }
       var ws2 = X.utils.aoa_to_sheet(T);
       if (A) moneyRows.forEach(function (ri) { for (var ci = 6; ci <= 12; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
-      ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 13 }] : []);
-      X.utils.book_append_sheet(wb, ws2, 'Totals');
+      if (!A) {
+        ws2['B1'] = { t: 'n', z: MONEY };
+        ws2['D1'] = { t: 'n', z: PCT };
+        ws2['F1'] = { t: 'n', z: MONEY };
+        ws2['H1'] = { t: 'n', z: MONEY };
+        var ttCol = colLetter(colIndex(COLS, 'Total')), payCol = colLetter(colIndex(COLS, 'My pay'));
+        groups.forEach(function (g, i) {
+          var r0 = monthHeader + 1 + i, tr = totalRows[g.name], ref = sheetRef(g.name.slice(0, 31));
+          ws2[X.utils.encode_cell({ r: r0, c: 6 })] = { t: 'n', f: ref + '!' + ttCol + tr, z: MONEY };
+          ws2[X.utils.encode_cell({ r: r0, c: 7 })] = { t: 'n', f: ref + '!' + payCol + tr, z: MONEY };
+        });
+        var firstR = monthHeader + 2, lastR = monthHeader + 1 + groups.length;
+        ws2[X.utils.encode_cell({ r: monthTotalRow, c: 6 })] = { t: 'n', f: 'SUM(G' + firstR + ':G' + lastR + ')', z: MONEY };
+        ws2[X.utils.encode_cell({ r: monthTotalRow, c: 7 })] = { t: 'n', f: 'SUM(H' + firstR + ':H' + lastR + ')', z: MONEY };
+        var range = X.utils.decode_range(ws2['!ref'] || 'A1');
+        range.e.c = Math.max(range.e.c, 8);
+        ws2['!ref'] = X.utils.encode_range(range);
+      }
+      ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 13 }] : [{ wch: 16 }, { wch: 14 }]);
+      if (ws2['!ref']) ws2['!autofilter'] = { ref: 'A' + (monthHeader + 1) + ':' + (A ? 'B' : 'H') + (monthHeader + 1 + groups.length) };
+      X.utils.book_append_sheet(wb, ws2, 'Summary');
       return wb;
+    }
+    function writeWorkbook(X, wb) {
+      return freezeXlsxHeaders(X.write(wb, { bookType: 'xlsx', type: 'array', compression: false }));
     }
     function fileName(f) {
       var bits = ['load-tickets', f.month === 'all' ? 'all-months' : f.month];
@@ -1281,7 +1564,7 @@
       var f = readFilter(C.parseHash().q), list = applyFilter(f);
       if (!list.length) return C.toast('No tickets in this filter to export.');
       loadXLSX().then(function (X) {
-        var buf = X.write(buildWorkbook(X, list, f), { bookType: 'xlsx', type: 'array', compression: true });
+        var buf = writeWorkbook(X, buildWorkbook(X, list, f));
         C.download(fileName(f), buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         C.toast('Exported ' + list.length + ' ticket' + (list.length === 1 ? '' : 's') + ' to Excel.');
       }).catch(function (e) { C.toast(e.message || String(e)); });
@@ -1307,6 +1590,6 @@
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane };
+    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders };
   };
 })();
