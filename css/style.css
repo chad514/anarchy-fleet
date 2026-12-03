@@ -534,3 +534,27 @@ nav#nav .view-as-btn.on{background:var(--primary);color:#fff;border-color:var(--
 /* Required ticket tiles (same card style as the Home dashboard) */
 button.stat{display:flex;font:inherit;width:100%;text-align:left;cursor:pointer;-webkit-appearance:none;appearance:none;color:inherit}
 #required-tickets-form .stat.req-off{opacity:.92}
+
+/* WorkHub wallet cards */
+.wc-intro{max-width:42rem;margin:.25rem 0 1rem}
+.wc-list{display:flex;flex-direction:column;gap:.65rem;margin:0 0 1.5rem}
+a.card.wc-row{display:flex;gap:.75rem;align-items:center;text-decoration:none;color:inherit;padding:.7rem .85rem}
+a.card.wc-row.done{opacity:.92}
+.wc-thumb{width:92px;height:58px;object-fit:cover;border-radius:6px;background:#ececec;flex:0 0 auto;border:1px solid #e2e2e2}
+.wc-side{margin-left:auto;text-align:right;flex:0 0 auto}
+.badge.b-wait{background:#fef3c7;color:#92400e}
+.badge.b-full{background:#dcfce7;color:#166534}
+.wc-preview-wrap{margin:1rem 0 .4rem;background:#1a1a1a;border-radius:10px;overflow:hidden;text-align:center}
+.wc-preview-wrap img{max-width:100%;height:auto;display:block;margin:0 auto}
+.wc-preview-legend{display:flex;flex-wrap:wrap;gap:.75rem 1.25rem;font-size:.85rem;margin:0 0 1rem;color:#555}
+.wc-preview-legend i.k-worker{color:#ac322e;font-style:normal;font-weight:700}
+.wc-preview-legend i.k-employer{color:#1d4ed8;font-style:normal;font-weight:700}
+.wc-attest{margin:1rem 0;padding:.75rem .9rem;background:#f7f7f7;border-radius:8px}
+.wc-when{margin-top:.4rem;font-size:.9rem}
+.wc-audit code,.wc-audit #wc-hash{font-size:.78rem;word-break:break-all}
+.wc-stats{display:flex;flex-wrap:wrap;gap:.75rem;margin:0 0 1rem}
+.wc-stats .ms{flex:1 1 8rem;background:#f7f7f7;border-radius:10px;padding:.75rem .9rem}
+.wc-filter{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .85rem}
+.wc-filter .chip{display:inline-block;padding:.25rem .7rem;border-radius:999px;background:#eee;color:inherit;text-decoration:none;font-weight:700;font-size:.85rem}
+.wc-filter .chip.on{background:var(--primary);color:#fff}
+.signed-box{background:#dcfce7;border:1px solid #86efac;padding:.85rem 1rem;margin:1rem 0}

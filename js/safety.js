@@ -41,6 +41,7 @@
       'Load Securement / Weights & Dimensions': TICKET_LOAD, 'Load Securement (NSC Std 10)': TICKET_LOAD,
       'Load Securement': TICKET_LOAD, 'NSC Std 10': TICKET_LOAD, 'NSC Standard 10': TICKET_LOAD,
       'Weights & Dimensions': TICKET_LOAD, 'Weights and Dimensions': TICKET_LOAD,
+      'Alberta Hours of Service': TICKET_HOS, 'Hours of Service': TICKET_HOS, 'HOS': TICKET_HOS,
       'Commercial Vehicles': TICKET_LOAD, 'Commercial Vehicle': TICKET_LOAD,
       'Comercial Vehicles': TICKET_LOAD, 'Comercial Vehicle': TICKET_LOAD
     };
@@ -159,21 +160,24 @@
     function todo(wid) {
       var rec = recordOf(wid), lic = rec ? [rec.licence_expiry, rec.medical_expiry].filter(function (d) { var l = d && level(d); return l === 'expired' || l === 'window1'; }) : [];
       var missingReq = requiredTickets().filter(function (type) { return !ticketsOf(wid).some(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; }); });
+      var wallet = list('wallet_cards').filter(function (c) { return c.worker_id === wid && c.status !== 'fully_signed'; }).length;
       return { docs: docsToSign(wid), tickets: lic.length + missingReq.length, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
-        flha: list('hazard_assessments').filter(function (h) { return h.worker_id === wid && h.status === 'open'; }) };
+        flha: list('hazard_assessments').filter(function (h) { return h.worker_id === wid && h.status === 'open'; }),
+        wallet: wallet };
     }
     function navCounts() {
       if (!me() || !S()) return {};
       var t = todo(me().id), pol = t.docs.filter(function (d) { return d.category === 'policy'; }).length, proc = t.docs.length - pol;
-      var o = { policy: pol, procedure: proc, bulletins: t.bulletins.length, training: t.training.length, tickets: t.tickets, actions: t.actions.length };
+      var o = { policy: pol, procedure: proc, bulletins: t.bulletins.length, training: t.training.length, tickets: t.tickets, actions: t.actions.length, wallet: t.wallet || 0 };
       if (admin()) {
         o.incidents = list('incidents').filter(function (i) { return i.status !== 'closed'; }).length;
         o.actions = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; }).length;
+        o.wallet = list('wallet_cards').filter(function (c) { return c.status !== 'fully_signed'; }).length;
       }
-      o.todo = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length;
+      o.todo = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + (t.wallet || 0);
       return o;
     }
-    var TILE_IC = { 'todo-docs': 'book', 'todo-bulletins': 'megaphone', 'todo-training': 'shield', 'todo-tickets': 'award', 'todo-actions': 'target', 'todo-flha': 'hardhat' };
+    var TILE_IC = { 'todo-docs': 'book', 'todo-bulletins': 'megaphone', 'todo-training': 'shield', 'todo-tickets': 'award', 'todo-actions': 'target', 'todo-flha': 'hardhat', 'todo-wallet': 'wallet' };
     function ic(n, cls) { return C.icon ? C.icon(n, cls) : ''; }
     function tile(href, n, label, id, kind) {
       return '<a class="todo-tile ' + (n ? (kind || 't-due') : 't-done') + '" href="' + href + '" id="' + id + '">' + ic(TILE_IC[id] || 'check', 'tile-ic') + '<b>' + (n ? n : '✓') + '</b><span>' + esc(label) + '</span></a>';
@@ -187,6 +191,7 @@
         tile('#/tickets', t.tickets, t.tickets ? 'Tickets / licence expiring' : 'Tickets current', 'todo-tickets') +
         (t.actions.length ? tile('#/actions', t.actions.length, 'Corrective actions for you', 'todo-actions') : '') +
         (t.flha.length ? tile('#/flha/' + t.flha[0].id, t.flha.length, 'Open FLHA to close out', 'todo-flha', 't-info') : '') +
+        tile('#/wallet-cards', t.wallet, t.wallet ? 'Wallet cards to sign' : 'Wallet cards signed', 'todo-wallet', t.wallet ? 't-due' : 't-done') +
         (extra || '') + '</div>';
     }
     // admin dashboard: safety & people at a glance + people expiries
@@ -209,13 +214,14 @@
       var expiredN = exp.filter(function (x) { return x.i.level === 'expired'; }).length;
       var soonN = exp.filter(function (x) { return x.i.level === 'window1'; }).length;
       var t = todo(me().id);
-      var mine = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + t.flha.length;
+      var mine = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + t.flha.length + (t.wallet || 0);
       var bits = [];
       if (t.docs.length) bits.push('Policy to sign');
       if (t.bulletins.length) bits.push('bulletin to acknowledge');
       if (t.training.length) bits.push('training due');
       if (t.tickets) bits.push('ticket / licence');
       if (t.actions.length) bits.push('corrective action');
+      if (t.wallet) bits.push('wallet card to sign');
       var incSub = 'None open';
       if (inc.length) {
         var last = inc.slice().sort(function (a, b) { return String(b.occurred_on || b.created_at || '').localeCompare(String(a.occurred_on || a.created_at || '')); })[0];
@@ -887,7 +893,7 @@
       var w = C.windows();
       return '<table><thead><tr>' + (showWorker ? '<th>Worker</th>' : '') + '<th>Training</th><th>Completed</th><th>Renew by</th></tr></thead><tbody>' + rs.map(function (r) {
         var l = r.expires_on ? level(r.expires_on) : 'ok';
-        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + signoffBlock(r, true) + '</td><td>' + esc(r.completed_on) + '</td><td>' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
+        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + signoffBlock(r, true) + ((r.file_paths || []).length ? '<div class="muted">' + fileLinks(r.file_paths) + '</div>' : '') + '</td><td>' + esc(r.completed_on) + '</td><td>' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
       }).join('') + '</tbody></table>';
     }
     pages.course = function (q, id) {
@@ -1228,7 +1234,7 @@
       var selectedType = canonTicketType(t.ticket_type);
       if (TICKET_TYPES.indexOf(selectedType) < 0) selectedType = t.ticket_type;
       C.layout(isNew ? (otherMode ? 'Add other ticket' : 'Add ticket') : 'Ticket', back(backTo, backLabel) + '<h1>' + (isNew ? (otherMode ? 'Add a ticket you already hold' : 'Add a ticket / certificate') : esc(ticketTypeLabel(t))) + '</h1>' +
-        ((t.photo_paths || []).length ? '<div class="card">' + fileLinks(t.photo_paths) + '</div>' : '') +
+        (((t.photo_paths || []).length || (t.file_paths || []).length) ? '<div class="card">' + fileLinks((t.photo_paths || []).concat(t.file_paths || [])) + '</div>' : '') +
         '<form class="card" data-form="sf-ticket" data-id="' + (isNew ? '' : t.id) + '" data-other="' + (otherMode ? '1' : '') + '"><div class="grid">' + (A ? select('Worker', 'worker_id', workerOptions(), t.worker_id) : '<input type="hidden" name="worker_id" value="' + me().id + '">') +
         (otherMode
           ? '<input type="hidden" name="ticket_type" value="Other">' + field('Name of ticket', 'title', t.title, { required: true, placeholder: 'e.g. First Aid from a previous employer' })
@@ -1375,7 +1381,7 @@
     return {
       route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, todo: todo,
       tableNames: { worker_records: 'Worker details', tickets: 'Ticket', documents: 'Document', bulletins: 'Bulletin', acknowledgements: 'Signature / acknowledgement', meetings: 'Safety meeting',
-        hazard_assessments: 'Hazard assessment', incidents: 'Incident report', corrective_actions: 'Corrective action', courses: 'Course', course_keys: 'Quiz answers', course_attempts: 'Quiz answers', training_records: 'Training record' }
+        hazard_assessments: 'Hazard assessment', incidents: 'Incident report', corrective_actions: 'Corrective action', courses: 'Course', course_keys: 'Quiz answers', course_attempts: 'Quiz answers', training_records: 'Training record', wallet_cards: 'Wallet card' }
     };
   };
 })();

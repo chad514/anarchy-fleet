@@ -11,7 +11,7 @@
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
   try {
     var _linkBlob = String(location.hash || '') + String(location.search || '');
     var _linkType = /(?:^|[?#&])type=([a-zA-Z0-9_]+)/.exec(_linkBlob);
@@ -116,6 +116,7 @@
     if (p === '/units') return !!(A && q.dnd !== '1' && q.mine !== '1');
     if (p === '/binders' || p === '/compliance') return !!A;
     if (p === '/flha') return !A;
+    if (p === '/wallet-cards' || p === '/wallet-cards/admin') return true;
     return false;
   }
   function parentHash(h) {
@@ -145,6 +146,8 @@
     if (/^\/action(\/|$)/.test(p)) return p === '/actions' ? '#/' : '#/actions';
     if (p === '/training/record/new' || /^\/course(\/|$)/.test(p)) return '#/training';
     if (/^\/ticket(\/|$)/.test(p) && p !== '/tickets') return '#/tickets';
+    if (/^\/wallet-cards\//.test(p)) return adminView() ? '#/wallet-cards/admin' : '#/wallet-cards';
+    if (p === '/wallet-cards') return '#/';
     if ((m = p.match(new RegExp('^/worker/' + U + '/edit$')))) return '#/worker/' + m[1];
     if ((m = p.match(new RegExp('^/worker/' + U + '$'))) || p === '/workers' || p === '/me') return p.indexOf('/worker/') === 0 ? '#/workers' : '#/';
     return '#/';
@@ -351,17 +354,17 @@
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
-      sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/compliance', 'Compliance', 0, '', 'chart')]
-        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield')]) +
+      sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
+        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')]) +
       sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings')] : []).concat([L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
       '</nav>';
   }
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
   function tabBar() {
     var A = adminView(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
-    var T = function (href, text, ic, id, count) { var on = href.split('?')[0] === h || (href === '#/' && (h === '#/' || h === '')); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text) + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
+    var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text) + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
     return '<div class="tabbar no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield')
-      : T('#/', 'Home', 'home', '', n.todo) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/inspector', 'Inspector', 'eye', 'tab-inspector') + T('#/flha', 'Safety', 'hardhat')) +
+      : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/flha', 'Safety', 'hardhat')) +
       '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
 
@@ -872,6 +875,7 @@
       { id: 'todo-bulletins', ic: 'megaphone', cls: tdo.bulletins.length ? 't-info' : 't-done', val: tdo.bulletins.length ? tdo.bulletins.length : '✓', title: 'Bulletins', sub: tdo.bulletins.length ? (tdo.bulletins[0].title || 'Bulletin to acknowledge') : 'Bulletins read', href: '#/bulletins' },
       { id: 'todo-training', ic: 'shield', cls: tdo.training.length ? 't-due' : 't-done', val: tdo.training.length ? tdo.training.length : '✓', title: 'Training', sub: tdo.training.length ? tdo.training.length + ' assigned' : 'All assigned training is up to date', href: '#/training' },
       { id: 'todo-tickets', ic: 'award', cls: tdo.tickets ? 't-info' : 't-done', val: tdo.tickets ? tdo.tickets : '✓', title: 'Tickets / licence', sub: tdo.tickets ? 'Expiring or due soon' : 'Tickets current', href: '#/tickets' },
+      { id: 'todo-wallet', ic: 'wallet', cls: tdo.wallet ? 't-due' : 't-done', val: tdo.wallet ? tdo.wallet : '✓', title: 'Wallet cards', sub: tdo.wallet ? (tdo.wallet + ' card' + (tdo.wallet === 1 ? '' : 's') + ' awaiting your signature') : 'All wallet cards signed', href: '#/wallet-cards' },
       { id: 'todo-actions', ic: 'target', cls: tdo.actions.length ? 't-info' : 't-done', val: tdo.actions.length, title: 'Corrective actions', sub: tdo.actions.length ? tdo.actions.length + ' action' + (tdo.actions.length === 1 ? '' : 's') + ' assigned to you' : 'Nothing assigned to you', href: '#/actions' },
       { id: 'todo-flha', ic: 'hardhat', cls: tdo.flha.length ? 't-info' : 't-done', val: tdo.flha.length, title: 'Open FLHA', sub: tdo.flha.length ? 'Field-level assessment to close out' : 'Nothing to close out', href: tdo.flha.length ? '#/flha/' + tdo.flha[0].id : '#/flha' },
       { id: 'todo-binder', ic: 'binder', cls: gaps ? 't-due' : (soon ? 't-info' : 't-done'), val: gaps || soon || '✓', title: 'Binder papers', sub: gaps ? (gaps + ' item' + (gaps === 1 ? '' : 's') + ' missing / overdue' + (soon ? ' · ' + soon + ' due soon' : '')) : (soon ? soon + ' item' + (soon === 1 ? '' : 's') + ' due ≤ 30 days' : 'Binder papers on file'), href: bindHref }
@@ -1211,6 +1215,7 @@
     if (p === '/equipment') return pages.equipment();
     if (BD && BD.route(p, r.q)) return;
     if (LT && LT.route(p, r.q)) return;
+    if (WC && WC.route(p, r.q)) return;
     if (SF && SF.route(p, r.q)) return;
     go('#/');
   }
@@ -1999,6 +2004,7 @@
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
   if (window.FleetBinder) BD = window.FleetBinder(CTX);
   if (window.FleetTickets) LT = window.FleetTickets(CTX);
+  if (window.FleetWallet) WC = window.FleetWallet(CTX);
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }

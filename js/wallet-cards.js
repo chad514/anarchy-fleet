@@ -1,0 +1,353 @@
+/* Fleet Manager — WorkHub wallet cards. Drivers sign the left (worker) line
+   themselves; the employer representative has already signed the right line.
+   Stamping is client-side with pdf-lib and queued offline like other files. */
+(function () {
+  'use strict';
+  var PAGE_H = 792, END_INSET = 5, LINE_GAP = 0.4;
+  // Shared by all 50 WorkHub cards (verified). PyMuPDF y-down; smaller y is
+  // the left/worker line after a 90° CCW read-rotation.
+  var WORKER_LINE = { x0: 248, y0: 137, x1: 249, y1: 209 };
+  var TITLE_ALIASES = {
+    'Alberta Hours of Service': 'Hours of Service (HOS)',
+    'Hours of Service': 'Hours of Service (HOS)',
+    'HOS': 'Hours of Service (HOS)',
+    'Commercial Vehicles': 'Commercial Vehicles (Load Securement / Weights & Dimensions)',
+    'Commercial Vehicle': 'Commercial Vehicles (Load Securement / Weights & Dimensions)'
+  };
+
+  window.FleetWallet = function (C) {
+    var esc = C.esc, pages = C.pages, forms = C.forms, acts = C.acts;
+    var UUIDRE = '([0-9a-fA-F-]{36})';
+    function S() { return C.S; }
+    function me() { return C.user; }
+    function admin() { return C.isAdmin(); }
+    function adminView() { return C.adminView ? C.adminView() : admin(); }
+    function list() { return S().list('wallet_cards'); }
+    function get(id) { return S().get('wallet_cards', id); }
+    function name(id) { return C.driverName(id) || '—'; }
+    function back(href, text) { return '<p class="no-print"><a href="' + href + '">← ' + esc(text) + '</a></p>'; }
+    function ic(n, cls) { return C.icon ? C.icon(n, cls) : ''; }
+    function mine(wid) { return list().filter(function (c) { return c.worker_id === (wid || me().id); }); }
+    function awaiting(wid) { return mine(wid).filter(function (c) { return c.status !== 'fully_signed'; }); }
+    function awaitingCount(wid) { return awaiting(wid).length; }
+    function fmtDay(d) {
+      if (!d) return '—';
+      return C.fmtDay ? C.fmtDay(d) : String(d).slice(0, 10);
+    }
+    function fmtDT(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Winnipeg', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' (America/Winnipeg)';
+      } catch (e) { return (C.fmtDT(iso) || String(iso)) + ' (America/Winnipeg)'; }
+    }
+
+    function nowParts() {
+      var d = new Date();
+      return { iso: d.toISOString(), label: fmtDT(d.toISOString()), date: d };
+    }
+
+    var PAD = { strokes: [], current: null, signed: false };
+
+    function initPad(canvas) {
+      PAD = { strokes: [], current: null, signed: false };
+      var ctx = canvas.getContext('2d'), drawing = false, last = null;
+      var r = window.devicePixelRatio || 1;
+      var resize = function () {
+        var w = Math.min(560, (canvas.parentNode.clientWidth || 300) - 4);
+        canvas.style.width = w + 'px'; canvas.style.height = '160px';
+        canvas.width = w * r; canvas.height = 160 * r;
+        ctx.setTransform(r, 0, 0, r, 0, 0);
+        redraw(canvas);
+      };
+      var pos = function (e) { var b = canvas.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+      canvas.addEventListener('pointerdown', function (e) {
+        drawing = true; last = pos(e); PAD.current = [last];
+        try { canvas.setPointerCapture(e.pointerId); } catch (x) { }
+        e.preventDefault();
+      });
+      canvas.addEventListener('pointermove', function (e) {
+        if (!drawing) return;
+        var p = pos(e);
+        ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+        last = p; PAD.current.push(p); PAD.signed = true; C.setDirty && C.setDirty(true);
+        e.preventDefault();
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) {
+        canvas.addEventListener(ev, function () {
+          if (drawing && PAD.current && PAD.current.length > 1) PAD.strokes.push(PAD.current);
+          drawing = false; PAD.current = null;
+        });
+      });
+      resize();
+    }
+    function redraw(canvas) {
+      var ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+      PAD.strokes.forEach(function (s) {
+        if (!s.length) return;
+        ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y);
+        for (var i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+        ctx.stroke();
+      });
+    }
+    function clearPad(canvas) { PAD.strokes = []; PAD.signed = false; redraw(canvas); }
+    function undoPad(canvas) { PAD.strokes.pop(); PAD.signed = PAD.strokes.length > 0; redraw(canvas); }
+
+    function workerPlacement(imgW, imgH, pageH) {
+      var along = (WORKER_LINE.y1 - WORKER_LINE.y0) - 2 * END_INSET;
+      var across = along * (imgH / imgW);
+      return {
+        x: Math.max(WORKER_LINE.x0, WORKER_LINE.x1) + LINE_GAP,
+        y: pageH - (WORKER_LINE.y0 + END_INSET),
+        width: along,
+        height: across,
+        rotate: -90
+      };
+    }
+    function hex(buf) {
+      return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }
+    async function stampWorkerLine(pdfBytes, pngBytes) {
+      var lib = window.PDFLib;
+      if (!lib) throw new Error('pdf-lib failed to load');
+      var pdf = await lib.PDFDocument.load(pdfBytes);
+      var page = pdf.getPages()[0];
+      var png = await lib.PDFDocument.prototype.embedPng
+        ? await pdf.embedPng(pngBytes)
+        : await pdf.embedPng(pngBytes);
+      var place = workerPlacement(png.width, png.height, page.getSize().height);
+      page.drawImage(png, {
+        x: place.x, y: place.y, width: place.width, height: place.height,
+        rotate: lib.degrees(place.rotate)
+      });
+      var out = await pdf.save();
+      var hash = hex(await crypto.subtle.digest('SHA-256', out));
+      return { bytes: out, hash: hash };
+    }
+    function padPngBytes(canvas) {
+      return new Promise(function (res, rej) {
+        canvas.toBlob(function (b) {
+          if (!b) return rej(new Error('empty signature'));
+          b.arrayBuffer().then(function (ab) { res(new Uint8Array(ab)); });
+        }, 'image/png');
+      });
+    }
+    async function readFileBytes(path) {
+      var f = await S().getFile(path);
+      if (f && f.data) return new Uint8Array(f.data);
+      var url = await S().fileUrl(path);
+      if (!url) throw new Error('Could not load the wallet card PDF (try Sync now).');
+      var ab = await (await fetch(url)).arrayBuffer();
+      return new Uint8Array(ab);
+    }
+
+    function previewHtml(card) {
+      var src = card.preview_path || '';
+      return '<figure class="wc-preview-wrap" id="wc-preview-fig">' +
+        (src ? '<img id="wc-preview" alt="Wallet card front" data-src="' + esc(src) + '">' : '<div class="muted" style="padding:1rem">No preview image on file. Open the PDF after you sign.</div>') +
+        '</figure>' +
+        '<div class="wc-preview-legend"><span>Left line: <i class="k-worker">you sign here</i> (labelled with your name)</span>' +
+        '<span>Right line: <i class="k-employer">employer representative' + (card.employer_signed_by ? ' · ' + esc(name(card.employer_signed_by)) : '') + '</i></span></div>';
+    }
+    function hydratePreviews() {
+      Array.prototype.forEach.call(document.querySelectorAll('img[data-src]'), function (img) {
+        S().fileUrl(img.getAttribute('data-src')).then(function (url) { if (url) img.src = url; });
+      });
+    }
+
+    function listPage() {
+      var A = adminView(), cards = A ? list() : mine();
+      if (A) return C.go('#/wallet-cards/admin');
+      var wait = cards.filter(function (c) { return c.status !== 'fully_signed'; });
+      var done = cards.filter(function (c) { return c.status === 'fully_signed'; });
+      var row = function (c) {
+        var waiting = c.status !== 'fully_signed';
+        return '<a class="card wc-row' + (waiting ? '' : ' done') + '" href="#/wallet-cards/' + c.id + '" id="card-' + c.id + '">' +
+          (c.preview_path ? '<img class="wc-thumb" data-src="' + esc(c.preview_path) + '" alt="">' : '<span class="wc-thumb"></span>') +
+          '<div class="bd-main"><div class="bd-title">' + esc(c.title) + '</div>' +
+          '<div class="bd-meta muted">' + (c.certificate_number ? 'Cert. #' + esc(c.certificate_number) : '') +
+            (c.issued_on ? ' · Issued ' + esc(fmtDay(c.issued_on)) : '') +
+            (c.expires_on ? ' · Expires ' + esc(fmtDay(c.expires_on)) : '') + '</div></div>' +
+          '<div class="wc-side"><span class="badge ' + (waiting ? 'b-wait' : 'b-full') + '">' + (waiting ? 'Awaiting your signature' : 'Fully signed') + '</span>' +
+            (C.pending('wallet_cards', c.id) || '') + '</div></a>';
+      };
+      C.layout('Sign my wallet cards',
+        '<div class="page-head"><div><div class="eyebrow">Driver portal · ' + esc(me().name) + '</div>' +
+        '<h1>Sign my wallet cards</h1></div></div>' +
+        '<p class="wc-intro">The employer representative has already signed the <b>right-hand</b> line. To be DOT compliant, you still need to sign the <b>left-hand</b> line (the one labelled with your name) yourself.</p>' +
+        (wait.length ? '<h2>Awaiting your signature <span class="nav-n">' + wait.length + '</span></h2><div class="wc-list" id="wc-waiting">' + wait.map(row).join('') + '</div>' : '<div class="flash ok" id="wc-caught-up">You’re caught up — every card is fully signed.</div>') +
+        (done.length ? '<h2>Fully signed</h2><div class="wc-list" id="wc-done">' + done.map(row).join('') + '</div>' : ''));
+      hydratePreviews();
+    }
+
+    function auditHtml(card) {
+      return '<div class="card wc-audit" id="wc-audit"><h2 style="margin-top:0">Audit trail</h2><dl class="kv">' +
+        '<dt>Status</dt><dd>' + (card.status === 'fully_signed' ? '<span class="badge b-full">Fully signed</span>' : '<span class="badge b-wait">Awaiting driver</span>') + '</dd>' +
+        '<dt>Employer signer</dt><dd>' + esc(name(card.employer_signed_by)) + (card.employer_signed_by ? ' <code>' + esc(card.employer_signed_by) + '</code>' : '') + '</dd>' +
+        '<dt>Employer signed at</dt><dd>' + esc(fmtDT(card.employer_signed_at)) + '</dd>' +
+        '<dt>Driver signer</dt><dd>' + (card.driver_signed_by ? esc(name(card.driver_signed_by)) + ' <code>' + esc(card.driver_signed_by) + '</code>' : '—') + '</dd>' +
+        '<dt>Driver signed at</dt><dd>' + esc(fmtDT(card.driver_signed_at)) + '</dd>' +
+        '<dt>Attestation</dt><dd>' + (card.driver_attested ? 'Yes — “I confirm this is my signature”' : '—') + '</dd>' +
+        '<dt>SHA-256</dt><dd>' + (card.sha256 ? '<code id="wc-hash">' + esc(card.sha256) + '</code>' : '—') + '</dd>' +
+        '<dt>Attached to</dt><dd>' + attachLabel(card) + '</dd>' +
+        '</dl></div>';
+    }
+    function attachLabel(card) {
+      if (card.ticket_id) {
+        var t = S().get('tickets', card.ticket_id);
+        return 'Ticket' + (t ? ' · ' + esc(t.ticket_type || t.title || card.title) : '') + ' <code>' + esc(card.ticket_id) + '</code>';
+      }
+      if (card.training_record_id) {
+        var r = S().get('training_records', card.training_record_id);
+        return 'Training record' + (r ? ' · ' + esc(r.title) : '') + ' <code>' + esc(card.training_record_id) + '</code>';
+      }
+      return '—';
+    }
+
+    function signPage(id) {
+      var card = get(id);
+      if (!card) return C.go('#/wallet-cards');
+      if (!admin() && card.worker_id !== me().id) return C.denied();
+      var done = card.status === 'fully_signed';
+      var when = nowParts();
+      var body = back(adminView() ? '#/wallet-cards/admin' : '#/wallet-cards', 'Wallet cards') +
+        '<div class="page-head"><div><div class="eyebrow">' + esc(name(card.worker_id)) + ' · WorkHub wallet card</div>' +
+        '<h1>' + esc(card.title) + '</h1></div></div>' +
+        '<div class="muted">' + (card.certificate_number ? 'Cert. #' + esc(card.certificate_number) : '') +
+          (card.issued_on ? ' · Issued ' + esc(fmtDay(card.issued_on)) : '') +
+          (card.expires_on ? ' · Expires ' + esc(fmtDay(card.expires_on)) : '') + '</div>' +
+        previewHtml(card);
+      if (done) {
+        body += '<div class="card signed-box" id="signed-box">✅ Fully signed ' + esc(fmtDT(card.driver_signed_at)) + '.</div>' + auditHtml(card);
+      } else if (adminView() && card.worker_id !== me().id) {
+        body += '<div class="flash warn" id="wc-admin-wait">Awaiting this driver’s own signature. You cannot sign the worker line for them.</div>' + auditHtml(card);
+      } else {
+        body += '<form class="card sign-card" id="sign-form" data-form="wc-sign" data-id="' + card.id + '">' +
+          '<h2 style="margin-top:0">Sign the left line</h2>' +
+          '<p class="muted">Sign with your finger or mouse. This is saved onto the wallet card (the line labelled with your name). The employer has already signed the right side.</p>' +
+          '<div class="sig-label">Your signature</div>' +
+          '<div class="sig-wrap"><canvas id="sig-wallet" class="sf-sig" height="160"></canvas>' +
+          '<div class="sig-toolbar"><button type="button" class="btn sm sec" id="sig-clear" data-act="wc-sig-clear">Clear</button>' +
+          '<button type="button" class="btn sm sec" id="sig-undo" data-act="wc-sig-undo">Undo</button></div></div>' +
+          '<div class="muted">Sign with your finger (or mouse) above.</div>' +
+          '<div class="wc-attest">' +
+            '<label class="check"><input type="checkbox" id="sig-attest" name="attest"> I confirm this is my signature</label>' +
+            '<div class="wc-when">Date and time of signing: <b id="sig-when">' + esc(when.label) + '</b></div>' +
+          '</div>' +
+          '<div class="actions"><button type="submit" class="btn big" id="sig-save">Sign &amp; save</button></div>' +
+          '<p class="muted">Works offline — the signed PDF uploads when you have service.</p>' +
+          '</form><p id="sig-err" class="flash err" hidden></p>';
+      }
+      C.layout(card.title, body);
+      hydratePreviews();
+      if (!done && document.getElementById('sig-wallet')) {
+        initPad(document.getElementById('sig-wallet'));
+        document.getElementById('sig-clear').onclick = function () { clearPad(document.getElementById('sig-wallet')); };
+        document.getElementById('sig-undo').onclick = function () { undoPad(document.getElementById('sig-wallet')); };
+        var tick = setInterval(function () {
+          var el = document.getElementById('sig-when'); if (!el) { clearInterval(tick); return; }
+          el.textContent = nowParts().label;
+        }, 1000);
+      }
+    }
+
+    forms['wc-sign'] = function (f, d) {
+      var id = f.getAttribute('data-id'), card = get(id), canvas = document.getElementById('sig-wallet');
+      var err = document.getElementById('sig-err');
+      if (err) err.hidden = true;
+      if (!card) return;
+      if (card.worker_id !== me().id) { C.toast('You can only sign your own wallet cards.'); return; }
+      if (!PAD.signed) { if (err) { err.hidden = false; err.textContent = 'Please sign on the pad first.'; } return; }
+      if (!document.getElementById('sig-attest').checked) { if (err) { err.hidden = false; err.textContent = 'Please confirm this is your signature.'; } return; }
+      var btn = document.getElementById('sig-save');
+      if (btn) { btn.disabled = true; btn.textContent = 'Signing…'; }
+      var when = nowParts();
+      padPngBytes(canvas).then(function (pngBytes) {
+        return readFileBytes(card.employer_file_path).then(function (pdfBytes) {
+          return stampWorkerLine(pdfBytes, pngBytes);
+        });
+      }).then(function (stamped) {
+        var path = 'wallet-cards/' + card.worker_id + '/' + card.id + '-signed.pdf';
+        var blob = new Blob([stamped.bytes], { type: 'application/pdf' });
+        return S().putFile(path, blob).then(function () {
+          var row = Object.assign({}, card, {
+            status: 'fully_signed',
+            driver_signed_by: me().id,
+            driver_signed_at: when.iso,
+            driver_attested: true,
+            signed_file_path: path,
+            sha256: stamped.hash,
+            deleted: false
+          });
+          return S().save('wallet_cards', row).then(function () {
+            C.flash('ok', 'Wallet card signed.' + (C.online && C.online() ? '' : ' It will upload when you have service.'));
+            C.go('#/wallet-cards/' + card.id);
+          });
+        });
+      }).catch(function (e) {
+        if (err) { err.hidden = false; err.textContent = 'Could not stamp the card: ' + (e && e.message ? e.message : e); }
+        if (btn) { btn.disabled = false; btn.textContent = 'Sign & save'; }
+      });
+    };
+
+    function adminPage(q) {
+      if (!adminView()) return C.go('#/wallet-cards');
+      q = q || {};
+      var cards = list().slice();
+      var wait = cards.filter(function (c) { return c.status !== 'fully_signed'; });
+      var done = cards.filter(function (c) { return c.status === 'fully_signed'; });
+      var filter = q.status || 'all';
+      var shown = cards.filter(function (c) {
+        if (filter === 'awaiting_driver' && c.status === 'fully_signed') return false;
+        if (filter === 'fully_signed' && c.status !== 'fully_signed') return false;
+        return true;
+      }).sort(function (a, b) {
+        var ad = a.status === 'fully_signed' ? 0 : 1, bd = b.status === 'fully_signed' ? 0 : 1;
+        if (ad !== bd) return ad - bd;
+        return (name(a.worker_id) + a.title).localeCompare(name(b.worker_id) + b.title);
+      });
+      var chip = function (id, label) {
+        return '<a class="chip' + (filter === id ? ' on' : '') + '" href="#/wallet-cards/admin' + (id === 'all' ? '' : '?status=' + id) + '">' + label + '</a>';
+      };
+      var rows = shown.map(function (c) {
+        var full = c.status === 'fully_signed';
+        return '<tr class="' + (full ? '' : 'r-expired') + '">' +
+          '<td>' + esc(name(c.worker_id)) + '</td>' +
+          '<td><a href="#/wallet-cards/' + c.id + '"><b>' + esc(c.title) + '</b></a><div class="muted">' + (c.certificate_number ? '#' + esc(c.certificate_number) : '') + '</div></td>' +
+          '<td>' + (full ? '<span class="badge b-full">Fully signed</span>' : '<span class="badge b-wait">Awaiting driver</span>') + '</td>' +
+          '<td class="hide-sm">' + esc(name(c.employer_signed_by)) + '<div class="muted">' + esc(fmtDT(c.employer_signed_at)) + '</div></td>' +
+          '<td class="hide-sm">' + (full ? esc(name(c.driver_signed_by)) + '<div class="muted">' + esc(fmtDT(c.driver_signed_at)) + '</div>' : '—') + '</td>' +
+          '<td class="hide-sm">' + (c.sha256 ? '<code title="' + esc(c.sha256) + '">' + esc(c.sha256.slice(0, 12)) + '…</code>' : '—') + '</td>' +
+          '</tr>';
+      }).join('');
+      C.layout('Wallet card signatures',
+        '<div class="page-head"><div><div class="eyebrow">Admin · compliance</div><h1>Wallet card signatures</h1></div></div>' +
+        '<p class="wc-intro">Each wallet card must be signed on both lines to be DOT compliant: the employer representative signs the right-hand (unlabelled) line, and the driver signs the left-hand line themselves.</p>' +
+        '<div class="wc-stats" id="wc-admin-stats">' +
+          '<div class="ms"><b>' + cards.length + '</b>Cards on file</div>' +
+          '<div class="ms ms-amber"><b>' + wait.length + '</b>Awaiting driver</div>' +
+          '<div class="ms ms-green"><b>' + done.length + '</b>Fully signed</div>' +
+        '</div>' +
+        '<div class="wc-filter" id="wc-admin-filters">' + chip('all', 'All') + chip('awaiting_driver', 'Awaiting driver') + chip('fully_signed', 'Fully signed') + '</div>' +
+        '<div class="card table-wrap" id="wc-admin-table"><table><thead><tr><th>Worker</th><th>Card</th><th>Status</th><th class="hide-sm">Employer</th><th class="hide-sm">Driver</th><th class="hide-sm">SHA-256</th></tr></thead><tbody>' +
+          (rows || '<tr><td colspan="6" class="muted">No wallet cards on file.</td></tr>') +
+        '</tbody></table></div>');
+    }
+
+    function route(p, q) {
+      var m;
+      if (p === '/wallet-cards/admin') { adminPage(q); return true; }
+      if ((m = p.match(new RegExp('^/wallet-cards/' + UUIDRE + '$')))) { signPage(m[1]); return true; }
+      if (p === '/wallet-cards') { listPage(); return true; }
+      return false;
+    }
+
+    return {
+      route: route,
+      awaitingCount: awaitingCount,
+      mine: mine,
+      titleAliases: TITLE_ALIASES
+    };
+  };
+})();

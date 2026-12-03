@@ -6,14 +6,14 @@
 (function (root) {
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
-    'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records'];
+    'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
   var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates'].concat(SAFETY);
   var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', // parents before children; lane_location_hints is pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
-    'corrective_actions', 'course_attempts', 'training_records'];
+    'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
-  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/, logs/, signoffs/
-  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs|signoffs)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
+  var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/, logs/, signoffs/, wallet-cards/
+  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs|signoffs|wallet-cards)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
@@ -38,7 +38,7 @@
     // ---- safety & compliance ----
     worker_records: ['id', 'worker_id', 'position', 'phone', 'emergency_contact', 'emergency_phone', 'hire_date', 'licence_number', 'licence_class', 'licence_province',
       'licence_expiry', 'air_brake', 'medical_expiry', 'abstract_date', 'notes', 'deleted', 'created_at', 'updated_at'],
-    tickets: ['id', 'worker_id', 'ticket_type', 'title', 'issuer', 'ticket_number', 'issued_on', 'expires_on', 'photo_paths', 'verified', 'verified_by', 'signoff_path', 'signoff_on', 'signoff_label', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    tickets: ['id', 'worker_id', 'ticket_type', 'title', 'issuer', 'ticket_number', 'issued_on', 'expires_on', 'photo_paths', 'file_paths', 'verified', 'verified_by', 'signoff_path', 'signoff_on', 'signoff_label', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
     documents: ['id', 'category', 'title', 'code', 'body', 'file_path', 'link_url', 'version', 'revised_on', 'published', 'requires_signoff', 'audience', 'assigned_to',
       'product', 'supplier', 'sds_revision', 'created_by', 'deleted', 'created_at', 'updated_at'],
     bulletins: ['id', 'title', 'body', 'priority', 'published', 'published_at', 'expires_on', 'requires_ack', 'audience', 'assigned_to', 'attachment_path', 'created_by', 'deleted', 'created_at', 'updated_at'],
@@ -55,7 +55,8 @@
       'created_by', 'deleted', 'created_at', 'updated_at'],
     course_keys: ['id', 'answers', 'deleted', 'created_at', 'updated_at'],
     course_attempts: ['id', 'course_id', 'version', 'worker_id', 'answers', 'submitted_at', 'deleted', 'created_at', 'updated_at'],
-    training_records: ['id', 'worker_id', 'course_id', 'title', 'completed_on', 'expires_on', 'score', 'attempt_id', 'source', 'notes', 'signoff_path', 'signoff_on', 'signoff_label', 'created_by', 'deleted', 'created_at', 'updated_at']
+    training_records: ['id', 'worker_id', 'course_id', 'title', 'completed_on', 'expires_on', 'score', 'attempt_id', 'source', 'notes', 'signoff_path', 'signoff_on', 'signoff_label', 'file_paths', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    wallet_cards: ['id', 'worker_id', 'ticket_id', 'training_record_id', 'title', 'ticket_type', 'issuer', 'certificate_number', 'issued_on', 'expires_on', 'source', 'employer_file_path', 'signed_file_path', 'preview_path', 'status', 'employer_signed_by', 'employer_signed_at', 'driver_signed_by', 'driver_signed_at', 'driver_attested', 'sha256', 'created_by', 'deleted', 'created_at', 'updated_at']
   };
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
@@ -68,7 +69,7 @@
     load_ticket_rates: { basis: 'both', source: 'approved', fsc_type: 'none', other_charges: [] },
     settings: { binder_defaults: {}, axle_options: [6, 7, 8] },
     worker_records: { licence_province: 'AB', air_brake: false },
-    tickets: { photo_paths: [], verified: false },
+    tickets: { photo_paths: [], file_paths: [], verified: false },
     documents: { category: 'policy', version: 1, published: false, requires_signoff: false, audience: 'all', assigned_to: [] },
     bulletins: { priority: 'info', published: false, requires_ack: true, audience: 'all', assigned_to: [] },
     acknowledgements: { version: 1 },
@@ -79,7 +80,8 @@
     courses: { questions: [], pass_mark: 80, required: false, audience: 'all', assigned_to: [], published: false, version: 1 },
     course_keys: { answers: [] },
     course_attempts: { version: 1, answers: [] },
-    training_records: { source: 'manual' }
+    training_records: { source: 'manual', file_paths: [] },
+    wallet_cards: { source: 'workhub', status: 'awaiting_driver', driver_attested: false, deleted: false }
   };
   var OVERLAP_MS = 60000, PAGE = 1000, CHUNK = 200;
 
@@ -96,7 +98,7 @@
   // ---------- tiny IndexedDB wrapper ----------
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 10);
+      var r = indexedDB.open(name, 11);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });
