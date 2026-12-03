@@ -1,0 +1,830 @@
+/* Fleet Manager — Nordic contractor invoice + billing report (admin only).
+   Ports /workspace/nordic-export/build_nordic_xlsx.py. Drivers never see this. */
+(function (root) {
+  'use strict';
+  var FIRST = 12;
+  var CHAIN_F = '=IF(ISNUMBER(SEARCH("CHAIN",B{r})),D{r}*E{r},0)';
+  var AMT_F = '=D{r}*E{r}-F{r}';
+  var BLANK_TEMPLATE = 'templates/Nordic_ContractorInvoice_TEMPLATE.xlsx';
+  var MONTHS_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var CUSTOMER_ALIAS = {
+    'kelt exploration': 'Kelt', 'kelt exploration ltd': 'Kelt', 'kelt exploration ltd.': 'Kelt',
+    'whitecap resources': 'Whitecap', 'whitecap resources inc': 'Whitecap', 'whitecap resources inc.': 'Whitecap',
+    'arc resources': 'Arc', 'arc resources ltd': 'Arc', 'arc resources ltd.': 'Arc',
+    'canadian natural': 'CNRL', 'canadian natural resources': 'CNRL', 'cnrl': 'CNRL',
+    'advantage energy': 'Advantage', 'advantage oil': 'Advantage',
+    'ovintiv inc': 'Ovintiv', 'ovintiv inc.': 'Ovintiv',
+    'horizon north': 'Horizon North', 'alta gas': 'Alta Gas', 'altagas': 'Alta Gas'
+  };
+
+  function nordicCustomer(name) {
+    var s = String(name || '').trim();
+    if (!s) return s;
+    var k = s.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+    return CUSTOMER_ALIAS[k] || s;
+  }
+  function fileName(ym) { return String(ym || '') + ' ContractorInvoice_AnarchyLogisticsLtd_.xlsx'; }
+  function billingFor(ym) {
+    var m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    return m ? '(' + MONTHS_EN[+m[2] - 1].toUpperCase() + ')' : '';
+  }
+  function invoiceDate(ym) {
+    var m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    if (!m) return null;
+    var y = +m[1], mo = +m[2];
+    return (mo === 12 ? (y + 1) + '-01-01' : y + '-' + String(mo + 1).padStart(2, '0') + '-01');
+  }
+  function parseISODate(s) {
+    if (s instanceof Date) return s;
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+  }
+  function r2(n) { return Math.round((+n || 0) * 100) / 100; }
+  function firstName(label) {
+    var s = String(label || '').trim();
+    if (!s) return '';
+    var parts = s.split(/\s+/);
+    return parts.length > 1 && parts[1].length === 1 ? parts[0] + ' ' + parts[1] : parts[0];
+  }
+
+  function linesFromTicket(t) {
+    var rows = [], base = 0, common = {
+      date: t.date || t.ticket_date,
+      ticket: t.ticket != null ? t.ticket : t.ticket_number,
+      driver: t.driver
+    };
+    function add(customer, units, rate) {
+      if (units == null || units === '' || rate == null || rate === '') return;
+      units = +units; rate = +rate;
+      if (isNaN(units) || isNaN(rate)) return;
+      rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: customer, units: units, rate: rate });
+      if (customer !== 'Chain Up') base += units * rate;
+    }
+    var hasM3 = t.rate_m3 != null && t.volume_m3 != null && t.volume_m3 !== '';
+    var hasHr = t.rate_hour != null && t.hours != null && t.hours !== '';
+    var basis = t.basis || (hasM3 && hasHr ? 'both' : hasM3 ? 'm3' : hasHr ? 'hourly' : null);
+    if (basis === 'both') {
+      if (hasM3) add(t.customer, t.volume_m3, t.rate_m3);
+      if (hasHr) add(t.customer, t.hours, t.rate_hour);
+    } else if (basis === 'm3') {
+      add(t.customer, t.volume_m3, t.rate_m3);
+    } else if (basis === 'hourly') {
+      add(t.customer, t.hours, t.rate_hour);
+    } else {
+      var qty = t.rate_m3 != null ? t.volume_m3 : t.hours;
+      var rate = t.rate_m3 != null ? t.rate_m3 : t.rate_hour;
+      add(t.customer, qty, rate);
+    }
+    if (t.wait_hours) add('Wait Time', t.wait_hours, t.rate_wait != null ? t.rate_wait : 150);
+    var chain = t.chainups != null ? t.chainups : t.chain_ups;
+    if (chain) add('Chain Up', chain, t.chainup_charge);
+    rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: 'Fuel Surcharge', units: r2(base), rate: null });
+    return rows;
+  }
+
+  function ticketsToInput(tickets, opts) {
+    opts = opts || {};
+    var month = opts.month, brokerage = opts.brokerage_pct == null ? 0.16 : +opts.brokerage_pct;
+    var inv = opts.invoice_start == null ? 122 : +opts.invoice_start;
+    var unitNo = opts.unitNumber || function (id) { return id; };
+    var driverNm = opts.driverName || function (id, snap) { return snap || ''; };
+    var ratesFor = opts.ratesFor || function () { return null; };
+    var list = (tickets || []).filter(function (t) {
+      if (t.status && t.status !== 'approved') return false;
+      if (month && String(t.ticket_date || '').slice(0, 7) !== month) return false;
+      return true;
+    });
+    var groups = {}, order = [];
+    list.forEach(function (t) {
+      var name = unitNo(t.unit_id) || '(no truck)';
+      if (!groups[name]) { groups[name] = []; order.push(name); }
+      groups[name].push(t);
+    });
+    order.sort();
+    (opts.idleUnits || []).forEach(function (n) {
+      if (!groups[n]) { groups[n] = []; order.push(n); }
+    });
+    order.sort();
+    function sortKey(t) {
+      return firstName(driverNm(t.driver_id, t.driver_name)) + '\t' + (t.ticket_date || '') + '\t' + (t.ticket_number || '') + '\t' + (t.created_at || '');
+    }
+    var sheets = order.map(function (name) {
+      var ts = groups[name].slice().sort(function (a, b) { return sortKey(a).localeCompare(sortKey(b)); });
+      var rows = [];
+      ts.forEach(function (t) {
+        var r = ratesFor(t) || {};
+        var ticket = t.ticket_number;
+        if (ticket != null && /^\d+$/.test(String(ticket))) ticket = +ticket;
+        rows = rows.concat(linesFromTicket({
+          date: t.ticket_date, customer: nordicCustomer(t.customer), ticket_number: ticket,
+          driver: firstName(driverNm(t.driver_id, t.driver_name)),
+          volume_m3: t.volume_m3, hours: t.hours, wait_hours: t.wait_hours, chain_ups: t.chain_ups,
+          basis: r.basis, rate_m3: r.rate_m3, rate_hour: r.rate_hour,
+          rate_wait: r.rate_wait, chainup_charge: r.chainup_charge
+        }));
+      });
+      var empty = !ts.length;
+      var invoice_no = empty ? 0 : inv;
+      if (!empty) inv += 1;
+      return { name: name, invoice_no: invoice_no, rows: rows };
+    });
+    return {
+      billing_for: billingFor(month),
+      invoice_date: invoiceDate(month),
+      brokerage_pct: brokerage,
+      sheets: sheets,
+      next_invoice_no: inv,
+      blank_ticket_numbers: list.filter(function (t) { return !t.ticket_number; }).length
+    };
+  }
+
+  function cellText(cell) {
+    var v = cell && cell.value;
+    if (v == null) return '';
+    if (typeof v === 'string' || typeof v === 'number') return String(v);
+    if (v.richText) return v.richText.map(function (p) { return p.text; }).join('');
+    if (v.text) return String(v.text);
+    return '';
+  }
+  function cloneValue(v) {
+    if (v == null) return null;
+    if (typeof v === 'object') {
+      try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; }
+    }
+    return v;
+  }
+  function cloneStyle(cell) {
+    var s = cell && cell.style ? cell.style : {};
+    var out = {};
+    try { out = JSON.parse(JSON.stringify(s)); } catch (e) { out = {}; }
+    if (cell && cell.numFmt && !out.numFmt) out.numFmt = cell.numFmt;
+    if (cell && cell.font && !out.font) {
+      try { out.font = JSON.parse(JSON.stringify(cell.font)); } catch (e) {}
+    }
+    return out;
+  }
+  function copyObj(o) {
+    if (!o) return o;
+    try { return JSON.parse(JSON.stringify(o)); } catch (e) { return o; }
+  }
+  function applyStyle(cell, st) {
+    if (!st) return;
+    if (st.font) cell.font = copyObj(st.font);
+    if (st.alignment) cell.alignment = copyObj(st.alignment);
+    if (st.border) cell.border = copyObj(st.border);
+    if (st.fill) cell.fill = copyObj(st.fill);
+    if (st.numFmt) cell.numFmt = st.numFmt;
+    if (st.protection) cell.protection = copyObj(st.protection);
+  }
+  function styleRow(ws, r) {
+    var out = [];
+    for (var c = 1; c <= 8; c++) out.push(cloneStyle(ws.getCell(r, c)));
+    return out;
+  }
+  function applyRowStyle(ws, r, styles) {
+    for (var c = 1; c <= 8; c++) applyStyle(ws.getCell(r, c), styles[c - 1]);
+  }
+  function mergesOf(ws) { return (ws.model && ws.model.merges ? ws.model.merges.slice() : []); }
+  function unmergeFrom(ws, minRow) {
+    mergesOf(ws).forEach(function (m) {
+      var a = String(m).split(':')[0];
+      var row = parseInt(String(a).replace(/[A-Z]/g, ''), 10);
+      if (row >= minRow) { try { ws.unMergeCells(m); } catch (e) {} }
+    });
+  }
+  function tableOf(ws) {
+    var t = ws.tables || {};
+    var k = Object.keys(t)[0];
+    return k ? t[k] : null;
+  }
+  function setTableRef(ws, ref) {
+    var tb = tableOf(ws);
+    if (!tb || !tb.table) return;
+    tb.table.tableRef = ref;
+    if (tb.table.autoFilterRef) tb.table.autoFilterRef = ref;
+  }
+
+  function copySheet(wb, src, name) {
+    var dest = wb.addWorksheet(name);
+    try { dest.properties = JSON.parse(JSON.stringify(src.properties || {})); } catch (e) {}
+    try { dest.pageSetup = JSON.parse(JSON.stringify(src.pageSetup || {})); } catch (e) {}
+    try { dest.headerFooter = JSON.parse(JSON.stringify(src.headerFooter || {})); } catch (e) {}
+    try { dest.views = JSON.parse(JSON.stringify(src.views || [])); } catch (e) {}
+    if (src.columns && src.columns.length) {
+      dest.columns = src.columns.map(function (c) {
+        var o = {};
+        if (c.width != null) o.width = c.width;
+        if (c.hidden) o.hidden = c.hidden;
+        if (c.style) o.style = c.style;
+        return o;
+      });
+    }
+    src.eachRow({ includeEmpty: true }, function (row, n) {
+      var d = dest.getRow(n);
+      if (row.height != null) d.height = row.height;
+      if (row.hidden) d.hidden = true;
+      row.eachCell({ includeEmpty: true }, function (cell, c) {
+        var t = d.getCell(c);
+        t.value = cell.value;
+        applyStyle(t, cloneStyle(cell));
+      });
+      d.commit && d.commit();
+    });
+    mergesOf(src).forEach(function (m) { try { dest.mergeCells(m); } catch (e) {} });
+    var tb = tableOf(src);
+    if (tb && tb.table) {
+      var safe = String(name || 'U').replace(/[^A-Za-z0-9]/g, '_');
+      try {
+        dest.addTable({
+          name: 'Tbl_' + safe + '_' + Math.floor(Math.random() * 1e6),
+          ref: tb.table.tableRef,
+          headerRow: !!tb.table.headerRow,
+          totalsRow: !!tb.table.totalsRow,
+          style: tb.table.style,
+          columns: (tb.table.columns || []).map(function (c) { return { name: c.name, filterButton: false }; }),
+          rows: []
+        });
+      } catch (e) {}
+    }
+    dest.pageSetup.printArea = src.pageSetup && src.pageSetup.printArea;
+    dest.pageSetup.printTitlesRow = src.pageSetup && src.pageSetup.printTitlesRow;
+    return dest;
+  }
+
+  function clearBody(ws) {
+    unmergeFrom(ws, FIRST);
+    var max = ws.rowCount || FIRST;
+    for (var r = FIRST; r <= max; r++) {
+      var row = ws.getRow(r);
+      row.eachCell({ includeEmpty: true }, function (cell) { cell.value = null; });
+      if (r > FIRST) { row.hidden = false; }
+    }
+  }
+
+  function putRow(ws, r, row, stBlank, stData) {
+    applyRowStyle(ws, r, (r === FIRST) ? stBlank : stData);
+    ws.getCell(r, 6).value = CHAIN_F.replace(/\{r\}/g, String(r));
+    ws.getCell(r, 7).value = AMT_F.replace(/\{r\}/g, String(r));
+    if (row) {
+      var d = parseISODate(row.date);
+      if (d) { ws.getCell(r, 1).value = d; }
+      ws.getCell(r, 2).value = row.customer;
+      ws.getCell(r, 3).value = row.ticket == null || row.ticket === '' ? null : row.ticket;
+      ws.getCell(r, 4).value = row.units == null ? null : row.units;
+      ws.getCell(r, 5).value = row.rate == null ? null : row.rate;
+      ws.getCell(r, 8).value = row.driver == null ? null : row.driver;
+      applyStyle(ws.getCell(r, 8), stData[7]);
+    }
+  }
+
+  function fillSheet(ws, sheet, data, styles) {
+    clearBody(ws);
+    putRow(ws, FIRST, null, styles.blank, styles.data);
+    ws.getRow(FIRST).hidden = true;
+    var r = FIRST + 1, rows = sheet.rows || [];
+    for (var i = 0; i < rows.length; i++) { putRow(ws, r, rows[i], styles.blank, styles.data); r++; }
+    putRow(ws, r, null, styles.blank, styles.data);
+    var last = r; r += 1;
+    var t = r, pct = data.brokerage_pct == null ? 0.16 : data.brokerage_pct;
+    var labels = [
+      ['Total Amt (Subject to Brokerage)', '=SUM(G' + FIRST + ':G' + last + ')'],
+      [pct, '=G' + t + '*E' + (t + 1)],
+      ['Less Brokerage', '=G' + t + '-G' + (t + 1)],
+      ['Chain Up', '=SUM(F' + FIRST + ':F' + last + ')'],
+      ['Sub-total', '=G' + (t + 2) + '+G' + (t + 3)],
+      ['GST', '=G' + (t + 4) + '*0.05'],
+      ['TOTAL DUE', '=G' + (t + 4) + '+G' + (t + 5)]
+    ];
+    for (var s = 0; s < labels.length; s++) {
+      applyRowStyle(ws, t + s, styles.sum[s]);
+      var labelVal = labels[s][0];
+      if (typeof labelVal === 'string' && styles.sumVals && styles.sumVals[s] && styles.sumVals[s][4] != null) {
+        var protoE = styles.sumVals[s][4];
+        if (protoE && (protoE.richText || typeof protoE === 'string') && typeof labelVal === 'string') labelVal = cloneValue(protoE);
+        if (s === 1) labelVal = labels[s][0];
+      }
+      ws.getCell(t + s, 5).value = labelVal;
+      ws.getCell(t + s, 7).value = labels[s][1];
+      try { ws.mergeCells(t + s, 5, t + s, 6); } catch (e) {}
+    }
+    var feet = ['="Make all checks payable to  "&  A2', 'THANK YOU FOR YOUR BUSINESS!'];
+    for (var f = 0; f < feet.length; f++) {
+      var rr = t + 9 + f;
+      applyRowStyle(ws, rr, styles.foot[f]);
+      var fv = feet[f];
+      if (styles.footVals && styles.footVals[f] && styles.footVals[f][0] != null) {
+        var protoA = styles.footVals[f][0];
+        if (protoA && (protoA.formula || protoA.richText || typeof protoA === 'string')) fv = cloneValue(protoA);
+        if (typeof fv === 'object' && fv.formula && fv.formula.charAt(0) !== '=' && f === 0) {
+          /* keep formula; ExcelJS accepts with or without = */
+        }
+      }
+      ws.getCell(rr, 1).value = fv;
+      try { ws.mergeCells(rr, 1, rr, 7); } catch (e) {}
+    }
+    applyStyle(ws.getCell(t + 11, 7), styles.foot[2] && styles.foot[2][6]);
+    var rev = 'rev.05132022';
+    if (styles.footVals && styles.footVals[2] && styles.footVals[2][6] != null) rev = cloneValue(styles.footVals[2][6]);
+    ws.getCell(t + 11, 7).value = rev;
+    var invDate = parseISODate(data.invoice_date);
+    ws.getCell('G3').value = sheet.invoice_no;
+    if (invDate) ws.getCell('G4').value = invDate;
+    ws.getCell('G7').value = data.billing_for;
+    setTableRef(ws, 'A10:H' + last);
+    if (ws.pageSetup) ws.pageSetup.printArea = 'A1:G' + (t + 10);
+    return { last: last, summary: t };
+  }
+
+  function captureStyles(proto) {
+    var tot = null, r, txt;
+    for (r = 1; r <= (proto.rowCount || 1); r++) {
+      txt = cellText(proto.getCell(r, 5));
+      if (txt.indexOf('Total Amt') !== -1 || txt.indexOf('Subject to Brokerage') !== -1) { tot = r; break; }
+    }
+    if (tot == null) tot = 20;
+    function rowValues(rr) {
+      var out = [];
+      for (var c = 1; c <= 8; c++) out.push(cloneValue(proto.getCell(rr, c).value));
+      return out;
+    }
+    return {
+      blank: styleRow(proto, FIRST),
+      data: styleRow(proto, FIRST + 1),
+      sum: [0,1,2,3,4,5,6].map(function (i) { return styleRow(proto, tot + i); }),
+      sumVals: [0,1,2,3,4,5,6].map(function (i) { return rowValues(tot + i); }),
+      foot: [styleRow(proto, tot + 9), styleRow(proto, tot + 10), styleRow(proto, tot + 11)],
+      footVals: [rowValues(tot + 9), rowValues(tot + 10), rowValues(tot + 11)]
+    };
+  }
+
+  function reorderSheets(wb, names) {
+    var by = {};
+    wb.worksheets.forEach(function (ws) { by[ws.name] = ws; });
+    if (wb._worksheets) {
+      var next = [undefined];
+      names.forEach(function (n) { if (by[n]) next.push(by[n]); });
+      wb._worksheets = next;
+    }
+  }
+
+  async function buildWorkbook(ExcelJS, templateBuf, data) {
+    var wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(templateBuf);
+    var proto = wb.worksheets[0];
+    var styles = captureStyles(proto);
+    var keep = {};
+    (data.sheets || []).forEach(function (s) { keep[s.name] = s; });
+    (data.sheets || []).forEach(function (s) {
+      if (!wb.getWorksheet(s.name)) copySheet(wb, proto, s.name);
+    });
+    wb.worksheets.slice().forEach(function (ws) {
+      if (!keep[ws.name]) wb.removeWorksheet(ws.id);
+    });
+    reorderSheets(wb, (data.sheets || []).map(function (s) { return s.name; }));
+    (data.sheets || []).forEach(function (s) { fillSheet(wb.getWorksheet(s.name), s, data, styles); });
+    var out = await wb.xlsx.writeBuffer();
+    return out;
+  }
+
+  function loadExcelJS() {
+    if (root.ExcelJS) return Promise.resolve(root.ExcelJS);
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = 'js/vendor/exceljs.min.js';
+      s.onload = function () { root.ExcelJS ? res(root.ExcelJS) : rej(new Error('Excel library did not load')); };
+      s.onerror = function () { rej(new Error('Could not load the Excel library.')); };
+      document.head.appendChild(s);
+    });
+  }
+  function loadTemplate(url) {
+    return fetch(url || BLANK_TEMPLATE, { cache: 'reload' }).then(function (r) {
+      if (!r.ok) throw new Error('Could not load the Nordic invoice template.');
+      return r.arrayBuffer();
+    });
+  }
+
+  /* ---------- presentation report (HTML, print-to-PDF) ---------- */
+  function money(n) {
+    if (n == null || n === '') return '—';
+    var v = +n, sign = v < 0 ? '-' : '';
+    return sign + '$' + Math.abs(v).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function nfmt(n, d) {
+    if (n == null || n === '') return '—';
+    return (+n).toLocaleString('en-CA', { maximumFractionDigits: d == null ? 0 : d });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  function hbar(items, max, color) {
+    max = max || Math.max.apply(null, items.map(function (x) { return +x.value || 0; })) || 1;
+    return '<div class="bars">' + items.map(function (x) {
+      var pct = Math.max(0.4, 100 * ((+x.value || 0) / max));
+      return '<div class="bar-row"><span class="bar-lab">' + esc(x.label) + '</span>' +
+        '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%;background:' + (x.color || color || '#ac322e') + '"></span></span>' +
+        '<span class="bar-val">' + money(x.value) + '</span></div>';
+    }).join('') + '</div>';
+  }
+  function colStack(months, keys, colors, moneyVals) {
+    var max = 0;
+    months.forEach(function (m) {
+      var s = 0; keys.forEach(function (k) { s += +m[k] || 0; });
+      if (s > max) max = s;
+    });
+    max = max || 1;
+    return '<div class="cols">' + months.map(function (m) {
+      var inner = keys.map(function (k, i) {
+        var h = 100 * ((+m[k] || 0) / max);
+        return '<span class="col-seg" style="height:' + h + '%;background:' + colors[i] + '" title="' + esc(k) + '"></span>';
+      }).join('');
+      var total = 0; keys.forEach(function (k) { total += +m[k] || 0; });
+      return '<div class="col"><div class="col-stack">' + inner + '</div><div class="col-lab">' + esc(m.label) + '</div><div class="col-n">' + (moneyVals ? money(total) : nfmt(total)) + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function donut(items, colors) {
+    var total = items.reduce(function (s, x) { return s + (+x.value || 0); }, 0) || 1;
+    var acc = 0, stops = items.map(function (x, i) {
+      var a = acc, b = acc + 100 * ((+x.value || 0) / total); acc = b;
+      return (colors[i % colors.length] + ' ' + a.toFixed(2) + '% ' + b.toFixed(2) + '%');
+    }).join(',');
+    return '<div class="donut-wrap"><div class="donut" style="background:conic-gradient(' + stops + ')"></div><ul class="donut-leg">' +
+      items.map(function (x, i) {
+        return '<li><i style="background:' + colors[i % colors.length] + '"></i>' + esc(x.label) + ' <b>' + money(x.value) + '</b></li>';
+      }).join('') + '</ul></div>';
+  }
+
+  function reportHtml(model) {
+    model = model || {};
+    var c = model.colors || { red: '#ac322e', dark: '#2b2b2b', grey: '#6b6b6b', bg: '#f4f2f0', mid: '#8a4a47' };
+    var pal = ['#ac322e','#2b2b2b','#8a4a47','#c47a4a','#5c6b73','#3d5a45','#6b4f71','#4a5d8a','#7a6a3a','#888'];
+    var k = model.kpis || {};
+    var logo = model.logo ? '<img class="logo" src="' + model.logo + '" alt="Anarchy Logistics">' : '<div class="logo-ph">A</div>';
+    var notes = (model.footnotes || []).map(function (t, i) { return '<p class="fn"><sup>' + (i + 1) + '</sup> ' + esc(t) + '</p>'; }).join('');
+    function kpi(label, val, sub, foot) {
+      return '<div class="kpi"><div class="k-lab">' + esc(label) + (foot ? '<sup>' + foot + '</sup>' : '') + '</div><div class="k-val">' + val + '</div>' + (sub ? '<div class="k-sub">' + esc(sub) + '</div>' : '') + '</div>';
+    }
+    var heat = model.heat || [];
+    var months = model.monthCols || [];
+    var heatHead = '<th>Customer</th>' + months.map(function (m) { return '<th>' + esc(m) + '</th>'; }).join('') + '<th>Total</th>';
+    var heatBody = heat.map(function (row) {
+      return '<tr><td>' + esc(row.customer) + '</td>' + (row.vals || []).map(function (v) { return '<td class="num">' + (v == null || v === 0 ? '—' : money(v)) + '</td>'; }).join('') + '<td class="num"><b>' + money(row.total) + '</b></td></tr>';
+    }).join('');
+    var pays = (model.payments || []).map(function (p) {
+      return '<tr><td>' + esc(p.month) + '</td><td>' + esc(p.invoiceDate || '—') + '</td><td>' + esc(p.paidDate || '—') + '</td><td class="num">' + money(p.invoiced) + '</td><td class="num">' + money(p.deductions) + '</td><td class="num">' + (p.paid == null ? '<span class="pending">Pending</span>' : money(p.paid)) + '</td></tr>';
+    }).join('');
+    var trucks = hbar(model.byTruck || [], null, c.dark);
+    var drivers = hbar(model.byDriver || [], null, c.red);
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' + esc(model.title || 'Billing report') + '</title>' +
+      '<style>' +
+      '@page{size:landscape;margin:9mm}*{box-sizing:border-box}' +
+      'body{margin:0;background:' + c.bg + ';color:' + c.dark + ';font:11px/1.4 "Aptos",Calibri,Segoe UI,sans-serif}' +
+      '.page{padding:10px 16px 8px;max-width:1400px;margin:0 auto}' +
+      'header.top{display:flex;align-items:center;gap:16px;border-bottom:4px solid ' + c.red + ';padding-bottom:12px;margin-bottom:14px}' +
+      '.logo{width:64px;height:64px;object-fit:contain;background:#2b2b2b;border-radius:6px;padding:4px}' +
+      '.logo-ph{width:64px;height:64px;background:' + c.dark + ';color:#fff;border-radius:6px;display:flex;align-items:center;justify-content:center;font:700 28px/1 Aptos,sans-serif}' +
+      'h1{margin:0;font-size:22px;color:' + c.dark + '} .sub{color:' + c.grey + ';margin-top:2px}' +
+      '.brand{margin-left:auto;text-align:right;font-weight:700;color:' + c.red + ';letter-spacing:.04em}' +
+      '.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:8px 0 10px}' +
+      '.kpi{background:#fff;border:1px solid #e2ddd9;border-top:3px solid ' + c.red + ';padding:8px 10px}' +
+      '.k-lab{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:' + c.grey + '} .k-val{font-size:16px;font-weight:700;margin-top:2px} .k-sub{font-size:10px;color:' + c.grey + '}' +
+      '.grid{display:grid;grid-template-columns:1.2fr .8fr;gap:10px;margin-bottom:8px}' +
+      '.card{background:#fff;border:1px solid #e2ddd9;padding:12px 14px} h2{margin:0 0 10px;font-size:13px;color:' + c.red + ';text-transform:uppercase;letter-spacing:.05em}' +
+      '.bars{display:flex;flex-direction:column;gap:5px}' +
+      '.bar-row{display:grid;grid-template-columns:120px 1fr 90px;gap:8px;align-items:center}' +
+      '.bar-lab{text-align:right;font-size:10px} .bar-track{height:10px;background:#eee;position:relative}' +
+      '.bar-fill{display:block;height:100%} .bar-val{font-size:10px;text-align:right;font-variant-numeric:tabular-nums}' +
+      '.cols{display:flex;align-items:flex-end;gap:14px;height:150px;padding:0 8px}' +
+      '.col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end}' +
+      '.col-stack{width:42px;height:110px;display:flex;flex-direction:column-reverse;background:#f0eeeb}' +
+      '.col-seg{width:100%;display:block} .col-lab{margin-top:4px;font-size:10px} .col-n{font-size:9px;color:' + c.grey + '}' +
+      '.donut-wrap{display:flex;gap:16px;align-items:center}' +
+      '.donut{width:120px;height:120px;border-radius:50%;background:#ddd;mask:radial-gradient(transparent 52%,#000 53%);-webkit-mask:radial-gradient(transparent 52%,#000 53%)}' +
+      '.donut-leg{list-style:none;margin:0;padding:0;font-size:11px} .donut-leg li{display:flex;gap:6px;align-items:center;margin:3px 0} .donut-leg i{width:9px;height:9px;display:inline-block}' +
+      'table{width:100%;border-collapse:collapse;font-size:10px} th,td{padding:4px 6px;border-bottom:1px solid #eee;text-align:left} th{color:' + c.grey + ';font-weight:600} td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}' +
+      '.split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}' +
+      'footer{margin-top:10px;border-top:1px solid #ddd;padding-top:8px;color:' + c.grey + ';font-size:9px}' +
+      '.fn{margin:2px 0} .pending{color:' + c.red + ';font-weight:700} .mark{color:' + c.red + '}' +
+      '@media print{body{background:#fff}.page{padding:0} .kpi,.card{break-inside:avoid} .grid,.split,.kpis{break-inside:auto}}' +
+      '</style></head><body><div class="page"><header class="top">' + logo +
+      '<div><h1>' + esc(model.title || 'Billing report') + '</h1><div class="sub">' + esc(model.subtitle || '') + '</div></div>' +
+      '<div class="brand">ANARCHY LOGISTICS LTD.<div class="sub" style="font-weight:400">Confidential — owner / lender</div></div></header>' +
+      '<section class="kpis">' +
+        kpi('Gross billed (lines + wait)', money(k.gross), 'FSC excluded on submission', k.grossFoot) +
+        kpi('Brokerage withheld', money(k.brokerage), (k.brokeragePct ? (k.brokeragePct * 100) + '%' : '16%')) +
+        kpi('Chain-ups + GST', money((+k.chain || 0) + (+k.gst || 0)), 'Chain-ups ' + money(k.chain) + ' · GST ' + money(k.gst)) +
+        kpi('Invoice total due', money(k.totalDue), 'As submitted, no FSC') +
+        kpi('Net paid', k.netPaid == null ? '<span class="pending">Pending</span>' : money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) +
+      '</section>' +
+      '<div class="kpis" style="grid-template-columns:repeat(4,1fr)">' +
+        kpi('Tickets', nfmt(k.tickets), 'Approved only') +
+        kpi('Volume', nfmt(k.m3, 1) + ' m<sup>3</sup>') +
+        kpi('Hours', nfmt(k.hours, 2) + ' h', 'Worked hours, not wait') +
+        kpi('Nordic deductions', k.deductions == null ? '—' : money(k.deductions), k.deductNote || 'Tracker, fuel +5%, admin 15%') +
+      '</div>' +
+      '<div class="grid"><div class="card"><h2>Revenue by customer (lines, Jul–Oct 2026)</h2>' +
+        donut(model.byCustomer || [], pal) + '</div>' +
+        '<div class="card"><h2>Revenue by month (lines + wait)</h2>' +
+        colStack(model.byMonth || [], ['lines','wait','chain'], [c.red, c.dark, '#c47a4a'], true) +
+        '<p class="k-sub">FSC not included — Anarchy submits FSC rows with a blank rate.</p></div></div>' +
+      '<div class="grid"><div class="card"><h2>Where each dollar goes (as submitted)</h2>' +
+        hbar(model.waterfall || [], null, c.red) +
+        '<p class="k-sub">Net paid uses Nordic’s month-end invoice (tracker / fuel / admin). October 2026 payment is not on file yet.</p></div>' +
+        '<div class="card"><h2>Line-haul / wait / chain-up split</h2>' +
+        colStack(model.split || model.byMonth || [], ['lines','wait','chain'], [c.dark, c.red, '#c47a4a'], true) +
+        '</div></div>' +
+      '<div class="card" style="margin-bottom:12px"><h2>Customer × month (line $)</h2><table><thead><tr>' + heatHead + '</tr></thead><tbody>' + heatBody + '</tbody></table></div>' +
+      '<div class="split"><div class="card"><h2>By truck (Oct 2026 subject-to-brokerage)</h2>' + trucks + '</div>' +
+        '<div class="card"><h2>By driver (Oct 2026 line + wait)</h2>' + drivers + '</div></div>' +
+      '<div class="card"><h2>Payment timeline</h2><table><thead><tr><th>Work month</th><th>Invoice date</th><th>Paid (~15th, ≈45 days)</th><th class="num">Invoice total due</th><th class="num">Nordic deductions</th><th class="num">Net paid</th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
+      '<footer><p>Source: Anarchy Fleet App tickets, approved only, and the submitted Nordic contractor invoices for Jul–Oct 2026. FSC shown only where Nordic’s % is on file (none on these submissions). Figures that depend on an unknown are footnoted.</p>' + notes +
+      '<p>Anarchy Logistics Ltd. · 9716 62 Ave, Grande Prairie, AB  ·  Generated for internal review — not a tax invoice.</p></footer></div></body></html>';
+  }
+
+
+  /* ---------- submitted-invoice reference (Jul–Oct 2026) + AR paid ---------- */
+  var SUBMITTED_MONTHS = [
+    { month: '2026-07', label: 'Jul', lines: 175500.81, wait: 5092.5, chain: 0, subject: 180593.31, brokerage: 28894.93, gst: 7584.92, due: 159283.30 },
+    { month: '2026-08', label: 'Aug', lines: 305537.93, wait: 10400.0, chain: 300.0, subject: 315937.93, brokerage: 50550.07, gst: 13284.39, due: 278972.26 },
+    { month: '2026-09', label: 'Sep', lines: 231496.48, wait: 7187.5, chain: 1050.0, subject: 238683.98, brokerage: 38189.44, gst: 10077.23, due: 211621.77 },
+    { month: '2026-10', label: 'Oct', lines: 209536.80, wait: 4650.0, chain: 300.0, subject: 214186.80, brokerage: 34269.89, gst: 9010.85, due: 189227.76 }
+  ];
+  var SUBMITTED_CUSTOMERS = [
+    { customer: 'Kelt', vals: [41762.0, 68814.5, 121390.6, 94850.0], total: 326817.1 },
+    { customer: 'Whitecap', vals: [61151.5, 96222.9, 56611.5, 47710.0], total: 261695.9 },
+    { customer: 'Arc', vals: [22274.56, 119553.28, 2266.88, 7392.0], total: 151486.72 },
+    { customer: 'CNRL', vals: [0, 2960.0, 25622.5, 50227.5], total: 78810.0 },
+    { customer: 'Advantage', vals: [13027.75, 11632.25, 2460.0, 7922.3], total: 35042.3 },
+    { customer: 'Ovintiv', vals: [13530.0, 3690.0, 8200.0, 1435.0], total: 26855.0 },
+    { customer: 'Horizon North', vals: [20102.5, 0, 0, 0], total: 20102.5 },
+    { customer: 'CSV', vals: [2255.0, 0, 8712.5, 0], total: 10967.5 },
+    { customer: 'Cenovus', vals: [0, 2665.0, 1332.5, 0], total: 3997.5 },
+    { customer: 'Absolute - Whitecap', vals: [0, 0, 2800.0, 0], total: 2800.0 },
+    { customer: 'Aquatera - Whitecap', vals: [0, 0, 2100.0, 0], total: 2100.0 },
+    { customer: 'Alta Gas', vals: [1397.5, 0, 0, 0], total: 1397.5 }
+  ];
+  var AR_PAYMENTS = [
+    { month: 'Jul 2026', workMonth: '2026-07', invoiceDate: '1 Aug 2026', paidDate: '15 Sep 2026', invoiced: 159283.30, deductions: 26679.83, paid: 135280.12 },
+    { month: 'Aug 2026', workMonth: '2026-08', invoiceDate: '1 Sep 2026', paidDate: '15 Oct 2026', invoiced: 278972.26, deductions: 50035.60, paid: 256604.86 },
+    { month: 'Sep 2026', workMonth: '2026-09', invoiceDate: '1 Oct 2026', paidDate: '15 Nov 2026', invoiced: 211621.77, deductions: 46283.56, paid: 203133.20 },
+    { month: 'Oct 2026', workMonth: '2026-10', invoiceDate: '1 Nov 2026', paidDate: null, invoiced: 189227.76, deductions: null, paid: null }
+  ];
+  var INVOICE_STORE = 'anarchy-nordic-next-invoice';
+
+  function summarizeSheets(data) {
+    var byTruck = [], byDriver = {}, tickets = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
+    var lines = 0, wait = 0, chain = 0;
+    (data.sheets || []).forEach(function (sh) {
+      var tLine = 0, tWait = 0, tChain = 0, seen = {};
+      (sh.rows || []).forEach(function (row) {
+        if (!row || !row.customer) return;
+        var u = +row.units || 0, rate = row.rate, amt = (rate == null || rate === '') ? 0 : u * (+rate);
+        var c = row.customer, d = row.driver;
+        if (c === 'Wait Time') { wait += amt; tWait += amt; waitH += u; if (d) byDriver[d] = (byDriver[d] || 0) + amt; }
+        else if (c === 'Chain Up') { chain += amt; tChain += amt; chainN += u; }
+        else if (c === 'Fuel Surcharge') { /* submitted with blank rate */ }
+        else {
+          lines += amt; tLine += amt;
+          if (d) byDriver[d] = (byDriver[d] || 0) + amt;
+          if (rate != null && +rate < 80) m3 += u; else hours += u;
+          if (row.ticket != null && row.ticket !== '' && !seen[row.ticket]) { seen[row.ticket] = 1; tickets += 1; }
+        }
+      });
+      if (sh.invoice_no) byTruck.push({ label: sh.name, value: r2(tLine + tWait), dueNote: r2(tLine + tWait + tChain) });
+    });
+    var drivers = Object.keys(byDriver).map(function (k) { return { label: k, value: r2(byDriver[k]) }; })
+      .sort(function (a, b) { return b.value - a.value; });
+    byTruck.sort(function (a, b) { return b.value - a.value; });
+    return { tickets: tickets, m3: r2(m3), hours: r2(hours), waitHours: r2(waitH), chainCount: chainN,
+      lines: r2(lines), wait: r2(wait), chain: r2(chain), subject: r2(lines + wait), byTruck: byTruck, byDriver: drivers };
+  }
+
+  function monthTitle(ym) {
+    var m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    return m ? (MONTHS_EN[+m[2] - 1] + ' ' + m[1]) : String(ym || '');
+  }
+
+  function reportModel(opts) {
+    opts = opts || {};
+    var month = opts.month || '2026-10';
+    var focus = SUBMITTED_MONTHS.filter(function (x) { return x.month === month; })[0];
+    var sum = opts.summary || {};
+    var k = {
+      gross: focus ? focus.subject : sum.subject,
+      brokerage: focus ? focus.brokerage : r2((sum.subject || 0) * 0.16),
+      brokeragePct: 0.16,
+      chain: focus ? focus.chain : sum.chain,
+      gst: focus ? focus.gst : r2(((sum.subject || 0) * 0.84 + (sum.chain || 0)) * 0.05),
+      totalDue: focus ? focus.due : null,
+      tickets: sum.tickets, m3: sum.m3, hours: sum.hours
+    };
+    var pay = AR_PAYMENTS.filter(function (p) { return p.workMonth === month; })[0];
+    k.netPaid = pay ? pay.paid : null;
+    k.deductions = pay ? pay.deductions : null;
+    k.netNote = k.netPaid == null ? 'October payment is not on file yet' : 'After Nordic month-end deductions';
+    k.netFoot = k.netPaid == null ? 3 : 2;
+    k.grossFoot = 1;
+    var waterfall = [
+      { label: 'Line-haul', value: focus ? focus.lines : sum.lines },
+      { label: 'Wait time', value: focus ? focus.wait : sum.wait },
+      { label: 'Subject to brokerage', value: k.gross },
+      { label: 'Less 16% brokerage', value: k.brokerage },
+      { label: 'Chain-ups (kept)', value: k.chain },
+      { label: 'GST 5%', value: k.gst },
+      { label: 'Invoice total due', value: k.totalDue }
+    ];
+    var footnotes = [
+      'Fuel surcharge rows were submitted with a blank rate, so FSC dollars are not in these totals. Nordic’s FSC % for these months is not on file.',
+      'AR / approved-copy totals include FSC and one July invoice (109) billed at 30% brokerage, so they do not match as-submitted total due.',
+      'October 2026 has no Nordic month-end deduction invoice on file yet, so net paid and tracker / fuel / admin deductions are unknown.',
+      'Invoice numbers on the October 2026 submission were 119 (C850), 120 (C856) and 121 (C900). Unused truck tabs were left at invoice 0.'
+    ];
+    return {
+      title: monthTitle(month) + ' billing report',
+      subtitle: 'Anarchy Logistics Ltd.  ·  Nordic contractor invoices  ·  as submitted (FSC excluded)',
+      logo: opts.logo || '',
+      kpis: k,
+      byCustomer: SUBMITTED_CUSTOMERS.map(function (c) { return { label: c.customer, value: c.total }; }),
+      byMonth: SUBMITTED_MONTHS.map(function (m) { return { label: m.label, lines: m.lines, wait: m.wait, chain: m.chain }; }),
+      split: SUBMITTED_MONTHS.map(function (m) { return { label: m.label, lines: m.lines, wait: m.wait, chain: m.chain }; }),
+      waterfall: waterfall,
+      heat: SUBMITTED_CUSTOMERS.map(function (c) { return { customer: c.customer, vals: c.vals, total: c.total }; }),
+      monthCols: ['Jul', 'Aug', 'Sep', 'Oct'],
+      byTruck: sum.byTruck || opts.byTruck || [],
+      byDriver: sum.byDriver || opts.byDriver || [],
+      payments: AR_PAYMENTS,
+      footnotes: footnotes
+    };
+  }
+
+  function nextInvoiceNo(explicit) {
+    if (explicit != null && explicit !== '') return +explicit;
+    try {
+      var n = +(typeof localStorage !== 'undefined' && localStorage.getItem(INVOICE_STORE));
+      return n > 0 ? n : 122;
+    } catch (e) { return 122; }
+  }
+  function saveNextInvoice(n) {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(INVOICE_STORE, String(n)); } catch (e) {}
+  }
+  function logoDataUri() {
+    return fetch('img/logo.jpg', { cache: 'reload' }).then(function (r) { return r.ok ? r.arrayBuffer() : Promise.reject(); })
+      .then(function (b) {
+        var u = new Uint8Array(b), s = '';
+        for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+        return 'data:image/jpeg;base64,' + (typeof btoa === 'function' ? btoa(s) : Buffer.from(b).toString('base64'));
+      }).catch(function () { return ''; });
+  }
+  function openHtml(html, filename, downloadFn) {
+    try {
+      var blob = new Blob([html], { type: 'text/html' });
+      var url = URL.createObjectURL(blob);
+      var w = typeof window !== 'undefined' ? window.open(url, '_blank') : null;
+      if (!w && downloadFn) downloadFn(filename, html, 'text/html');
+    } catch (e) {
+      if (downloadFn) downloadFn(filename, html, 'text/html');
+    }
+  }
+
+  function closeExportDialog() {
+    var el = typeof document !== 'undefined' && document.getElementById('lt-nordic-dialog');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+  function ensureDialogStyle() {
+    if (typeof document === 'undefined' || document.getElementById('lt-nordic-dialog-css')) return;
+    var css = document.createElement('style');
+    css.id = 'lt-nordic-dialog-css';
+    css.textContent = '#lt-nordic-dialog{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(27,32,41,.45);padding:16px}' +
+      '#lt-nordic-dialog .lt-nordic-card{background:#fff;border-radius:10px;box-shadow:0 8px 32px rgba(16,24,40,.18);max-width:420px;width:100%;padding:1.1rem 1.2rem}' +
+      '#lt-nordic-dialog h2{margin:0 0 .35rem;font-size:1.15rem}#lt-nordic-dialog .muted{margin:0 0 1rem}' +
+      '#lt-nordic-dialog form{display:grid;gap:.75rem}#lt-nordic-dialog label{display:flex;flex-direction:column;gap:.25rem;font-weight:600;font-size:.9rem}' +
+      '#lt-nordic-dialog input{font-weight:400}#lt-nordic-dialog .actions{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.4rem}';
+    document.head.appendChild(css);
+  }
+  function showExportDialog(ctx) {
+    closeExportDialog();
+    ensureDialogStyle();
+    var month = ctx.month;
+    var inv = nextInvoiceNo(ctx.invoice_start);
+    var pct = ctx.brokerage_pct == null ? 16 : (ctx.brokerage_pct <= 1 ? r2(ctx.brokerage_pct * 100) : r2(ctx.brokerage_pct));
+    var wrap = document.createElement('div');
+    wrap.id = 'lt-nordic-dialog';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'lt-nordic-dialog-title');
+    wrap.innerHTML = '<div class="lt-nordic-card card">' +
+      '<h2 id="lt-nordic-dialog-title">Nordic invoice</h2>' +
+      '<p class="muted">Exports every approved ticket in ' + esc(monthTitle(month)) + ', one tab per truck. Idle trucks stay at invoice 0. Fuel surcharge rate is left blank.</p>' +
+      '<form id="lt-nordic-form">' +
+      '<label>First invoice number<input type="number" id="lt-nordic-invoice-no" name="invoice_start" min="1" step="1" required value="' + inv + '"></label>' +
+      '<label>Brokerage %<input type="number" id="lt-nordic-brokerage" name="brokerage_pct" min="0" max="100" step="0.01" required value="' + pct + '"><span class="hint">Default 16. Used on every billed tab for this file.</span></label>' +
+      '<div class="actions"><button type="button" class="btn sec" id="lt-nordic-cancel">Cancel</button>' +
+      '<button type="submit" class="btn" id="lt-nordic-go">Export invoice</button></div>' +
+      '</form></div>';
+    document.body.appendChild(wrap);
+    var invEl = document.getElementById('lt-nordic-invoice-no');
+    if (invEl) invEl.focus();
+    return new Promise(function (resolve) {
+      function done(val) { closeExportDialog(); resolve(val); }
+      wrap.addEventListener('click', function (e) { if (e.target === wrap) done(null); });
+      document.getElementById('lt-nordic-cancel').addEventListener('click', function (e) { e.preventDefault(); done(null); });
+      document.getElementById('lt-nordic-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var n = +document.getElementById('lt-nordic-invoice-no').value;
+        var b = +document.getElementById('lt-nordic-brokerage').value;
+        if (!n || n < 1 || n !== Math.floor(n)) { if (ctx.toast) ctx.toast('Enter a whole invoice number.'); return; }
+        if (isNaN(b) || b < 0 || b > 100) { if (ctx.toast) ctx.toast('Enter a brokerage percent between 0 and 100.'); return; }
+        done({ invoice_start: n, brokerage_pct: r2(b) / 100 });
+      });
+    });
+  }
+
+  function doInvoiceExport(ctx, invoiceStart, brokeragePct) {
+    var month = ctx.month;
+    var input = ticketsToInput(ctx.tickets || [], {
+      month: month,
+      brokerage_pct: brokeragePct,
+      invoice_start: nextInvoiceNo(invoiceStart),
+      unitNumber: ctx.unitNumber,
+      driverName: ctx.driverName,
+      ratesFor: ctx.ratesFor,
+      idleUnits: ctx.idleUnits
+    });
+    var billed = input.sheets.filter(function (s) { return s.invoice_no; }).length;
+    if (!billed) {
+      if (ctx.toast) ctx.toast('No approved tickets in ' + month + ' to bill.');
+      return Promise.resolve();
+    }
+    return loadExcelJS().then(function (ExcelJS) {
+      return loadTemplate(ctx.templateUrl).then(function (buf) {
+        return buildWorkbook(ExcelJS, buf, input).then(function (out) {
+          saveNextInvoice(input.next_invoice_no);
+          ctx.download(fileName(month), out, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          var msg = 'Nordic invoice exported for ' + month + ' (' + billed + ' truck tab' + (billed === 1 ? '' : 's') + ').';
+          if (input.blank_ticket_numbers) msg += ' ' + input.blank_ticket_numbers + ' ticket(s) had no ticket number.';
+          if (ctx.toast) ctx.toast(msg);
+        });
+      });
+    }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });
+  }
+
+  function runInvoiceExport(ctx) {
+    ctx = ctx || {};
+    var month = ctx.month;
+    if (!month || month === 'all') {
+      if (ctx.toast) ctx.toast('Pick a month for the Nordic invoice.');
+      return Promise.resolve();
+    }
+    var preview = ticketsToInput(ctx.tickets || [], {
+      month: month,
+      invoice_start: 1,
+      unitNumber: ctx.unitNumber,
+      driverName: ctx.driverName,
+      ratesFor: ctx.ratesFor,
+      idleUnits: ctx.idleUnits
+    });
+    var billed = preview.sheets.filter(function (s) { return s.invoice_no; }).length;
+    if (!billed) {
+      if (ctx.toast) ctx.toast('No approved tickets in ' + month + ' to bill.');
+      return Promise.resolve();
+    }
+    var canDialog = typeof document !== 'undefined' && !ctx.noDialog;
+    if (!canDialog) return doInvoiceExport(ctx, ctx.invoice_start, ctx.brokerage_pct == null ? 0.16 : ctx.brokerage_pct);
+    return showExportDialog(ctx).then(function (opts) {
+      if (!opts) return;
+      return doInvoiceExport(ctx, opts.invoice_start, opts.brokerage_pct);
+    });
+  }
+
+  function runReportExport(ctx) {
+    ctx = ctx || {};
+    var month = ctx.month && ctx.month !== 'all' ? ctx.month : '2026-10';
+    var input = ticketsToInput(ctx.tickets || [], {
+      month: month,
+      brokerage_pct: ctx.brokerage_pct,
+      invoice_start: 1,
+      unitNumber: ctx.unitNumber,
+      driverName: ctx.driverName,
+      ratesFor: ctx.ratesFor,
+      idleUnits: ctx.idleUnits
+    });
+    var sum = summarizeSheets(input);
+    return logoDataUri().then(function (logo) {
+      var html = reportHtml(reportModel({ month: month, summary: sum, logo: logo }));
+      openHtml(html, 'report-' + month + '.html', ctx.download);
+      if (ctx.toast) ctx.toast('Opened the ' + monthTitle(month) + ' billing report. Print it to save a PDF.');
+    }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });
+  }
+
+  var api = {
+    FIRST: FIRST, fileName: fileName, billingFor: billingFor, invoiceDate: invoiceDate,
+    nordicCustomer: nordicCustomer, linesFromTicket: linesFromTicket, ticketsToInput: ticketsToInput,
+    buildWorkbook: buildWorkbook, loadExcelJS: loadExcelJS, loadTemplate: loadTemplate,
+    reportHtml: reportHtml, reportModel: reportModel, summarizeSheets: summarizeSheets,
+    runInvoiceExport: runInvoiceExport, runReportExport: runReportExport,
+    nextInvoiceNo: nextInvoiceNo, saveNextInvoice: saveNextInvoice, closeExportDialog: closeExportDialog,
+    money: money, BLANK_TEMPLATE: BLANK_TEMPLATE, firstName: firstName,
+    SUBMITTED_MONTHS: SUBMITTED_MONTHS
+  };
+  root.FleetNordic = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : global);

@@ -397,7 +397,10 @@
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
       var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? 'All units and drivers' : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
         '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
-        '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button></div></div>';
+        '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button>' +
+        (A ? '<button class="btn sec" data-act="lt-nordic-export" id="lt-nordic-export">' + icon('download') + ' Nordic invoice</button>' +
+          '<button class="btn sec" data-act="lt-nordic-report" id="lt-nordic-report">' + icon('fileText') + ' Billing report</button>' : '') +
+        '</div></div>';
       var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter"><input type="hidden" name="view" value="' + (monthView ? 'month' : 'all') + '">' +
         '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, -1) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
         C.field('Month', 'month', f.month === 'all' ? '' : f.month, { type: 'month', extra: 'data-lt-auto' }) +
@@ -1568,6 +1571,29 @@
         C.download(fileName(f), buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         C.toast('Exported ' + list.length + ' ticket' + (list.length === 1 ? '' : 's') + ' to Excel.');
       }).catch(function (e) { C.toast(e.message || String(e)); });
+    };
+    function nordicCtx() {
+      var f = readFilter(C.parseHash().q);
+      return {
+        month: f.month,
+        tickets: all(),
+        ratesFor: ratesFor,
+        unitNumber: function (id) { return C.unitNo(id); },
+        driverName: function (id, snap) { return driverLabel(id, snap); },
+        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck'; }).map(function (u) { return u.unit_number; }),
+        toast: function (m) { C.toast(m); },
+        download: function (n, b, t) { C.download(n, b, t); }
+      };
+    }
+    C.acts['lt-nordic-export'] = function () {
+      if (!admin()) return;
+      if (!window.FleetNordic || !FleetNordic.runInvoiceExport) return C.toast('Nordic export did not load.');
+      FleetNordic.runInvoiceExport(nordicCtx());
+    };
+    C.acts['lt-nordic-report'] = function () {
+      if (!admin()) return;
+      if (!window.FleetNordic || !FleetNordic.runReportExport) return C.toast('Nordic export did not load.');
+      FleetNordic.runReportExport(nordicCtx());
     };
 
     // ---------- tiles for home / dashboard ----------
