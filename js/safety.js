@@ -281,16 +281,19 @@
           '<button type="button" class="thumb-x" data-act="sf-file-remove" data-key="' + key + '" data-n="' + n + '">✕</button></span>';
       }).join('');
     }
-    function addFile(key, kind, file) {
+    function addFile(key, kind, file, after) {
       if (!file) return;
       var one = kind === 'doc', push = function (blob, type) {
         var arr = DRAFT.files[key] = one ? [] : (DRAFT.files[key] || []);
-        arr.push({ blob: blob, type: type, name: file.name, url: URL.createObjectURL(blob) }); C.setDirty(true);
+        var entry = { blob: blob, type: type, name: file.name, url: URL.createObjectURL(blob), orig: file };
+        arr.push(entry); C.setDirty(true);
         var el = document.getElementById('sf-' + key); if (el) el.innerHTML = thumbs(key);
+        if (after) after(entry);
       };
-      if (file.type === 'application/pdf') {
+      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')) {
         if (file.size > MAX_FILE) return C.toast('That PDF is over 10 MB. Please use a smaller file.');
-        return push(file, 'application/pdf');
+        var copy = file.arrayBuffer ? file.arrayBuffer() : Promise.reject(new Error('Could not read that PDF'));
+        return copy.then(function (ab) { push(new Blob([ab], { type: 'application/pdf' }), 'application/pdf'); }).catch(function (e) { C.toast(e.message || 'Could not read that PDF.'); });
       }
       if (!/^image\//.test(file.type)) return C.toast('Please choose a photo or a PDF.');
       C.compressImage(file).then(function (b) { push(b, 'image/jpeg'); }).catch(function (e) { C.toast(e.message); });
@@ -298,7 +301,13 @@
     acts['sf-file-remove'] = function (el) { var k = el.dataset.key; (DRAFT.files[k] || []).splice(+el.dataset.n, 1); var e = document.getElementById('sf-' + k); if (e) e.innerHTML = thumbs(k); };
     document.addEventListener('change', function (e) {
       var t = e.target;
-      if (t.hasAttribute && t.hasAttribute('data-sf-file')) { addFile(t.getAttribute('data-sf-file'), t.dataset.kind, t.files[0]); t.value = ''; }
+      if (t.hasAttribute && t.hasAttribute('data-sf-file')) {
+        var form = t.closest && t.closest('form'), key = t.getAttribute('data-sf-file');
+        addFile(key, t.dataset.kind, t.files[0], function (entry) {
+          if (form && form.getAttribute('data-form') === 'sf-ticket' && key === 'card') ticketOcrRun(form, entry);
+        });
+        t.value = '';
+      }
     });
     function ext(type) { return type === 'application/pdf' ? 'pdf' : type === 'image/png' ? 'png' : 'jpg'; }
     // keep files on this device (they upload with the next sync); returns the storage paths
@@ -1079,6 +1088,133 @@
       C.download('tickets-' + today() + '.csv', C.csv(rows, [['Worker', function (t) { return name(t.worker_id); }], ['Ticket', function (t) { return ticketTypeLabel(t); }], ['Issuer', function (t) { return t.issuer; }],
         ['Number', function (t) { return t.ticket_number; }], ['Issued', function (t) { return t.issued_on; }], ['Expires', function (t) { return t.expires_on; }], ['Status', function (t) { return C.levelLabel(ticketLevel(t), C.windows()); }], ['Verified', function (t) { return t.verified ? 'yes' : 'no'; }]]), 'text/csv;charset=utf-8');
     };
+
+    var ticketOcrChain = Promise.resolve(), ticketOcrSeq = 0;
+    var TICKET_OCR_LABEL = { ticket_type: 'Ticket type', title: 'Name of ticket', issuer: 'Issued by', ticket_number: 'Ticket / certificate #', issued_on: 'Issued on', expires_on: 'Expires on' };
+    function ticketOcrCtx(form) {
+      var wid = form.elements.worker_id && form.elements.worker_id.value;
+      var months = {};
+      Object.keys(TICKET_MONTHS).forEach(function (k) { months[k] = TICKET_MONTHS[k]; });
+      months['WHMIS 2015'] = 36;
+      return { types: TICKET_TYPES, aliases: TICKET_TYPE_ALIASES, validityMonths: months, workerName: name(wid), today: new Date() };
+    }
+    function ticketOcrState() { return DRAFT && DRAFT.ocr; }
+    function ticketOcrPaint(form) {
+      var box = document.getElementById('sf-ocr'), o = ticketOcrState(); if (!box) return;
+      if (!o || !window.FleetOcr) { box.hidden = true; box.innerHTML = ''; return; }
+      var last = (DRAFT.files.card || [])[(DRAFT.files.card || []).length - 1];
+      var again = last ? '<button type="button" class="btn sm sec" data-act="sf-ocr">Read photo again</button>' : '';
+      var h = '';
+      if (o.state === 'reading') h = '<b>Reading the photo…</b> ' + (o.progress ? Math.round(o.progress * 100) + '%' : '') + '<div class="muted">The first time, the reader downloads once (about 12 MB). Keep filling in the form meanwhile. Nothing is saved until you press Save ticket.</div>';
+      else if (o.state === 'error') h = '<b>Could not read the photo.</b> ' + esc(o.error || '') + '<div class="actions">' + again + '</div>';
+      else if (o.state === 'done') {
+        var names = Object.keys(o.filled || {}).map(function (k) { return TICKET_OCR_LABEL[k] || k; }).filter(Boolean);
+        if (o.pdfUnreadable) {
+          h = '<b>This PDF could not be read automatically.</b><div class="muted">The file will still be saved when you tap Save ticket. A photo of the card usually fills the form better.</div><div class="actions">' + again + '</div>';
+        } else {
+          h = names.length
+            ? '<b>Filled from photo, please check.</b><div class="muted">Filled ' + names.length + ' field' + (names.length === 1 ? '' : 's') + ': ' + esc(names.join(', ')) + '. Highlighted below — check each one against the card. Nothing is saved until you press Save ticket.' + (o.kept && o.kept.length ? ' Left alone (you already filled): ' + esc(o.kept.join(', ')) + '.' : '') + '</div>'
+            : '<b>Could not pick any details out of that photo.</b><div class="muted">Printed or typed cards read best. Lay the card flat in good light, fill the frame, and try again, or fill the form by hand. Nothing is saved until you press Save ticket.</div>';
+          if (o.warnings && o.warnings.length) h += '<div class="muted" style="margin-top:.35rem">' + o.warnings.map(function (w) { return esc(w); }).join(' ') + '</div>';
+          h += '<div class="actions">' + (names.length ? '<button type="button" class="btn sm sec" data-act="sf-ocr-undo">Undo autofill</button>' : '') + again + '</div>';
+        }
+      }
+      box.innerHTML = h; box.hidden = !h;
+      form = form || document.querySelector('form[data-form=sf-ticket]');
+      if (form && o && o.filled) Object.keys(o.filled).forEach(function (k) {
+        var el = form.elements[k], lab = el && el.closest && el.closest('label');
+        if (lab && !(o.cleared && o.cleared[k])) {
+          lab.classList.add(o.filled[k].flag ? 'ocr-check' : 'ocr-filled');
+          lab.classList.add('ocr-filled');
+          if (o.filled[k].note) lab.setAttribute('data-ocr-note', o.filled[k].note);
+        }
+      });
+    }
+    function ticketOcrRun(form, entry, force) {
+      if (!window.FleetOcr || !DRAFT || !entry || !form) return;
+      var src = (entry.type === 'application/pdf' ? (entry.blob || entry.orig) : (entry.orig || entry.blob)); if (!src) return;
+      entry.id = entry.id || (++ticketOcrSeq);
+      var d = DRAFT, o = d.ocr = d.ocr || { filled: {}, cleared: {}, old: {} };
+      o.state = 'reading'; o.progress = 0; o.error = ''; o.kept = []; o.warnings = []; o.pdfUnreadable = false;
+      ticketOcrPaint(form);
+      ticketOcrChain = ticketOcrChain.then(function () {
+        if (DRAFT !== d) return;
+        return window.FleetOcr.scanSafety(src, ticketOcrCtx(form), function (p) {
+          o.progress = p; if (DRAFT === d && o.state === 'reading') ticketOcrPaint(form);
+        }).then(function (res) {
+          if (DRAFT !== d) return;
+          ticketOcrApply(form, res, entry, force);
+        });
+      }).catch(function (er) { if (DRAFT !== d) return; o.state = 'error'; o.error = (er && er.message) || 'Something went wrong.'; ticketOcrPaint(form); });
+    }
+    function ticketOcrApply(form, res, entry, force) {
+      var o = DRAFT.ocr, isNew = !form.dataset.id, otherMode = form.dataset.other === '1';
+      o.kept = []; o.warnings = (res && res.warnings) || []; o.pdfUnreadable = !!(res && res.pdfUnreadable);
+      if (!res || !res.fields) { o.state = 'done'; ticketOcrPaint(form); return; }
+      var fields = res.fields;
+      // Other-ticket form keeps type locked; use the detected name in the title instead.
+      if (otherMode && fields.ticket_type && fields.ticket_type.value && fields.ticket_type.value !== 'Other' && !fields.title) {
+        fields = Object.assign({}, fields, { title: { value: fields.ticket_type.value } });
+      }
+      // Snapshot originals first. Filling issued_on can suggest expires_on, and we must undo to the empty field, not that hint.
+      Object.keys(fields).forEach(function (k) {
+        if (k === 'holder_name' || (otherMode && k === 'ticket_type')) return;
+        var el = form.elements[k]; if (el && !(k in o.old)) o.old[k] = el.value;
+      });
+      Object.keys(fields).forEach(function (k) {
+        if (k === 'holder_name') return;
+        if (otherMode && k === 'ticket_type') return;
+        var el = form.elements[k], v = fields[k]; if (!el || !v || v.value == null || v.value === '') return;
+        var cur = String(el.value || '');
+        var mine = o.filled[k] && o.filled[k].file === entry.id && !(o.cleared[k]);
+        var ok = force || (!(DRAFT.touched && DRAFT.touched[k]) && (cur === '' || mine || (isNew && (k === 'ticket_type' || k === 'expires_on') && !o.filled[k] && !o.cleared[k])));
+        if (!ok) { if (String(v.value) !== cur && TICKET_OCR_LABEL[k]) o.kept.push(TICKET_OCR_LABEL[k]); return; }
+        if (el.tagName === 'SELECT' && ![].some.call(el.options, function (op) { return op.value === String(v.value); })) return;
+        el.value = String(v.value);
+        if (k === 'expires_on') {
+          if (v.flag === 'estimated') el.dataset.suggested = el.value;
+          else delete el.dataset.suggested;
+        }
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        o.filled[k] = { file: entry.id, flag: v.flag || '', note: v.note || '' }; delete o.cleared[k];
+      });
+      if (otherMode && fields.ticket_type && fields.ticket_type.value && fields.ticket_type.value !== 'Other') {
+        o.warnings = o.warnings.concat(['This looks like a ' + fields.ticket_type.value + ' card. If it is a required ticket, add it from the required tiles instead.']);
+      }
+      o.state = 'done'; C.setDirty(true); ticketOcrPaint(form);
+    }
+    function ticketOcrUndo(form) {
+      var o = ticketOcrState(); form = form || document.querySelector('form[data-form=sf-ticket]'); if (!o || !form) return;
+      Object.keys(o.filled || {}).forEach(function (k) {
+        var el = form.elements[k]; if (!el) return;
+        if (k in o.old) { el.value = o.old[k]; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        var lab = el.closest('label'); if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+      });
+      o.filled = {}; o.old = {}; o.cleared = {}; o.state = 'done'; o.kept = []; o.warnings = []; ticketOcrPaint(form); C.toast('Autofill undone.');
+    }
+    acts['sf-ocr'] = function (el) {
+      var form = el.closest('form') || document.querySelector('form[data-form=sf-ticket]');
+      var last = DRAFT && (DRAFT.files.card || [])[(DRAFT.files.card || []).length - 1];
+      if (form && last) ticketOcrRun(form, last, true);
+    };
+    acts['sf-ocr-undo'] = function (el) { ticketOcrUndo(el.closest('form')); };
+    document.addEventListener('input', function (e) {
+      var t = e.target; if (!e.isTrusted || !t || !t.name || !t.closest || !t.closest('form[data-form=sf-ticket]') || !DRAFT) return;
+      (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
+      var o = DRAFT.ocr, lab = t.closest('label');
+      if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+    }, true);
+    document.addEventListener('change', function (e) {
+      var t = e.target; if (!e.isTrusted || !t || !t.name || !t.closest || !t.closest('form[data-form=sf-ticket]') || !DRAFT || t.type === 'file') return;
+      if (t.name === 'worker_id' && DRAFT.ocr) ticketOcrPaint(t.form);
+      (DRAFT.touched = DRAFT.touched || {})[t.name] = 1;
+      var o = DRAFT.ocr, lab = t.closest('label');
+      if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
+      if (lab) { lab.classList.remove('ocr-filled', 'ocr-check'); lab.removeAttribute('data-ocr-note'); }
+    }, true);
+
     pages.ticketForm = function (q, id) {
       var t = id ? get('tickets', id) : null; if (id && !t) return C.go('#/tickets');
       var A = admin(); if (t && !A && t.worker_id !== me().id) return C.denied();
@@ -1099,7 +1235,7 @@
           : (select('Ticket type', 'ticket_type', TICKET_TYPES.map(function (x) { return [x, x]; }), selectedType) + '<div class="other-title"' + (selectedType === 'Other' ? '' : ' hidden') + '>' + field('Name of ticket', 'title', t.title) + '</div>')) +
         field('Issued by', 'issuer', t.issuer, { placeholder: 'e.g. Energy Safety Canada, St John Ambulance' }) + field('Ticket / certificate # (optional)', 'ticket_number', t.ticket_number) + field('Issued on', 'issued_on', t.issued_on, { type: 'date' }) +
         '<label>Expires on <span class="hint exp-hint"></span><input type="date" name="expires_on" value="' + esc(t.expires_on || '') + '"></label></div>' +
-        '<label>Photo or PDF of the card</label>' + fileInput('card', 'doc', '📷 Add photo or PDF') + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
+        '<label>Photo or PDF of the card</label>' + fileInput('card', 'doc', '📷 Add photo or PDF') + '<div id="sf-ocr" class="ocr-box" aria-live="polite" hidden></div>' + field('Notes', 'notes', t.notes, { type: 'textarea' }) +
         (A ? chk('Verified — I checked the original card / certificate', 'verified', t.verified) : (t.verified ? '<p class="muted">Verified by an admin. Changing it sends it back for checking.</p>' : '')) +
         (t.signoff_path || t.signoff_label ? signoffBlock(t) : '') +
         '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(ticketTypeLabel(t) || 'ticket') + '" data-back="' + backTo + '" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');

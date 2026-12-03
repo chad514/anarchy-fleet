@@ -276,6 +276,266 @@
     return null;
   }
 
+  // ---------- safety ticket / wallet-card parser ----------
+  var SAFETY_TYPES = ['TDG (Transportation of Dangerous Goods)', 'WHMIS 2015', 'H2S Alive', 'Standard First Aid & CPR', 'Fall Protection', 'Ground Disturbance',
+    'Confined Space', 'Air Brake (Q endorsement)', 'Common Safety Orientation (CSO)', 'Hours of Service (HOS)', 'Defensive Driving', 'Fire Extinguisher',
+    'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'Other'];
+  var SAFETY_ALIASES = {
+    'Petroleum Safety Training (PST)': 'Common Safety Orientation (CSO)', 'Petroleum Safety Training': 'Common Safety Orientation (CSO)', 'PST': 'Common Safety Orientation (CSO)',
+    'Load Securement / Weights & Dimensions': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'Load Securement (NSC Std 10)': 'Commercial Vehicles (Load Securement / Weights & Dimensions)',
+    'Load Securement': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'NSC Std 10': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'NSC Standard 10': 'Commercial Vehicles (Load Securement / Weights & Dimensions)',
+    'Weights & Dimensions': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'Weights and Dimensions': 'Commercial Vehicles (Load Securement / Weights & Dimensions)',
+    'Commercial Vehicles': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'Commercial Vehicle': 'Commercial Vehicles (Load Securement / Weights & Dimensions)',
+    'Comercial Vehicles': 'Commercial Vehicles (Load Securement / Weights & Dimensions)', 'Comercial Vehicle': 'Commercial Vehicles (Load Securement / Weights & Dimensions)'
+  };
+  // Suggested validity when the card only shows an issue date. WHMIS is often 3 years on the card even when a workplace uses a 1-year refresh.
+  var SAFETY_MONTHS = { 'TDG (Transportation of Dangerous Goods)': 36, 'WHMIS 2015': 36, 'H2S Alive': 36, 'Standard First Aid & CPR': 36, 'Fall Protection': 36, 'Ground Disturbance': 36, 'Confined Space': 36, 'Common Safety Orientation (CSO)': 36 };
+  var SAFETY_ISSUERS = [
+    [/energy\s+safety\s+canada|\benform\b/i, 'Energy Safety Canada'],
+    [/st\.?\s*john(?:'?s)?\s+ambulance/i, 'St. John Ambulance'],
+    [/canadian\s+red\s+cross|\bred\s+cross\b/i, 'Canadian Red Cross'],
+    [/\bworkhub\b/i, 'WorkHub'],
+    [/alberta\s+construction\s+safety(?:\s+association)?|\bacsa\b/i, 'Alberta Construction Safety Association'],
+    [/infrastructure\s+health\s*(?:and|&)\s*safety|\bihsa\b/i, 'Infrastructure Health & Safety Association'],
+    [/heart\s*(?:and|&)\s*stroke/i, 'Heart & Stroke'],
+    [/lifesaving\s+society/i, 'Lifesaving Society'],
+    [/alberta\s+motor\s+transport|\bamta\b/i, 'Alberta Motor Transport Association'],
+    [/bc\s+construction\s+safety/i, 'BC Construction Safety Alliance']
+  ];
+  var SAFETY_TYPE_PATTERNS = [
+    [/wilderness\s+first\s+aid/i, 'Other', 'Wilderness First Aid'],
+    [/company\s+orientation/i, 'Other', 'Company Orientation'],
+    [/safe\s+driving\s+practices/i, 'Other', 'Safe Driving Practices'],
+    [/\bfire\s+safety\b/i, 'Other', 'Fire Safety'],
+    [/h\s*2\s*s(?:\s*alive)?|hydrogen\s+sulph?ide/i, 'H2S Alive'],
+    [/transportation\s+of\s+dangerous\s+goods|\btdg\b/i, 'TDG (Transportation of Dangerous Goods)'],
+    [/\bwhmis\s*2015\b|\bwhmis\b/i, 'WHMIS 2015'],
+    [/standard\s+first\s+aid|first\s+aid\s*(?:and|&)\s*cpr|\bcpr(?:\s*and\s*|\s*\/\s*)(?:aed|first\s+aid)/i, 'Standard First Aid & CPR'],
+    [/\bfirst\s+aid\b/i, 'Standard First Aid & CPR'],
+    [/common\s+safety\s+orientation|\bcso\b|petroleum\s+safety\s+training|\bpst\b/i, 'Common Safety Orientation (CSO)'],
+    [/hours\s+of\s+service|\bhos\b/i, 'Hours of Service (HOS)'],
+    [/comercial\s+vehicles?|commercial\s+vehicles?|load\s+securement|weights?\s*(?:and|&)?\s*dimensions|nsc\s*(?:std\.?|standard)\s*10/i, 'Commercial Vehicles (Load Securement / Weights & Dimensions)'],
+    [/confined\s+spaces?/i, 'Confined Space'],
+    [/fall\s+protection/i, 'Fall Protection'],
+    [/ground\s+disturbance/i, 'Ground Disturbance'],
+    [/air\s+brakes?|\bq\s*endorsement/i, 'Air Brake (Q endorsement)'],
+    [/defensive\s+driving/i, 'Defensive Driving'],
+    [/fire\s+extinguisher/i, 'Fire Extinguisher']
+  ];
+  var ISSUE_LABEL = /\b(?:date\s+of\s+issue|date\s+issued|issued\s+on|issued\s+date|issue\s+date|completed(?:\s+on)?|completion\s+date|date\s+of\s+training|training\s+date|date\s+of\s+completion)\b|^issued\s*[:.\-]|\bissued\s+(?=\d|[A-Za-z]{3,}\s+\d)/i;
+  var EXPIRY_LABEL = /\b(?:expir(?:y|es|ation)(?:\s+date)?|valid\s+(?:until|to|thru|through|till)|renew(?:al)?\s+(?:by|date)|recertif(?:y|ication)\s+by)\b/i;
+  var NAME_LABEL = /^(?:name|holder(?:'s)?\s+name|issued\s+to|awarded\s+to|recipient|candidate|student|worker|employee|participant)\s*[:.\-]?\s*/i;
+  var CERTIFY_NAME = /(?:this\s+is\s+to\s+certify\s+that|certificate\s+awarded\s+to|awarded\s+to|issued\s+to|presented\s+to)[ \t]+([A-Z][A-Za-z'.\-]+(?:[ \t]+[A-Z][A-Za-z'.\-]+){1,3})/i;
+  var NUMBER_LABEL = /\b(?:certificate|cert\.?|card|ticket|registration|reg\.?|wallet\s*card|serial|id)\s*(?:no\.?|number|#|num\.?)?\s*[:.#]?\s*/i;
+  var NUMBER_VALUE = /([A-Z]{1,8}\d?[A-Z]?(?:[-\s]?[A-Z0-9]{2,})+|\d{5,12}[A-Z]{0,3})/i;
+
+  function safetyText(input) {
+    if (input && typeof input === 'object') return String(input.text || (input.lines || []).map(function (l) { return l.text; }).join('\n'));
+    return String(input || '');
+  }
+  function safetyLines(input) {
+    if (input && input.lines && input.lines.length) return input.lines.map(function (l) { return normLine(l.text || ''); }).filter(Boolean);
+    return safetyText(input).split(/\r?\n/).map(function (l) { return normLine(l); }).filter(Boolean);
+  }
+  function addMonthsIso(value, months) {
+    var p = String(value).split('-'), y = +p[0], m = +p[1], d = +p[2];
+    if (!y || !m || !d) return null;
+    m += months; y += Math.floor((m - 1) / 12); m = ((m - 1) % 12) + 1;
+    var last = new Date(y, m, 0).getDate(); if (d > last) d = last;
+    return iso(y, m, d);
+  }
+  // Canadian wallet cards commonly use DD/MM/YYYY; when both orders are real dates, prefer day/month.
+  function parseSafetyDate(raw, today) {
+    var p = parseDate(raw, today); if (!p) return null;
+    var s = digitsFix(String(raw || '')), m = /\b(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d\d|\d\d)\b/.exec(s);
+    if (p.flag === 'check' && m) {
+      var a = +m[1], b = +m[2], y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+      if (validDate(y, b, a) && a !== b) return { value: iso(y, b, a), flag: 'check', note: 'read as day/month/year (Canadian) — please check' };
+    }
+    return p;
+  }
+  function nameWords(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean); }
+  function namesLikelyMatch(a, b) {
+    var A = nameWords(a), B = nameWords(b); if (!A.length || !B.length) return true;
+    if (A.join(' ') === B.join(' ')) return true;
+    if (A[A.length - 1] === B[B.length - 1] && (A[0] === B[0] || ratio(A.join(' '), B.join(' ')) >= 0.7)) return true;
+    return ratio(A.join(' '), B.join(' ')) >= 0.78;
+  }
+  function looksLikePerson(s) {
+    var t = String(s || '').replace(/[^A-Za-z' .\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!/^[A-Z][A-Za-z'.\-]+(?:\s+[A-Z][A-Za-z'.\-]+){1,3}$/.test(t)) return null;
+    if (/\b(Certificate|Completion|Training|Safety|Canada|Alive|Ambulance|Orientation|Protection|Disturbance|Transportation|Dangerous|Goods|Standard|First|Aid)\b/i.test(t)) return null;
+    return t;
+  }
+  function afterLabel(line, re) {
+    var m = re.exec(line); if (!m) return '';
+    return String(line).slice(m.index + m[0].length).replace(/^[:.\-\s]+/, '').trim();
+  }
+  function matchType(text, ctx) {
+    var types = (ctx && ctx.types && ctx.types.length) ? ctx.types : SAFETY_TYPES;
+    var aliases = (ctx && ctx.aliases) || SAFETY_ALIASES;
+    var blob = ' ' + String(text || '').replace(/\s+/g, ' ') + ' ';
+    var i, p, typ, title, names, n, re, hit;
+    for (i = 0; i < SAFETY_TYPE_PATTERNS.length; i++) {
+      p = SAFETY_TYPE_PATTERNS[i];
+      if (p[0].test(blob)) {
+        typ = p[1]; title = p[2] || '';
+        if (typ !== 'Other' && types.indexOf(typ) < 0) typ = 'Other';
+        return { type: typ, title: title || (typ === 'Other' ? '' : typ) };
+      }
+    }
+    names = types.concat(Object.keys(aliases));
+    for (i = 0; i < names.length; i++) {
+      n = names[i]; if (n === 'Other' || n.length < 3) continue;
+      re = new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '\\b', 'i');
+      if (re.test(blob)) {
+        typ = aliases[n] || n;
+        if (types.indexOf(typ) < 0) typ = 'Other';
+        return { type: typ, title: typ === 'Other' ? n : typ };
+      }
+    }
+    hit = guessCourseTitle(safetyLines({ text: text }));
+    return { type: 'Other', title: hit || '' };
+  }
+  function guessCourseTitle(lines) {
+    var i, t, skip = /^(certificate|certification|of completion|wallet card|this is to certify|issued by|issued to|name|date|valid|expires?|energy safety|red cross|st\.? john)/i;
+    for (i = 0; i < lines.length && i < 10; i++) {
+      t = lines[i].replace(/^[^\w]+/, '').trim();
+      if (t.length < 6 || t.length > 70 || skip.test(t) || parseDate(t) || /^\d/.test(t)) continue;
+      if (/[A-Za-z]{4,}/.test(t) && !/www\.|@/.test(t)) return t.replace(/\s+/g, ' ');
+    }
+    return '';
+  }
+  function findIssuer(text) {
+    var i, m;
+    for (i = 0; i < SAFETY_ISSUERS.length; i++) { if (SAFETY_ISSUERS[i][0].test(text)) return SAFETY_ISSUERS[i][1]; }
+    m = /issued\s+by\s*[:.\-]?\s*([A-Z][A-Za-z0-9&.' \-]{3,50})/i.exec(text);
+    return m ? m[1].replace(/\s+/g, ' ').trim() : '';
+  }
+  function findNumber(lines, text) {
+    var i, t, rest, m, skip = /\b(20\d{2}|issued|valid|expir|name|date)\b/i;
+    for (i = 0; i < lines.length; i++) {
+      t = lines[i];
+      if (!NUMBER_LABEL.test(t) && !/\b(?:cert(?:ificate)?|card|ticket)\s*(?:#|no)/i.test(t)) continue;
+      rest = afterLabel(t, NUMBER_LABEL) || t;
+      m = NUMBER_VALUE.exec(rest);
+      if (m && !skip.test(m[1]) && !parseDate(m[1])) return m[1].replace(/\s+/g, '').toUpperCase();
+      if (lines[i + 1]) {
+        m = NUMBER_VALUE.exec(lines[i + 1]);
+        if (m && !skip.test(m[1]) && !parseDate(m[1])) return m[1].replace(/\s+/g, '').toUpperCase();
+      }
+    }
+    m = /(?:certificate|cert\.?|card|ticket)\s*(?:no\.?|number|#)\s*[:.#]?\s*([A-Z0-9][A-Z0-9\-]{4,20})/i.exec(text);
+    if (m && !parseDate(m[1])) return m[1].replace(/\s+/g, '').toUpperCase();
+    return '';
+  }
+  function findHolder(lines, text) {
+    var i, t, rest, person, m;
+    m = CERTIFY_NAME.exec(text);
+    if (m) { person = looksLikePerson(m[1]); if (person) return person; }
+    for (i = 0; i < lines.length; i++) {
+      t = lines[i];
+      if (!NAME_LABEL.test(t) && !/^name\b/i.test(t)) continue;
+      rest = afterLabel(t, NAME_LABEL) || afterLabel(t, /^name\s*[:.\-]?\s*/i);
+      person = looksLikePerson(rest);
+      if (person) return person;
+      if (lines[i + 1]) { person = looksLikePerson(lines[i + 1]); if (person) return person; }
+    }
+    return '';
+  }
+  function findDates(lines, text, today) {
+    var i, t, d, rest, issue = null, expiry = null, all = [];
+    function take(raw, from) {
+      var p = parseSafetyDate(raw, today); if (!p || !p.value) return null;
+      return { value: p.value, flag: p.flag || '', note: p.note || '', from: from || raw };
+    }
+    for (i = 0; i < lines.length; i++) {
+      t = lines[i];
+      if (ISSUE_LABEL.test(t) && !issue) {
+        rest = afterLabel(t, ISSUE_LABEL) || t;
+        d = take(rest, t) || (lines[i + 1] ? take(lines[i + 1], lines[i + 1]) : null);
+        if (d) issue = d;
+      }
+      if (EXPIRY_LABEL.test(t) && !expiry) {
+        rest = afterLabel(t, EXPIRY_LABEL) || t;
+        d = take(rest, t) || (lines[i + 1] ? take(lines[i + 1], lines[i + 1]) : null);
+        if (d) expiry = d;
+      }
+    }
+    if (!issue || !expiry) {
+      for (i = 0; i < lines.length; i++) {
+        d = take(lines[i], lines[i]);
+        if (d && !all.some(function (x) { return x.value === d.value; })) all.push(d);
+      }
+      all.sort(function (a, b) { return a.value < b.value ? -1 : a.value > b.value ? 1 : 0; });
+      if (!issue && !expiry && all.length >= 2) { issue = all[0]; expiry = all[all.length - 1]; }
+      else if (!issue && !expiry && all.length === 1) {
+        var todayIso = iso(today.getFullYear(), today.getMonth() + 1, today.getDate());
+        if (all[0].value > todayIso) expiry = all[0]; else issue = all[0];
+      } else {
+        if (!issue && all.length) issue = all[0];
+        if (!expiry && all.length > 1) expiry = all[all.length - 1];
+      }
+    }
+    return { issued_on: issue, expires_on: expiry };
+  }
+
+  function parseSafety(input, ctx) {
+    ctx = ctx || {};
+    var today = ctx.today || new Date();
+    var text = safetyText(input), lines = safetyLines(input), out = {}, warnings = [];
+    var typ = matchType(text, ctx);
+    if (typ.type) {
+      out.ticket_type = { value: typ.type };
+      if (typ.type === 'Other' && typ.title) out.title = { value: typ.title };
+    }
+    var issuer = findIssuer(text); if (issuer) out.issuer = { value: issuer };
+    var num = findNumber(lines, text); if (num) out.ticket_number = { value: num };
+    var holder = findHolder(lines, text);
+    if (holder) {
+      out.holder_name = { value: holder };
+      if (ctx.workerName && !namesLikelyMatch(holder, ctx.workerName)) {
+        out.holder_name.flag = 'mismatch';
+        out.holder_name.note = 'name on the card is ' + holder;
+        warnings.push('This card looks like it belongs to ' + holder + ', but this ticket is for ' + ctx.workerName + '.');
+      }
+    }
+    var dates = findDates(lines, text, today);
+    if (dates.issued_on) out.issued_on = { value: dates.issued_on.value, flag: dates.issued_on.flag, note: dates.issued_on.note };
+    if (dates.expires_on) out.expires_on = { value: dates.expires_on.value, flag: dates.expires_on.flag, note: dates.expires_on.note };
+    if (out.issued_on && !out.expires_on) {
+      var monthsMap = (ctx && ctx.validityMonths) || SAFETY_MONTHS;
+      var mo = monthsMap[typ.type];
+      var est = mo ? addMonthsIso(out.issued_on.value, mo) : null;
+      if (est) {
+        out.expires_on = { value: est, flag: 'estimated', note: 'estimated from the issue date (' + (mo / 12) + ' year' + (mo > 12 ? 's' : '') + ') — please check' };
+      }
+    }
+    return { fields: out, warnings: warnings, text: text };
+  }
+
+  function isPdfFile(file) { return !!(file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || ''))); }
+  function pdfUnescape(s) {
+    return String(s || '').replace(/\\n/g, '\n').replace(/\\r/g, '').replace(/\\t/g, ' ').replace(/\\\(/g, '(').replace(/\\\)/g, ')').replace(/\\\\/g, '\\');
+  }
+  function pdfTextFromBytes(bytes) {
+    var s = '', i, out = [], m, inner, line, re, re2, r3, mm;
+    for (i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i] & 0xff);
+    re = /\(((?:\\.|[^\\)])*)\)\s*Tj/g;
+    while ((m = re.exec(s))) out.push(pdfUnescape(m[1]));
+    re2 = /\[([\s\S]*?)\]\s*TJ/g;
+    while ((m = re2.exec(s))) {
+      inner = m[1]; r3 = /\(((?:\\.|[^\\)])*)\)/g; line = '';
+      while ((mm = r3.exec(inner))) line += pdfUnescape(mm[1]);
+      if (line) out.push(line);
+    }
+    return out.join('\n').replace(/[^\S\n]+/g, ' ').trim();
+  }
+  function pdfText(file) {
+    var read = file && file.arrayBuffer ? file.arrayBuffer() : Promise.reject(new Error('Could not read that PDF'));
+    return read.then(function (ab) { return pdfTextFromBytes(new Uint8Array(ab)); });
+  }
+
   // ---------- image preparation (browser) ----------
   function loadBitmap(file) {
     if (root.createImageBitmap) return root.createImageBitmap(file).catch(function () { return viaImage(file); });
@@ -354,7 +614,7 @@
     });
   }
   // scan(file, ctx, onProgress) -> { fields, lines, turns }   (tries the photo sideways only when the first read finds almost nothing)
-  function scan(file, ctx, progress) {
+  function scanWith(parser, file, ctx, progress) {
     onProg = progress || null;
     var tries = [0, 1, 3], best = null;
     return loadBitmap(file).then(function (bmp) {
@@ -362,7 +622,7 @@
         if (i >= tries.length) return best;
         if (progress) progress(0, i);
         return recognize(prepare(bmp, tries[i])).then(function (ocr) {
-          var r = parse(ocr, ctx); r.turns = tries[i]; r.text = ocr.text; r.raw = ocr;
+          var r = parser(ocr, ctx); r.turns = tries[i]; r.text = ocr.text; r.raw = ocr;
           if (!best || Object.keys(r.fields).length > Object.keys(best.fields).length) best = r;
           if (Object.keys(best.fields).length >= 3) return best;
           return attempt(i + 1);
@@ -371,7 +631,19 @@
       return attempt(0);
     }).then(function (r) { releaseSoon(); return r; }, function (e) { releaseSoon(); throw e; });
   }
+  function scan(file, ctx, progress) { return scanWith(parse, file, ctx, progress); }
+  function scanSafety(file, ctx, progress) {
+    if (isPdfFile(file)) {
+      return pdfText(file).then(function (text) {
+        var r = parseSafety(text, ctx);
+        r.text = text; r.pdf = true;
+        if (!text || text.replace(/\s+/g, '').length < 20) r.pdfUnreadable = true;
+        return r;
+      });
+    }
+    return scanWith(parseSafety, file, ctx, progress);
+  }
 
-  root.FleetOcr = { parse: parse, scan: scan, parseDate: parseDate, nearest: nearest, lsdsIn: lsdsIn, _prepare: prepare };
+  root.FleetOcr = { parse: parse, scan: scan, parseSafety: parseSafety, scanSafety: scanSafety, pdfText: pdfText, pdfTextFromBytes: pdfTextFromBytes, parseDate: parseDate, nearest: nearest, lsdsIn: lsdsIn, _prepare: prepare };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.FleetOcr;
 })(typeof window !== 'undefined' ? window : globalThis);
