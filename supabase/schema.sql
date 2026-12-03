@@ -2931,6 +2931,7 @@ parallel safe
 set search_path = public as $$
   select case lower(btrim(coalesce(s, '')))
     when 'kelt' then 'kelt exploration ltd'
+    when 'whitecap' then 'whitecap resources inc'
     else lower(btrim(coalesce(s, '')))
   end;
 $$;

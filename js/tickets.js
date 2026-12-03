@@ -56,11 +56,14 @@
     }
     var WAIT_ALL = 150; // owner rule: wait is $150/hr for every customer; CSV import keeps this
     function custKey(c) { return String(c || '').trim().toLowerCase(); }
-    // Matcher-only alias: tickets entered as "Kelt" use the "Kelt Exploration Ltd" card and lanes.
+    // Matcher-only aliases: tickets entered as "Kelt" or "Whitecap" use the
+    // "Kelt Exploration Ltd" / "Whitecap Resources Inc" cards and lanes.
     // Does not rename stored tickets or cards. Do not add other aliases here.
     function rateCustKey(c) {
       var k = custKey(c);
-      return k === 'kelt' ? 'kelt exploration ltd' : k;
+      if (k === 'kelt') return 'kelt exploration ltd';
+      if (k === 'whitecap') return 'whitecap resources inc';
+      return k;
     }
     // Pad LSD segments the same way OCR does (14-29-074-8w6 = 14-29-074-08w6).
     // Partial shorts such as 11-31 or 1-14 match a longer LSD on the shared prefix (11-31 = 11-31-073-08W6).
