@@ -280,7 +280,7 @@
             sha256: stamped.hash,
             deleted: false
           });
-          return S().save('wallet_cards', row).then(function () {
+          return S().save('wallet_cards', row, 'update').then(function () {
             C.flash('ok', 'Wallet card signed.' + (C.online && C.online() ? '' : ' It will upload when you have service.'));
             C.go('#/wallet-cards/' + card.id);
           });

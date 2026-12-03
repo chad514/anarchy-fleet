@@ -2773,8 +2773,35 @@ drop policy if exists wallet_cards_update on public.wallet_cards;
 drop policy if exists wallet_cards_delete on public.wallet_cards;
 create policy wallet_cards_read on public.wallet_cards for select to authenticated
   using (public.is_admin() or (public.is_member() and worker_id = (select auth.uid())));
+-- Admin-only for new cards. Members may "insert" only when the row already
+-- exists and is theirs: the live PWA syncs a signature with upsert
+-- (INSERT … ON CONFLICT DO UPDATE), which requires an INSERT WITH CHECK.
+-- wallet_card_is_mine is SECURITY DEFINER so the policy does not recurse.
+create or replace function public.wallet_card_is_mine(p_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.wallet_cards
+    where id = p_id
+      and worker_id = (select auth.uid())
+      and not deleted
+  );
+$$;
+revoke all on function public.wallet_card_is_mine(uuid) from public;
+grant execute on function public.wallet_card_is_mine(uuid) to authenticated;
 create policy wallet_cards_insert on public.wallet_cards for insert to authenticated
-  with check (public.is_admin());
+  with check (
+    public.is_admin()
+    or (
+      public.is_member()
+      and worker_id = (select auth.uid())
+      and public.wallet_card_is_mine(id)
+    )
+  );
 -- Workers may update only their own awaiting card (the guard enforces the
 -- signed-fields contract). Admins may update metadata / pull-sync rows.
 create policy wallet_cards_update on public.wallet_cards for update to authenticated
