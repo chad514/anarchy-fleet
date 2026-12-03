@@ -99,9 +99,20 @@
   function stamp() { var t = Date.now(); if (t <= lastStamp) t = lastStamp + 1; lastStamp = t; return new Date(t).toISOString(); }
 
   // ---------- tiny IndexedDB wrapper ----------
+  // Bump IDB_VERSION whenever a new table/store is added so existing devices
+  // run onupgradeneeded and create the store. Never raise this in a way that
+  // deletes object stores — only add missing ones.
+  var IDB_VERSION = 12; // v42: driver_pay_settings + driver_line_haul_lanes
+  function hasStore(db, name) {
+    return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
+  }
+  function existingStores(db, stores) {
+    var list = Array.isArray(stores) ? stores : [stores];
+    return list.filter(function (s) { return hasStore(db, s); });
+  }
   function idb(name) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open(name, 11);
+      var r = indexedDB.open(name, IDB_VERSION);
       r.onupgradeneeded = function () {
         var d = r.result;
         TABLES.forEach(function (t) { if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: 'id' }); });
@@ -115,12 +126,16 @@
   }
   function tx(db, stores, mode, fn) {
     return new Promise(function (res, rej) {
-      var t = db.transaction(stores, mode), out;
+      var list = existingStores(db, stores);
+      if (!list.length) { res(undefined); return; }
+      var t = db.transaction(list, mode), out;
       t.oncomplete = function () { res(out); }; t.onerror = function () { rej(t.error); }; t.onabort = function () { rej(t.error || new Error('IndexedDB aborted')); };
-      out = fn(t);
+      try { out = fn(t); }
+      catch (e) { try { t.abort(); } catch (e2) { } rej(e); }
     });
   }
   function getAll(db, store) {
+    if (!hasStore(db, store)) return Promise.resolve([]);
     return new Promise(function (res, rej) { var r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; });
   }
 
@@ -150,6 +165,7 @@
   // remember which photo files are on this device and which still need uploading (file bytes stay in IndexedDB)
   SyncStore.prototype.loadFileMeta = function () {
     var self = this, old = Date.now() - 30 * 864e5, drop = [];
+    if (!hasStore(this.db, 'files')) return Promise.resolve();
     return new Promise(function (res, rej) {
       var t = self.db.transaction('files', 'readwrite'), c = t.objectStore('files').openCursor();
       c.onsuccess = function () {
@@ -181,6 +197,7 @@
   };
   SyncStore.prototype.getFile = function (path) {
     var db = this.db;
+    if (!hasStore(db, 'files')) return Promise.resolve(null);
     return new Promise(function (res, rej) { var r = db.transaction('files').objectStore('files').get(path); r.onsuccess = function () { res(r.result || null); }; r.onerror = function () { rej(r.error); }; });
   };
   // a URL for an <img>: from this device if we have it, otherwise downloaded (and kept) when online
@@ -238,13 +255,13 @@
     var key = table + ':' + row.id, prev = this.outbox[key];
     var item = { key: key, table: table, id: row.id, op: prev && prev.op === 'insert' ? 'insert' : (op || 'upsert'), at: row.updated_at, seq: prev ? prev.seq : Date.now() + Math.random() };
     this.outbox[key] = item;
-    return tx(this.db, [table, 'outbox'], 'readwrite', function (t) { t.objectStore(table).put(row); t.objectStore('outbox').put(item); })
+    return tx(this.db, [table, 'outbox'], 'readwrite', function (t) { if (t.objectStoreNames.contains(table)) t.objectStore(table).put(row); if (t.objectStoreNames.contains('outbox')) t.objectStore('outbox').put(item); })
       .then(function () { self.emit('local'); return row; });
   };
   // Change a row locally only (no upload) — used for effects the server applies itself (e.g. a log moving a schedule's "last done").
   SyncStore.prototype.saveLocal = function (table, row) {
     (this.data[table] = this.data[table] || {})[row.id] = row;
-    return tx(this.db, table, 'readwrite', function (t) { t.objectStore(table).put(row); });
+    return tx(this.db, table, 'readwrite', function (t) { if (t.objectStoreNames.contains(table)) t.objectStore(table).put(row); });
   };
   SyncStore.prototype.remove = function (table, id) { var r = this.data[table] && this.data[table][id]; if (!r) return Promise.resolve(); return this.save(table, Object.assign({}, r, { deleted: true })); };
   // drop photos/PDFs that belonged to a just-deleted record (local copy now; storage when online)
@@ -272,7 +289,7 @@
     this.data = {}; this.outbox = {}; this.meta = {}; this.files = {}; this.state.lastSync = null;
     Object.keys(this.urls).forEach(function (k) { URL.revokeObjectURL(self.urls[k]); }); this.urls = {};
     var all = TABLES.concat(['outbox', 'meta', 'files']);
-    return tx(this.db, all, 'readwrite', function (t) { all.forEach(function (s) { t.objectStore(s).clear(); }); })
+    return tx(this.db, all, 'readwrite', function (t) { all.forEach(function (s) { if (t.objectStoreNames.contains(s)) t.objectStore(s).clear(); }); })
       .then(function () { self.emit('change'); });
   };
 
@@ -413,7 +430,7 @@
     var self = this, gone = [];
     items.forEach(function (it) { var cur = self.outbox[it.key]; if (cur && cur.at === it.at) { delete self.outbox[it.key]; gone.push(it.key); } });
     if (!gone.length) return Promise.resolve();
-    return tx(this.db, 'outbox', 'readwrite', function (t) { gone.forEach(function (k) { t.objectStore('outbox').delete(k); }); }).then(function () { self.emit('status'); });
+    return tx(this.db, 'outbox', 'readwrite', function (t) { if (!t.objectStoreNames.contains('outbox')) return; gone.forEach(function (k) { t.objectStore('outbox').delete(k); }); }).then(function () { self.emit('status'); });
   };
   SyncStore.prototype.reject = function (it, c) {
     var self = this, row = this.data[it.table] && this.data[it.table][it.id];
@@ -448,7 +465,7 @@
       else { m[r.id] = r; put.push(r); }
     });
     if (!put.length && !del.length) return Promise.resolve(0);
-    return tx(this.db, table, 'readwrite', function (t) { var s = t.objectStore(table); put.forEach(function (r) { s.put(r); }); del.forEach(function (id) { s.delete(id); }); })
+    return tx(this.db, table, 'readwrite', function (t) { if (!t.objectStoreNames.contains(table)) return 0; var s = t.objectStore(table); put.forEach(function (r) { s.put(r); }); del.forEach(function (id) { s.delete(id); }); })
       .then(function () { return put.length + del.length; });
   };
   // The signed-in person (never drop their local profile, even if a pull misses it).
@@ -461,7 +478,7 @@
     if (table === 'profiles' && keep && id === keep) return Promise.resolve(false);
     var m = this.data[table];
     if (m) delete m[id];
-    return tx(this.db, table, 'readwrite', function (t) { t.objectStore(table).delete(id); })
+    return tx(this.db, table, 'readwrite', function (t) { if (t.objectStoreNames.contains(table)) t.objectStore(table).delete(id); })
       .then(function () { self.emit('change'); return true; });
   };
   // After a full re-download: drop local rows the server no longer has.
@@ -481,6 +498,7 @@
     var self = this, changed = 0;
     return TABLES.reduce(function (p, table) {
       return p.then(function () {
+        if (!hasStore(self.db, table)) return;
         // Profiles are few, and a hard-deleted user never appears in an incremental
         // cursor, so a stale local "ghost" would otherwise stay on the device until
         // someone taps Re-download everything. Reconcile profiles on every pull.
@@ -505,5 +523,5 @@
     }, Promise.resolve()).then(function () { return changed; });
   };
 
-  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, bucketFor: bucketFor };
+  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, IDB_VERSION: IDB_VERSION, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, bucketFor: bucketFor };
 })(typeof window !== 'undefined' ? window : globalThis);
