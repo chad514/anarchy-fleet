@@ -142,17 +142,148 @@
       return new Uint8Array(ab);
     }
 
+    function signedPreviewPath(card) {
+      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed.png';
+    }
+    function displayPreviewPath(card) {
+      if (card.status === 'fully_signed') return signedPreviewPath(card);
+      return card.preview_path || '';
+    }
+    function fileNameSafe(s) {
+      return String(s || 'card').replace(/[^\w]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_').slice(0, 60) || 'card';
+    }
+    function saveFileName(card) {
+      return 'WalletCard_' + fileNameSafe(name(card.worker_id)) + '_' + fileNameSafe(card.title || card.id) + '.png';
+    }
+    function bytesToImage(bytes) {
+      return new Promise(function (res, rej) {
+        var url = URL.createObjectURL(new Blob([bytes]));
+        var img = new Image();
+        img.onload = function () { URL.revokeObjectURL(url); res(img); };
+        img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not load the card picture.')); };
+        img.src = url;
+      });
+    }
+    function closeRatio(ar, target) {
+      return Math.abs(ar - target) < 0.08;
+    }
+    function stampPdfSpace(ctx, sig, scaleX, scaleY) {
+      var place = workerPlacement(sig.naturalWidth || sig.width, sig.naturalHeight || sig.height, PAGE_H);
+      ctx.save();
+      ctx.translate(0, PAGE_H * scaleY);
+      ctx.scale(scaleX, -scaleY);
+      ctx.translate(place.x, place.y);
+      ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(sig, 0, 0, place.width, place.height);
+      ctx.restore();
+    }
+    function drawSigBottomRight(ctx, sig, who, dateStr, W, H) {
+      var maxW = Math.min(W * 0.42, 420);
+      var scale = maxW / Math.max(1, sig.naturalWidth || sig.width);
+      var sw = (sig.naturalWidth || sig.width) * scale;
+      var sh = (sig.naturalHeight || sig.height) * scale;
+      var pad = Math.max(12, Math.round(W * 0.03));
+      var fontPx = Math.max(14, Math.round(W * 0.022));
+      var textH = fontPx * 2.6;
+      var x = W - pad - sw;
+      var y = H - pad - textH - sh;
+      if (y < pad) {
+        var shrink = (H - pad - textH - pad) / Math.max(1, sh);
+        if (shrink < 1) { sw *= shrink; sh *= shrink; }
+        x = W - pad - sw;
+        y = H - pad - textH - sh;
+      }
+      ctx.drawImage(sig, x, y, sw, sh);
+      ctx.fillStyle = '#111';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.font = '500 ' + fontPx + 'px system-ui, sans-serif';
+      ctx.fillText(who, W - pad, y + sh + fontPx * 0.2);
+      ctx.font = '400 ' + Math.round(fontPx * 0.9) + 'px system-ui, sans-serif';
+      ctx.fillText(dateStr, W - pad, y + sh + fontPx * 1.35);
+    }
+    async function compositeSignatureOnPreview(previewBytes, sigBytes, who, dateStr) {
+      var img = await bytesToImage(previewBytes);
+      var sig = await bytesToImage(sigBytes);
+      var canvas = document.createElement('canvas');
+      var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+      canvas.width = W;
+      canvas.height = H;
+      var ctx = canvas.getContext('2d');
+      var ar = W / H;
+      var LETTER = 612 / 792, LETTER_ROT = 792 / 612;
+      if (closeRatio(ar, LETTER)) {
+        ctx.drawImage(img, 0, 0, W, H);
+        stampPdfSpace(ctx, sig, W / 612, H / PAGE_H);
+      } else if (closeRatio(ar, LETTER_ROT)) {
+        // Readable landscape is a 90° CCW rotation of the letter page.
+        // Rotate back to portrait, stamp in PDF space, rotate forward.
+        var port = document.createElement('canvas');
+        port.width = H;
+        port.height = W;
+        var pctx = port.getContext('2d');
+        pctx.translate(0, W);
+        pctx.rotate(-Math.PI / 2);
+        pctx.drawImage(img, 0, 0, W, H);
+        stampPdfSpace(pctx, sig, H / 612, W / PAGE_H);
+        ctx.translate(W, 0);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(port, 0, 0);
+      } else {
+        ctx.drawImage(img, 0, 0, W, H);
+        drawSigBottomRight(ctx, sig, who, dateStr, W, H);
+      }
+      return new Promise(function (res, rej) {
+        canvas.toBlob(function (b) {
+          if (!b) return rej(new Error('Could not save the signed picture.'));
+          res(b);
+        }, 'image/png');
+      });
+    }
+    function stampPreviewBestEffort(card, sigBytes, when) {
+      if (!card.preview_path) return Promise.resolve();
+      var who = name(card.worker_id);
+      if (who === '—') who = 'Signed';
+      var dateStr = fmtDay(when && when.iso);
+      return readFileBytes(card.preview_path).then(function (previewBytes) {
+        return compositeSignatureOnPreview(previewBytes, sigBytes, who, dateStr);
+      }).then(function (blob) {
+        return S().putFile(signedPreviewPath(card), blob);
+      }).catch(function (e) {
+        console.warn('wallet card signed preview', e);
+      });
+    }
+    function downloadBlob(blob, fname) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} a.remove(); }, 1500);
+    }
     function previewHtml(card) {
-      var src = card.preview_path || '';
+      var signedSrc = card.status === 'fully_signed' ? signedPreviewPath(card) : '';
+      var orig = card.preview_path || '';
+      var src = signedSrc || orig;
+      var fallback = (signedSrc && orig && signedSrc !== orig) ? orig : '';
       return '<figure class="wc-preview-wrap" id="wc-preview-fig">' +
-        (src ? '<img id="wc-preview" alt="Wallet card front" data-src="' + esc(src) + '">' : '<div class="muted" style="padding:1rem">No preview image on file. Open the PDF after you sign.</div>') +
+        (src ? '<img id="wc-preview" alt="Wallet card front" data-src="' + esc(src) + '"' +
+          (fallback ? ' data-fallback="' + esc(fallback) + '"' : '') + '>'
+          : '<div class="muted" style="padding:1rem">No preview image on file. Open the PDF after you sign.</div>') +
         '</figure>' +
         '<div class="wc-preview-legend"><span>Left line: <i class="k-worker">you sign here</i> (labelled with your name)</span>' +
-        '<span>Right line: <i class="k-employer">employer representative' + (card.employer_signed_by ? ' · ' + esc(name(card.employer_signed_by)) : '') + '</i></span></div>';
+        '<span>Right line: <i class="k-employer">employer representative' + (card.employer_signed_by ? ' · ' + esc(name(card.employer_signed_by)) : '') + '</i></span></div>' +
+        (src ? '<div class="actions" id="wc-save-wrap"><button type="button" class="btn sec" id="wc-save-device" data-act="wc-save-device" data-id="' + esc(card.id) + '">Save to device</button></div>' : '');
     }
     function hydratePreviews() {
       Array.prototype.forEach.call(document.querySelectorAll('img[data-src]'), function (img) {
-        S().fileUrl(img.getAttribute('data-src')).then(function (url) { if (url) img.src = url; });
+        S().fileUrl(img.getAttribute('data-src')).then(function (url) {
+          if (url) { img.src = url; return; }
+          var fb = img.getAttribute('data-fallback');
+          if (!fb) return;
+          return S().fileUrl(fb).then(function (u) { if (u) img.src = u; });
+        });
       });
     }
 
@@ -163,8 +294,12 @@
       var done = cards.filter(function (c) { return c.status === 'fully_signed'; });
       var row = function (c) {
         var waiting = c.status !== 'fully_signed';
+        var thumb = displayPreviewPath(c) || c.preview_path;
+        var thumbHtml = thumb ? '<img class="wc-thumb" data-src="' + esc(thumb) + '"' +
+          (c.preview_path && thumb !== c.preview_path ? ' data-fallback="' + esc(c.preview_path) + '"' : '') +
+          ' alt="">' : '<span class="wc-thumb"></span>';
         return '<a class="card wc-row' + (waiting ? '' : ' done') + '" href="#/wallet-cards/' + c.id + '" id="card-' + c.id + '">' +
-          (c.preview_path ? '<img class="wc-thumb" data-src="' + esc(c.preview_path) + '" alt="">' : '<span class="wc-thumb"></span>') +
+          thumbHtml +
           '<div class="bd-main"><div class="bd-title">' + esc(c.title) + '</div>' +
           '<div class="bd-meta muted">' + (c.certificate_number ? 'Cert. #' + esc(c.certificate_number) : '') +
             (c.issued_on ? ' · Issued ' + esc(fmtDay(c.issued_on)) : '') +
@@ -241,6 +376,7 @@
       }
       C.layout(card.title, body);
       hydratePreviews();
+      try { window.scrollTo(0, 0); } catch (e) { }
       if (!done && document.getElementById('sig-wallet')) {
         initPad(document.getElementById('sig-wallet'));
         document.getElementById('sig-clear').onclick = function () { clearPad(document.getElementById('sig-wallet')); };
@@ -266,28 +402,66 @@
       padPngBytes(canvas).then(function (pngBytes) {
         return readFileBytes(card.employer_file_path).then(function (pdfBytes) {
           return stampWorkerLine(pdfBytes, pngBytes);
+        }).then(function (stamped) {
+          var path = 'wallet-cards/' + card.worker_id + '/' + card.id + '-signed.pdf';
+          var blob = new Blob([stamped.bytes], { type: 'application/pdf' });
+          return S().putFile(path, blob).then(function () {
+            return stampPreviewBestEffort(card, pngBytes, when).then(function () {
+              return { stamped: stamped, path: path };
+            });
+          });
         });
-      }).then(function (stamped) {
-        var path = 'wallet-cards/' + card.worker_id + '/' + card.id + '-signed.pdf';
-        var blob = new Blob([stamped.bytes], { type: 'application/pdf' });
-        return S().putFile(path, blob).then(function () {
-          var row = Object.assign({}, card, {
-            status: 'fully_signed',
-            driver_signed_by: me().id,
-            driver_signed_at: when.iso,
-            driver_attested: true,
-            signed_file_path: path,
-            sha256: stamped.hash,
-            deleted: false
-          });
-          return S().save('wallet_cards', row, 'update').then(function () {
-            C.flash('ok', 'Wallet card signed.' + (C.online && C.online() ? '' : ' It will upload when you have service.'));
-            C.go('#/wallet-cards/' + card.id);
-          });
+      }).then(function (r) {
+        var row = Object.assign({}, card, {
+          status: 'fully_signed',
+          driver_signed_by: me().id,
+          driver_signed_at: when.iso,
+          driver_attested: true,
+          signed_file_path: r.path,
+          sha256: r.stamped.hash,
+          deleted: false
+        });
+        return S().save('wallet_cards', row, 'update').then(function () {
+          C.flash('ok', 'Wallet card signed.' + (C.online && C.online() ? '' : ' It will upload when you have service.'));
+          C.go('#/wallet-cards/' + card.id);
         });
       }).catch(function (e) {
         if (err) { err.hidden = false; err.textContent = 'Could not stamp the card: ' + (e && e.message ? e.message : e); }
         if (btn) { btn.disabled = false; btn.textContent = 'Sign & save'; }
+      });
+    };
+
+    acts['wc-save-device'] = function (el) {
+      var id = el && el.getAttribute('data-id'), card = get(id);
+      if (!card) return;
+      var path = displayPreviewPath(card) || card.preview_path;
+      if (!path) { C.toast('No card picture to save.'); return; }
+      var loadUrl = S().fileUrl(path).then(function (url) {
+        if (url) return url;
+        if (card.preview_path && card.preview_path !== path) return S().fileUrl(card.preview_path);
+        return null;
+      });
+      loadUrl.then(function (url) {
+        if (!url) throw new Error('Could not load the card picture (try Sync now).');
+        return fetch(url).then(function (res) { return res.blob(); });
+      }).then(function (blob) {
+        var type = blob.type || 'image/png';
+        var fname = saveFileName(card);
+        if (/jpe?g/i.test(type)) fname = fname.replace(/\.png$/i, '.jpg');
+        var file = new File([blob], fname, { type: type });
+        if (navigator.canShare && navigator.share) {
+          try {
+            if (navigator.canShare({ files: [file] })) {
+              return navigator.share({ files: [file], title: card.title || 'Wallet card' }).catch(function (e) {
+                if (e && e.name === 'AbortError') return;
+                downloadBlob(blob, fname);
+              });
+            }
+          } catch (e) { /* canShare may throw when files are unsupported */ }
+        }
+        downloadBlob(blob, fname);
+      }).catch(function (e) {
+        C.toast(e && e.message ? e.message : 'Could not save the card picture.');
       });
     };
 
