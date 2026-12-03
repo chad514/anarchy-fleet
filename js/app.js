@@ -1582,18 +1582,32 @@
       var data = r.data;
       if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = { ok: false, error: data }; } }
       data = data || {};
-      if (r.error && !data.ok) {
-        var ctx = r.error.context, msg = data.error || errText(r.error);
-        if (ctx && typeof ctx.json === 'function') {
-          return ctx.json().then(function (j) { throw new Error((j && j.error) || msg); }, function () { throw new Error(msg); });
+      var finish = function (data, fallback) {
+        var msg = (data && data.error) || fallback || 'Could not delete the employee.';
+        if (data && data.ok) {
+          pendingUserDelete = null;
+          try { if (S.data.profiles) delete S.data.profiles[id]; } catch (e) { }
+          flash('ok', (name || email) + ' was deleted. Their login is gone. Tickets, inspections and safety records stay on file under their name.');
+          return S.sync().then(function () { go('#/users'); });
+        }
+        // Stale local row: already gone on the server. Drop it here (never the signed-in profile).
+        if (/That employee was not found/i.test(msg) && !(user && id === user.id)) {
+          pendingUserDelete = null;
+          return S.dropLocal('profiles', id).then(function () {
+            flash('ok', 'Removed, it was already deleted');
+            go('#/users');
+          });
         }
         throw new Error(msg);
+      };
+      if (r.error && !data.ok) {
+        var ctx = r.error.context, msg = data.error || errText(r.error);
+        if (ctx && typeof ctx.json === 'function' && !data.error) {
+          return ctx.json().then(function (j) { return finish(j || {}, msg); }, function () { return finish({}, msg); });
+        }
+        return finish(data, msg);
       }
-      if (!data.ok) throw new Error(data.error || 'Could not delete the employee.');
-      pendingUserDelete = null;
-      try { if (S.data.profiles) delete S.data.profiles[id]; } catch (e) { }
-      flash('ok', (name || email) + ' was deleted. Their login is gone. Tickets, inspections and safety records stay on file under their name.');
-      return S.sync().then(function () { go('#/users'); });
+      return finish(data);
     }).catch(function (e) { flash('err', 'Could not delete the employee: ' + errText(e)); render(); });
   };
   forms.settings = function (f, d) {

@@ -448,22 +448,52 @@
     return tx(this.db, table, 'readwrite', function (t) { var s = t.objectStore(table); put.forEach(function (r) { s.put(r); }); del.forEach(function (id) { s.delete(id); }); })
       .then(function () { return put.length + del.length; });
   };
+  // The signed-in person (never drop their local profile, even if a pull misses it).
+  SyncStore.prototype.keepProfileId = function () {
+    return (this.meta.identity && this.meta.identity.id) || this.meta.owner || null;
+  };
+  // Remove a local-only row from memory and IndexedDB. Does not upload. Will not drop the signed-in profile.
+  SyncStore.prototype.dropLocal = function (table, id) {
+    var self = this, keep = this.keepProfileId();
+    if (table === 'profiles' && keep && id === keep) return Promise.resolve(false);
+    var m = this.data[table];
+    if (m) delete m[id];
+    return tx(this.db, table, 'readwrite', function (t) { t.objectStore(table).delete(id); })
+      .then(function () { self.emit('change'); return true; });
+  };
+  // After a full re-download: drop local rows the server no longer has.
+  // Skip unsynced outbox edits and the signed-in user's profile.
+  SyncStore.prototype.pruneMissing = function (table, seen) {
+    var self = this, keep = this.keepProfileId(), local = this.data[table] || {};
+    var gone = Object.keys(local).filter(function (id) {
+      if (seen[id]) return false;
+      if (self.outbox[table + ':' + id]) return false;
+      if (table === 'profiles' && keep && id === keep) return false;
+      return true;
+    });
+    if (!gone.length) return Promise.resolve(0);
+    return this.merge(table, gone.map(function (id) { return { id: id, deleted: true, _gone: true }; }));
+  };
   SyncStore.prototype.pull = function (full) {
     var self = this, changed = 0;
     return TABLES.reduce(function (p, table) {
       return p.then(function () {
         var cur = full ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
+        var seen = full ? {} : null;
         var page = function (off) {
           var q = self.client.from(table).select('*');
           if (since) q = q.gt('synced_at', since);
           return q.order('synced_at', { ascending: true }).order('id', { ascending: true }).range(off, off + PAGE - 1).then(function (res) {
             var c = classify(res); if (c) throw SyncError(c);
             var rows = res.data || [];
-            rows.forEach(function (r) { if (!max || r.synced_at > max) max = r.synced_at; });
+            rows.forEach(function (r) { if (!max || r.synced_at > max) max = r.synced_at; if (seen) seen[r.id] = 1; });
             return self.merge(table, rows).then(function (n) { changed += n; if (rows.length === PAGE) return page(off + PAGE); });
           });
         };
-        return page(0).then(function () { if (max && max !== cur) return self.setMeta('cursor:' + table, max); });
+        return page(0).then(function () {
+          var next = seen ? self.pruneMissing(table, seen).then(function (n) { changed += n; }) : Promise.resolve();
+          return next.then(function () { if (max && max !== cur) return self.setMeta('cursor:' + table, max); });
+        });
       });
     }, Promise.resolve()).then(function () { return changed; });
   };
