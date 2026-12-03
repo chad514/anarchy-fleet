@@ -343,15 +343,17 @@
       var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && path === href);
       if (href === '#/loads' && /^#\/load(\/|$)/.test(path)) on = true;
       if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
+      if (href === '#/my-pay' && /^#\/my-pay/.test(path)) on = true;
+      if (href === '#/driver-pay' && /^#\/driver-pay/.test(path)) on = true;
       return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
     };
     var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
     return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
-      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings')]) : '') +
+      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
@@ -643,9 +645,11 @@
     var pend = users.filter(function (u) { return !u.active; });
     layout('Users', '<h1>Users</h1>' + (!online() ? '<div class="flash warn">You are offline. Adding or changing users needs service.</div>' : '') +
       (pend.length ? '<h2>Waiting for approval</h2><div class="card table-wrap"><table><tbody>' + pend.map(function (u) { return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td><button class="sm" data-act="approve" data-id="' + u.id + '">Approve</button> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>'; }).join('') + '</tbody></table></div>' : '') +
-      '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Status</th><th></th></tr></thead><tbody>' +
+      '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Pay %</th><th>Status</th><th></th></tr></thead><tbody>' +
       users.slice().sort(function (a, b) { return (b.active - a.active) || String(a.name).localeCompare(String(b.name)); }).map(function (u) {
-        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
+        var pct = LT && LT.payPercent ? LT.payPercent(u.id) : null;
+        var pctLbl = pct == null ? '—' : (Math.round(+pct * 100) / 100) + '%';
+        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + esc(pctLbl) + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/driver-pay/' + u.id + '">Pay statement</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
       field('Email (optional)', 'email', '', { type: 'email', extra: 'autocapitalize="none"', hint: 'You can leave this blank and add their email later under Edit, then Send sign-in email.' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
@@ -716,7 +720,8 @@
     layout('Edit user', '<h1>Edit user — ' + esc(u.name || u.email || 'employee') + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
       field('Email', 'email', u.email || '', { type: 'email', extra: 'autocapitalize="none"', hint: u.email ? '' : 'Add their email, Save, then use Send sign-in email below to create their login.' }) +
       select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], u.role) + select('Status', 'active', [['1', 'Active'], ['0', 'Disabled (cannot see data)']], u.active ? '1' : '0') +
-      '</div><div class="actions"><button>Save</button><a class="btn sec" href="#/users">Back</a></div></form>' +
+      field('Driver pay %', 'pay_percent', (LT && LT.payPercent && LT.payPercent(u.id) != null ? LT.payPercent(u.id) : ''), { type: 'number', extra: 'min="0" max="100" step="0.01" inputmode="decimal" id="user-pay-percent"', hint: 'Share of line-haul (lane rate × m³). Fuel surcharge is not included. The driver can also change this whenever.' }) +
+      '</div><div class="actions"><button id="user-save">Save</button><a class="btn sec" href="#/users">Back</a> <a class="btn sec" href="#/driver-pay/' + u.id + '">Pay statement</a></div></form>' +
       inviteLinkBox() +
       '<div class="card" id="user-login-box"><h2 style="margin-top:0">Create login / Send sign-in email</h2>' +
       (u.email
@@ -911,8 +916,14 @@
       { id: 'tile-recent', ic: 'clipboard', cls: 's-inspect', val: recentMonth.length, title: 'Recent inspections', sub: insp ? ('Last ' + (KIND_LABEL[insp.kind] || insp.kind) + ' ' + (isToday(insp.inspected_at) ? 'today ' + hhmm(insp.inspected_at) : fmtDT(insp.inspected_at))) : 'None yet', href: '#/inspections' }
     ];
     // last post-trip sub-line can get messy; simplify if needed after tests
+    var pay = LT && LT.payOverviewTiles ? LT.payOverviewTiles(user.id) : null;
+    var payBlock = pay ? ('<h2 class="dash-h">This month</h2><div class="dash-grid" id="lt-pay-month">' + pay.tiles.map(dashTile).join('') + '</div>' +
+      '<div class="card lt-pay-overview" id="lt-pay-overview">' + (LT.payPie ? LT.payPie(pay.sum.pay, pay.sum.truck) : '') +
+      '<p class="muted">Example data — line-haul is the lane rate × m³. Fuel surcharge is not included. Your pay is line-haul × your pay %.</p>' +
+      (LT.payPctEditor ? LT.payPctEditor(user.id) : '') + '</div>') : '';
     layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' +
       dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +
+      payBlock +
       dashGroup('Things to do', todo).replace('class="dash-grid"', 'class="dash-grid" id="todo"') +
       dashGroup('My work', work));
   };
@@ -1594,7 +1605,11 @@
     sb.from('profiles').update({ full_name: str(d.name), email: email || null, role: role, active: active, updated_at: new Date().toISOString() }).eq('id', id).select().then(function (r) {
       if (r.error) { flash('err', /last active admin/i.test(r.error.message) ? 'You cannot remove the last active admin.' : r.error.message); return render(); }
       if (!r.data || !r.data.length) { flash('err', 'Not saved (no permission?).'); return render(); }
-      return S.saveLocal('profiles', r.data[0]).then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); });
+      return S.saveLocal('profiles', r.data[0]).then(function () {
+        var pct = String(d.pay_percent == null ? '' : d.pay_percent).trim();
+        var next = pct === '' ? Promise.resolve() : (LT && LT.savePayPercent ? LT.savePayPercent(id, pct) : Promise.resolve());
+        return next.then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); });
+      });
     });
   };
   forms['user-delete'] = function (f, d) {

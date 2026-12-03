@@ -165,9 +165,14 @@
       base.effective_date = row.effective_date || base.effective_date;
       return base;
     }
+    function laneRows() {
+      var raw = S().list('lane_rates') || [];
+      if (raw.length) return raw;
+      return S().list('driver_line_haul_lanes') || [];
+    }
     function lanesFor(customer) {
       var key = rateCustKey(customer);
-      return S().list('lane_rates').filter(function (l) { return key && rateCustKey(l.customer) === key; })
+      return laneRows().filter(function (l) { return !l.deleted && key && rateCustKey(l.customer) === key; })
         .sort(function (a, b) { return laneLabel(a).localeCompare(laneLabel(b), 'en', { numeric: true }); });
     }
     function matchScore(lane, from, to) {
@@ -558,6 +563,7 @@
         C.field('Wait hours', 'wait_hours', t.wait_hours == null ? '' : t.wait_hours, { type: 'number', step: '0.25', hint: 'waiting on location (not in hours)', extra: 'min="0" max="48" inputmode="decimal"' }) +
         C.field('Chain-ups', 'chain_ups', t.chain_ups || 0, { type: 'number', step: '1', hint: 'how many', extra: 'min="0" max="20" inputmode="numeric"' }) +
         '</div><div class="timer-row"><button type="button" class="btn sm sec" data-act="timer-toggle" id="lt-timer-toggle">' + icon('clock') + ' <span data-timer-label>' + (window.FleetTimer && window.FleetTimer.isOn() ? 'Hide timer' : 'Show timer') + '</span></button><span class="muted">Floating timer — fills Hours to the nearest half hour.</span></div>' + C.field('Notes', 'notes', t.notes || '', { type: 'textarea', placeholder: 'wait time and why, extra charges, anything the office should know' }) +
+        driverPayBox(t) +
         (A && t.status !== 'approved' && !canApprove(t) ? needRateBanner(t, 'lt-need-rate') : '') + (A ? ratesPanel(t) : '') +
         datalist('lt-customers', distinct('customer')) + datalist('lt-from', locHints(t.customer, 'from')) + datalist('lt-to', locHints(t.customer, 'to')) + datalist('lt-products', PRODUCTS.concat(distinct('product').filter(function (p) { return PRODUCTS.indexOf(p) < 0; }))) +
         '<div class="actions"><button class="btn" id="lt-save">' + icon('check') + ' Save ticket</button>' + (t.id ? '' : '<button type="button" class="btn sec" data-act="lt-save-again" id="lt-save-again">Save &amp; add another</button>') + '<button type="button" class="btn sec" data-act="lt-discard" id="lt-discard">' + (t.id ? 'Discard changes' : 'Discard') + '</button>' +
@@ -566,7 +572,7 @@
         (t.id ? '<button type="button" class="btn sec danger" data-act="lt-delete" data-id="' + t.id + '" id="lt-delete">Delete</button>' : '') + '</div>' +
         (t.id && t.approved_by ? '<p class="muted">Approved by ' + esc(C.driverName(t.approved_by, t.approved_by_name)) + ' ' + esc(C.fmtDT(t.approved_at)) + '.</p>' : '') +
         '</form><p class="muted">Saved on this phone first and uploaded when there is service. Only you and the office can see your tickets.</p>');
-      thumbs(); ocrPaint();
+      thumbs(); ocrPaint(); paintDriverPay();
     }
     // office only: what this ticket is charged at, with an optional special rate just for this ticket
     function chargesEditor(list, prefix) {
@@ -670,6 +676,7 @@
         if (k === 'chain_ups' && el && String(el.value || '').trim() === '0' && !(o.filled && o.filled[k])) blank = true;
         if (lab && el && blank && !(o.filled && o.filled[k])) lab.classList.add('ocr-miss');
       });
+      paintDriverPay();
     }
     function ocrRun(file, force) {
       if (!window.FleetOcr || !DRAFT || !file.orig) return;
@@ -788,6 +795,24 @@
     };
 
     C.forms['lt-filter'] = function (f, d) { var view = d.view === 'month' ? 'month' : 'all'; C.go(qs({ view: view, month: d.month || (view === 'month' ? month0() : 'all'), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q })); };
+    C.forms['lt-pay-month'] = function (f, d) {
+      var base = f.getAttribute('data-base') || '#/my-pay';
+      C.go(base + (d.month ? ((base.indexOf('?') >= 0 ? '&' : '?') + 'month=' + encodeURIComponent(d.month)) : ''));
+    };
+    C.forms['driver-pay-pct'] = function (f, d) {
+      var uid = f.getAttribute('data-driver');
+      savePayPercent(uid, d.pay_percent).then(function () { C.flash('ok', 'Pay % saved.'); C.render(); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    document.addEventListener('input', function (e) {
+      var t = e.target;
+      if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles'].indexOf(t.name) >= 0) paintDriverPay();
+    });
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles'].indexOf(t.name) >= 0) paintDriverPay();
+    });
     C.forms.lt = function (f, d) {
       var A = admin(), uid = me().id, id = f.dataset.id || null, old = id ? S().get('load_tickets', id) : null, again = d.again === '1';
       f.elements.again.value = '';
@@ -1687,6 +1712,191 @@
       FleetNordic.runReportExport(nordicCtx());
     };
 
+    // ---------- driver pay (line-haul = matching lane rate × m³ only; never FSC) ----------
+    function paySetting(uid) {
+      uid = uid || (me() && me().id);
+      return (S().list('driver_pay_settings') || []).filter(function (r) { return r && !r.deleted && r.driver_id === uid; })[0] || null;
+    }
+    function payPercent(uid) {
+      var row = paySetting(uid);
+      return row && row.pay_percent != null && row.pay_percent !== '' ? +row.pay_percent : null;
+    }
+    function lineHaulFor(t) {
+      if (!t) return null;
+      var lane = matchLane(t);
+      if (!lane || lane.rate_m3 == null || lane.rate_m3 === '' || !(+lane.rate_m3 > 0)) return null;
+      var vol = t.volume_m3 == null || t.volume_m3 === '' ? null : +t.volume_m3;
+      if (vol == null || !(vol > 0)) return null;
+      return { rate: +lane.rate_m3, volume: vol, amount: r2(+lane.rate_m3 * vol), lane: lane };
+    }
+    function payFor(t, uid) {
+      var lh = lineHaulFor(t);
+      var pct = payPercent(uid || (t && t.driver_id));
+      if (!lh) return { matched: false, lineHaul: null, percent: pct, pay: null, truck: null };
+      var pay = pct == null ? null : r2(lh.amount * pct / 100);
+      return { matched: true, lineHaul: lh, percent: pct, pay: pay, truck: pay == null ? null : r2(lh.amount - pay) };
+    }
+    function ticketFromForm() {
+      var f = document.getElementById('lt-form');
+      if (!f || !f.elements) return null;
+      var el = function (n) { return f.elements[n] ? f.elements[n].value : ''; };
+      return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), driver_id: el('driver_id') || (me() && me().id) };
+    }
+    function driverPayHtml(t) {
+      var info = payFor(t || {}, (t && t.driver_id) || (me() && me().id));
+      var pct = info.percent;
+      var pctLbl = pct == null ? 'not set' : (r2(pct) + '%');
+      var body;
+      if (!info.matched) {
+        body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>' +
+          '<p class="muted">No matching lane rate for this customer, lane and volume. Line-haul is rate × m³ only — a default rate is never used. Fuel surcharge is not included.</p>';
+      } else {
+        var lh = info.lineHaul;
+        body = '<div class="lt-pay-rows">' +
+          '<div><span>Lane rate</span><b>' + money(lh.rate) + '/m³</b></div>' +
+          '<div><span>Line-haul</span><b id="lt-pay-linehaul">' + n2(lh.volume) + ' m³ × ' + money(lh.rate) + ' = ' + money(lh.amount) + '</b></div>' +
+          '<div><span>My pay (' + esc(pctLbl) + ')</span><b id="lt-pay-mine">' + (info.pay == null ? '—' : money(info.pay)) + '</b></div>' +
+          (info.truck != null ? '<div><span>Truck share</span><b>' + money(info.truck) + '</b></div>' : '') +
+          '</div>' +
+          '<p class="muted">Example data — figures use the saved pay %. Fuel surcharge is not included and is not shown.</p>';
+      }
+      if (pct == null) body += '<p class="muted">Set your pay % on Home or My pay. You can change it whenever.</p>';
+      return body;
+    }
+    function driverPayBox(t) {
+      if (admin()) return '';
+      return '<div class="card lt-pay" id="lt-driver-pay"><div class="card-h"><b>' + icon('fileText') + ' Line-haul &amp; my pay</b></div>' + driverPayHtml(t) + '</div>';
+    }
+    function paintDriverPay() {
+      var box = document.getElementById('lt-driver-pay');
+      if (!box) return;
+      var head = box.querySelector('.card-h');
+      box.innerHTML = (head ? head.outerHTML : '') + driverPayHtml(ticketFromForm() || {});
+    }
+    function canEditPay(uid) {
+      if (!uid || !me()) return false;
+      if (C.isAdmin && C.isAdmin()) return true;
+      return me().id === uid;
+    }
+    function payPctEditor(uid, opts) {
+      opts = opts || {};
+      var p = payPercent(uid);
+      if (!canEditPay(uid)) {
+        return '<p class="muted" id="lt-pay-pct-view">Pay %: ' + (p == null ? 'not set' : r2(p) + '%') + ' (office or the driver can change this).</p>';
+      }
+      var own = me() && me().id === uid;
+      var label = own ? 'My pay %' : 'Driver pay %';
+      return '<form data-form="driver-pay-pct" data-driver="' + uid + '" class="lt-pay-edit" id="lt-pay-pct-edit">' +
+        '<label>' + esc(label) + ' <span class="hint">Share of line-haul (lane rate × m³). Fuel surcharge is not included. You can change this whenever.</span>' +
+        '<input type="number" name="pay_percent" id="lt-pay-pct-input" min="0" max="100" step="0.01" inputmode="decimal" value="' + (p == null ? '' : p) + '" required></label>' +
+        '<div class="actions"><button class="btn" id="lt-pay-pct-save">Save pay %</button></div></form>';
+    }
+    function savePayPercent(uid, pct) {
+      pct = pct === '' || pct == null ? null : +pct;
+      if (pct == null || isNaN(pct) || pct < 0 || pct > 100) return Promise.reject(new Error('Enter a pay % between 0 and 100.'));
+      if (!canEditPay(uid)) return Promise.reject(new Error('You can only change your own pay %.'));
+      var row = paySetting(uid) || { id: window.FleetSync.uuid(), driver_id: uid };
+      row.pay_percent = r2(pct);
+      row.updated_by = me().id;
+      row.deleted = false;
+      return S().save('driver_pay_settings', row);
+    }
+    function monthPay(uid, ym) {
+      ym = ym || month0();
+      var list = all().filter(function (t) { return t.driver_id === uid && String(t.ticket_date).slice(0, 7) === ym; });
+      var rows = list.map(function (t) { return { t: t, info: payFor(t, uid) }; });
+      var line = 0, pay = 0, m3 = 0, n = list.length;
+      rows.forEach(function (r) {
+        m3 += +r.t.volume_m3 || 0;
+        if (r.info.matched) { line += r.info.lineHaul.amount; if (r.info.pay != null) pay += r.info.pay; }
+      });
+      return { ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), pay: r2(pay), truck: r2(line - pay) };
+    }
+    function payPie(driverAmt, truckAmt) {
+      var d = Math.max(0, +driverAmt || 0), t = Math.max(0, +truckAmt || 0), tot = d + t;
+      var r = 48, cx = 52, cy = 52, w = 104;
+      if (tot <= 0) {
+        return '<div class="pay-pie" id="lt-pay-pie"><svg viewBox="0 0 ' + w + ' ' + w + '" width="' + w + '" height="' + w + '" aria-hidden="true"><circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="#e5e7eb"></circle></svg><div class="pay-pie-legend"><span>No line-haul this month</span></div></div>';
+      }
+      function slice(frac, color, start) {
+        if (frac >= 0.9999) return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '"></circle>';
+        if (frac <= 0.0001) return '';
+        var a0 = start * 2 * Math.PI - Math.PI / 2, a1 = (start + frac) * 2 * Math.PI - Math.PI / 2;
+        var x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+        var x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+        return '<path d="M ' + cx + ' ' + cy + ' L ' + x0 + ' ' + y0 + ' A ' + r + ' ' + r + ' 0 ' + (frac > 0.5 ? 1 : 0) + ' 1 ' + x1 + ' ' + y1 + ' Z" fill="' + color + '"></path>';
+      }
+      var fd = d / tot;
+      return '<div class="pay-pie" id="lt-pay-pie"><svg viewBox="0 0 ' + w + ' ' + w + '" width="' + w + '" height="' + w + '" role="img" aria-label="Truck share versus driver share of this month\'s line-haul">' +
+        slice(fd, '#16a34a', 0) + slice(1 - fd, '#1d4ed8', fd) + '</svg>' +
+        '<div class="pay-pie-legend"><div><span class="swatch sw-drv"></span> Driver share ' + money(d) + ' (' + r2(fd * 100) + '%)</div>' +
+        '<div><span class="swatch sw-trk"></span> Truck share ' + money(t) + ' (' + r2((1 - fd) * 100) + '%)</div></div></div>';
+    }
+    function payOverviewTiles(uid) {
+      uid = uid || (me() && me().id);
+      var s = monthPay(uid, month0());
+      var href = '#/my-pay';
+      var pctLbl = s.percent == null ? '—' : (r2(s.percent) + '%');
+      return {
+        sum: s,
+        tiles: [
+          { id: 'tile-pay-loads', ic: 'fileText', cls: 's-loads', val: s.n, title: 'Loads this month', sub: monthLabel(s.ym), href: href },
+          { id: 'tile-pay-m3', ic: 'fileText', cls: 's-units', val: n2(s.m3) || '0', title: 'm³ this month', sub: 'Volume on your tickets', href: href },
+          { id: 'tile-pay-linehaul', ic: 'fileText', cls: 's-loads', val: s.line ? money(s.line) : '—', title: 'Line-haul revenue', sub: 'Lane rate × m³ (no FSC)', href: href },
+          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: (s.line && s.percent != null) ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of line-haul'), href: href },
+          { id: 'tile-pay-pct', ic: 'settings', cls: 's-window2', val: pctLbl, title: 'My %', sub: 'Change this whenever', href: href }
+        ]
+      };
+    }
+    function pagePay(q, driverId) {
+      var uid = driverId || (me() && me().id);
+      var isOwn = me() && uid === me().id;
+      if (!isOwn && !(C.isAdmin && C.isAdmin())) return C.denied();
+      var users = C.DB.users || [];
+      var u = null;
+      users.forEach(function (x) { if (x.id === uid) u = x; });
+      var ym = (q && q.month) || month0();
+      if (!/^\d{4}-\d{2}$/.test(ym)) ym = month0();
+      var s = monthPay(uid, ym);
+      var months = {};
+      all().forEach(function (t) { if (t.driver_id === uid) { var m = String(t.ticket_date).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; } });
+      months[month0()] = 1; months[ym] = 1;
+      var monthOpts = Object.keys(months).sort().reverse().map(function (m) { return [m, monthLabel(m)]; });
+      var title = isOwn ? 'My pay' : ('Pay — ' + ((u && (u.name || u.email)) || 'driver'));
+      var base = isOwn ? '#/my-pay' : ('#/driver-pay/' + uid);
+      var rows = s.rows.slice().sort(function (a, b) { return String(a.t.ticket_date).localeCompare(String(b.t.ticket_date)) || String(a.t.ticket_number || '').localeCompare(String(b.t.ticket_number || '')); });
+      var table = '<div class="card" id="lt-pay-statement"><ul class="lt-pay-list">' +
+        (rows.map(function (r) {
+          var t = r.t, info = r.info;
+          var lane = (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '';
+          var amt = info.matched
+            ? ('<div class="lt-pay-item-amt"><span>' + n2(info.lineHaul.volume) + ' m³ × ' + money(info.lineHaul.rate) + '/m³ = <b>' + money(info.lineHaul.amount) + '</b></span>' +
+               '<span>Pay' + (info.percent != null ? ' (' + r2(info.percent) + '%)' : '') + ' <b>' + (info.pay != null ? money(info.pay) : '—') + '</b></span></div>')
+            : '<div class="lt-pay-item-amt"><span class="lt-pay-status">no rate</span></div>';
+          return '<li class="lt-pay-item"><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_number || 'Ticket') + '</b> · ' + esc(t.ticket_date || '') + '</a>' +
+            '<div class="muted">' + esc(t.customer || '') + (lane ? ' · ' + lane : '') + '</div>' + amt + '</li>';
+        }).join('') || '<li class="muted">No tickets this month.</li>') +
+        '</ul></div>';
+      var totals = '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div><div><span>Line-haul</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
+      C.layout(title, '<h1>' + esc(title) + '</h1>' +
+        '<p class="page-lead">Monthly statement. The current month resets on the 1st (America/Edmonton). Line-haul is the matching lane rate × m³. Fuel surcharge is not included. Example data — figures use the saved pay %.</p>' +
+        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
+        payPctEditor(uid) + totals + (s.line ? payPie(s.pay, s.truck) : '') + table);
+    }
+    function pagePayList() {
+      if (!(C.isAdmin && C.isAdmin())) return C.denied();
+      var ym = month0();
+      var users = (C.DB.users || []).slice().sort(function (a, b) { return String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')); });
+      var rows = users.map(function (u) {
+        var s = monthPay(u.id, ym);
+        var pct = s.percent == null ? '—' : (r2(s.percent) + '%');
+        return '<tr><td>' + esc(u.name || u.email || '') + '</td><td>' + esc(u.role) + '</td><td>' + pct + '</td><td>' + s.n + '</td><td>' + (s.line ? money(s.line) : '—') + '</td><td>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
+      }).join('');
+      C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of their own line-haul (lane rate × m³) for ' + esc(monthLabel(ym)) + '. Fuel surcharge is not included. Drivers can also set their own %.</p>' +
+        '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay %</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="7" class="muted">No users.</td></tr>') + '</tbody></table></div>');
+    }
+
     // ---------- tiles for home / dashboard ----------
     function monthSum(uid) { var m = month0(); return sum(all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); })); }
     function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?month=' + month0() + '" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
@@ -1705,8 +1915,11 @@
       if ((m = p.match(/^\/load-rate\/(new|default|[0-9a-fA-F-]{36})$/))) { pageRateForm(q, m[1]); return true; }
       if ((m = p.match(/^\/load-lane\/(new|[0-9a-fA-F-]{36})$/))) { pageLaneForm(q, m[1]); return true; }
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
+      if (p === '/my-pay') { pagePay(q, me().id); return true; }
+      if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(); else C.go('#/my-pay'); return true; }
+      if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders };
+    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

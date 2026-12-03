@@ -1,0 +1,90 @@
+// SQL / RLS tests for driver pay (fleet_31). Line-haul is lane rate × m³ only; FSC stays hidden from drivers.
+// Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-driver-pay.js
+const { Client } = require('pg');
+const url = process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp';
+let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); passed++; console.log('PASS:', m); };
+(async () => {
+  const db = new Client({ connectionString: url }); await db.connect();
+  const q = (s, p) => db.query(s, p);
+  await q('truncate public.driver_pay_settings, public.load_ticket_rates, public.customer_axle_rates, public.lane_rates, public.lane_location_hints, public.customer_rates, public.load_tickets, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users;');
+  const mkUser = async (email, name) => (await q("insert into auth.users(email, raw_user_meta_data) values ($1, jsonb_build_object('full_name', $2::text)) returning id", [email, name])).rows[0].id;
+  async function as(uid, fn) {
+    await q('begin');
+    try {
+      if (uid) { await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: uid, role: 'authenticated' })]); await q('set local role authenticated'); }
+      else { await q("select set_config('request.jwt.claims', '{\"role\":\"anon\"}', true)"); await q('set local role anon'); }
+      const r = await fn(); await q('commit'); return r;
+    } catch (e) { await q('rollback'); throw e; }
+  }
+  const fails = async (uid, sql, params) => { try { const r = await as(uid, () => q(sql, params)); return r.rowCount === 0 ? 'nochange' : false; } catch (e) { return e.code || e.message; } };
+
+  const admin = await mkUser('owner@anarchy.test', 'Olivia Owner');
+  const driver = await mkUser('dan@anarchy.test', 'Dan Driver');
+  const sam = await mkUser('sam@anarchy.test', 'Sam Hauler');
+  await q('update public.profiles set role=$2, active=true where id=$1', [driver, 'employee']);
+  await q('update public.profiles set role=$2, active=true where id=$1', [sam, 'employee']);
+
+  await as(admin, () => q("insert into public.lane_rates (customer, from_location, to_location, basis, rate_m3, fsc_type, fsc_value) values ('Kelt Exploration Ltd','11-31-073-08W6','01-14-072-08W6','m3',24,'percent',10), ('Whitecap Resources Inc','Aquaterra','5-9-64-4W6','m3',41,'percent',12)"));
+
+  const kelt = await as(driver, () => q("select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6', null, 28) as j"));
+  ok(kelt.rows[0].j.matched === true && Number(kelt.rows[0].j.rate_m3) === 24 && Number(kelt.rows[0].j.line_haul) === 672, 'preview: Kelt alias × 28 m³ at $24 = $672 line-haul');
+  ok(!('fsc' in kelt.rows[0].j) && !('fsc_type' in kelt.rows[0].j) && !('fsc_value' in kelt.rows[0].j) && !('total' in kelt.rows[0].j), 'preview_line_haul returns no FSC or ticket total');
+
+  const white = await as(driver, () => q("select public.preview_line_haul('Whitecap Resources Inc','Aquaterra','5-9-64-4W6', 8, 20) as j"));
+  ok(white.rows[0].j.matched === true && Number(white.rows[0].j.rate_m3) === 41 && Number(white.rows[0].j.line_haul) === 820, 'preview: Whitecap $41 × 20 m³ = $820');
+
+  const miss = await as(driver, () => q("select public.preview_line_haul('No Such Co','here','there', null, 28) as j"));
+  ok(miss.rows[0].j.matched === false, 'preview: unmatched customer is not priced (no default rate)');
+
+  const cols = (await q("select attname from pg_attribute where attrelid='public.driver_line_haul_lanes'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
+  ok(!cols.some(c => /fsc|hour|notes|source|confidence/i.test(c)), 'driver_line_haul_lanes view has no FSC, hourly, notes or source columns: ' + cols.join(', '));
+  ok(['id', 'customer', 'from_location', 'to_location', 'rate_m3'].every(c => cols.includes(c)), 'sanitized lane view has the fields the matcher needs');
+
+  const lanes = await as(driver, () => q('select * from public.driver_line_haul_lanes where not deleted'));
+  ok(lanes.rowCount === 2 && lanes.rows.every(r => r.rate_m3 != null && r.fsc_type === undefined && r.fsc_value === undefined), 'driver can read sanitized lane $/m³, and those rows have no FSC fields');
+  const raw = await as(driver, () => q('select * from public.lane_rates'));
+  ok(raw.rowCount === 0, 'driver cannot read lane_rates (FSC and other company $ stay hidden)');
+  const cards = await as(driver, () => q('select * from public.customer_rates'));
+  ok(cards.rowCount === 0, 'driver cannot read customer_rates');
+  const snaps = await as(driver, () => q('select * from public.load_ticket_rates'));
+  ok(snaps.rowCount === 0, 'driver cannot read load_ticket_rates');
+
+  ok(await fails(admin, "insert into public.driver_pay_settings (driver_id, pay_percent) values ($1, 30)", [driver]) === false, 'admin can set a driver pay %');
+  const own = await as(driver, () => q('select pay_percent from public.driver_pay_settings where driver_id=$1', [driver]));
+  ok(Number(own.rows[0].pay_percent) === 30, 'driver can read their own pay %');
+  const others = await as(driver, () => q('select * from public.driver_pay_settings where driver_id=$1', [sam]));
+  ok(others.rowCount === 0, 'driver cannot read another driver\'s pay %');
+
+  ok(await fails(driver, 'update public.driver_pay_settings set pay_percent=35 where driver_id=$1', [driver]) === false, 'driver can update their own pay %');
+  const after = await q('select pay_percent from public.driver_pay_settings where driver_id=$1', [driver]);
+  ok(Number(after.rows[0].pay_percent) === 35, 'own pay % update persisted (35)');
+
+  await as(admin, () => q("insert into public.driver_pay_settings (driver_id, pay_percent) values ($1, 20)", [sam]));
+  const steal = await fails(driver, 'update public.driver_pay_settings set pay_percent=99 where driver_id=$1', [sam]);
+  ok(steal === 'nochange' || steal === '42501', 'driver cannot change another driver\'s pay % (' + steal + ')');
+  ok(Number((await q('select pay_percent from public.driver_pay_settings where driver_id=$1', [sam])).rows[0].pay_percent) === 20, 'the other driver\'s % is unchanged');
+  ok(await fails(driver, "insert into public.driver_pay_settings (driver_id, pay_percent) values ($1, 50)", [sam]) === '42501', 'driver cannot insert a pay % for someone else');
+  const del = await fails(driver, 'delete from public.driver_pay_settings where driver_id=$1', [driver]);
+  ok(del === 'nochange' || del === '42501', 'driver cannot delete pay-settings rows (' + del + ')');
+
+  await as(admin, () => q("update public.driver_pay_settings set pay_percent=30 where driver_id=$1", [driver]));
+  await as(driver, () => q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, customer, from_location, to_location, volume_m3) values ($1, (timezone('America/Edmonton', now()))::date, 'K-28', 'Kelt', '11-31-073-08W6', '01-14-072-08W6', 28)", [driver]));
+  await as(sam, () => q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, customer, from_location, to_location, volume_m3) values ($1, (timezone('America/Edmonton', now()))::date, 'S-99', 'Kelt', '11-31-073-08W6', '01-14-072-08W6', 28)", [sam]));
+
+  const mine = await as(driver, () => q('select * from public.my_ticket_pay(null, null)'));
+  ok(mine.rowCount === 1 && mine.rows[0].ticket_number === 'K-28' && Number(mine.rows[0].line_haul) === 672 && Number(mine.rows[0].pay_percent) === 30 && Number(mine.rows[0].driver_pay) === 201.6, 'my_ticket_pay: driver sees only their Kelt ticket, $672 line-haul, 30% = $201.60');
+  const mineKeys = Object.keys(mine.rows[0]);
+  ok(!mineKeys.some(k => /fsc|total|cost/i.test(k)), 'my_ticket_pay columns have no FSC, total or cost: ' + mineKeys.join(', '));
+
+  const peek = await fails(driver, 'select * from public.my_ticket_pay(null, $1)', [sam]);
+  ok(peek === '42501', 'driver cannot request another driver\'s statement via my_ticket_pay');
+
+  const adminSam = await as(admin, () => q('select * from public.my_ticket_pay(null, $1)', [sam]));
+  ok(adminSam.rowCount === 1 && adminSam.rows[0].ticket_number === 'S-99' && Number(adminSam.rows[0].pay_percent) === 20 && Number(adminSam.rows[0].driver_pay) === 134.4, 'admin can read Sam\'s statement (20% of $672 = $134.40)');
+
+  ok(await fails(null, 'select * from public.my_ticket_pay()') === '42501', 'anon cannot call my_ticket_pay');
+  ok(await fails(null, "select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6',null,28)") === '42501', 'anon cannot call preview_line_haul');
+
+  await db.end();
+  console.log('\nALL ' + passed + ' DRIVER-PAY SQL CHECKS PASSED');
+})().catch(e => { console.error(e); process.exit(1); });

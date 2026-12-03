@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', // parents before children; lane_location_hints is pull-only
+  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_line_haul_lanes'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', // parents before children; lane_location_hints and driver_line_haul_lanes are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -26,6 +26,8 @@
     customer_axle_rates: ['id', 'customer', 'axles', 'basis', 'rate_m3', 'rate_hour', 'fsc_type', 'fsc_value', 'fsc_effective', 'effective_date', 'source', 'notes', 'confidence', 'created_by', 'deleted', 'created_at', 'updated_at'],
     lane_location_hints: ['id', 'customer', 'from_location', 'to_location', 'deleted', 'created_at', 'updated_at'],
     load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'lane_id', 'lane_from', 'lane_to', 'axles', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    driver_pay_settings: ['id', 'driver_id', 'pay_percent', 'updated_by', 'deleted', 'created_at', 'updated_at'],
+    driver_line_haul_lanes: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
@@ -67,6 +69,7 @@
     lane_rates: { basis: 'both', confidence: 'known' },
     customer_axle_rates: { basis: 'both', confidence: 'known' },
     load_ticket_rates: { basis: 'both', source: 'approved', fsc_type: 'none', other_charges: [] },
+    driver_pay_settings: { pay_percent: 0, deleted: false },
     settings: { binder_defaults: {}, axle_options: [6, 7, 8] },
     worker_records: { licence_province: 'AB', air_brake: false },
     tickets: { photo_paths: [], file_paths: [], verified: false },
