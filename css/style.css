@@ -663,3 +663,13 @@ tr.tile-hot td{background:#fef3f2}tr.tile-hot.r-window1 td,tr.tile-hot.r-window2
 /* Billed tile: a big amount such as $214,486.80 must fit the tile on a phone and on desktop */
 #lt-amount b{font-size:clamp(1.3rem,1.15rem + 1.3vw,1.7rem);white-space:nowrap;letter-spacing:-.03em}
 @media (max-width:600px){#lt-amount b{font-size:1.45rem}}
+
+/* Report a bug */
+footer a#footer-bug{color:inherit;text-decoration:underline}
+.bug-meta{display:grid;gap:.35rem;margin:.8rem 0;padding:.8rem;background:#f4f5f7;border-radius:8px;font-size:.92rem}
+.bug-meta span:first-child{display:inline-block;min-width:7rem;color:#667;font-weight:600}
+.bug-st{display:inline-block;border-radius:999px;padding:.1rem .55rem;font-size:.78rem;font-weight:700}
+.bug-st-open{background:#fff3cd;color:#7a5b00}
+.bug-st-fixed{background:#d8f3dc;color:#0d6b2c}
+#bug-list tr{cursor:pointer}
+#bug-confirm{margin-bottom:1rem}

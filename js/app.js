@@ -7,6 +7,8 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
+  var APP_VERSION = 'v54'; // keep in step with sw.js cache VERSION fleet-sync-v54
+  var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
   var UNIT_TYPE = { truck: 'Truck', light: 'Light duty', trailer: 'Trailer' };
@@ -171,6 +173,7 @@
     if (p === '/wallet-cards') return '#/';
     if ((m = p.match(new RegExp('^/worker/' + U + '/edit$')))) return '#/worker/' + m[1];
     if ((m = p.match(new RegExp('^/worker/' + U + '$'))) || p === '/workers' || p === '/me') return p.indexOf('/worker/') === 0 ? '#/workers' : '#/';
+    if (p === '/bug/new' || p === '/bugs' || new RegExp('^/bug/' + U + '$').test(p)) return p === '/bugs' ? '#/' : (adminView() ? '#/bugs' : '#/');
     return '#/';
   }
   function urlFor(h) { return location.href.replace(/#.*$/, '') + normHash(h); }
@@ -350,10 +353,54 @@
       (user ? '<div class="top-right">' + viewAsHtml() + '<span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
       (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
       '<main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
-      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ')' : '') + '</footer>') +
+      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ') · <a href="#/bug/new" id="footer-bug">Report a bug</a>' : '') + '</footer>') +
       (nav ? tabBar() : '');
     if (S) hydrateFiles();
     if (window.FleetTimer) { FleetTimer.attach(user && !bare ? user.id : null, toast); timerLabels(); }
+  }
+
+
+  function openBugCount() {
+    if (!S || !adminView()) return 0;
+    return S.list('bug_reports').filter(function (r) { return r.status === 'open'; }).length;
+  }
+  function bugTitle(text) {
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!s) return 'Bug report';
+    return s.length > 70 ? s.slice(0, 67) + '…' : s;
+  }
+  function deviceInfo() {
+    return (navigator.userAgent || 'unknown') + ' · ' + (window.innerWidth || 0) + '×' + (window.innerHeight || 0);
+  }
+  function rememberBugFrom() {
+    var p = parseHash().path;
+    if (p === '/bug/new' || p === '/bugs' || /^\/bug\//.test(p)) return;
+    try { sessionStorage.setItem('fleet-bug-from', location.hash || '#/'); } catch (e) { }
+  }
+  function bugFromPage(q) {
+    if (q && q.from) return q.from;
+    try { return sessionStorage.getItem('fleet-bug-from') || '#/'; } catch (e) { return '#/'; }
+  }
+  function bugAddPhoto(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { toast('Please choose a photo.'); return; }
+    compressImage(file).then(function (blob) {
+      if (BUG && BUG.file && BUG.file.url) try { URL.revokeObjectURL(BUG.file.url); } catch (e) { }
+      BUG = { file: { blob: blob, url: URL.createObjectURL(blob) } };
+      dirty = true;
+      bugThumbs();
+    }).catch(function (e) { toast(e.message); });
+  }
+  function bugThumbs() {
+    var el = document.getElementById('bug-thumbs'); if (!el) return;
+    el.innerHTML = (BUG && BUG.file) ? '<span class="thumb-wrap"><img class="thumb" src="' + BUG.file.url + '" alt="screenshot"><button type="button" class="thumb-x" data-act="bug-photo-remove" aria-label="Remove photo">✕</button></span>' : '';
+  }
+  // Email is off for now (send-bug-report is written but not deployed); a report is "sent" once it is saved for the admin.
+  function bugMailStatus(r) {
+    if (S.outbox['bug_reports:' + r.id] || (r.screenshot_path && S.pendingFiles().indexOf(r.screenshot_path) >= 0)) {
+      return 'Saved on this device. It will be sent when you are back online.';
+    }
+    return 'Sent. Thank you, it is in the Bug reports list.';
   }
 
   // ---------- navigation (sections) ----------
@@ -367,6 +414,8 @@
       if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
       if (href === '#/my-pay' && /^#\/my-pay/.test(path)) on = true;
       if (href === '#/driver-pay' && /^#\/driver-pay/.test(path)) on = true;
+      if (href === '#/bugs' && /^#\/bug\//.test(path) && path !== '#/bug/new') on = true;
+      if (href === '#/bug/new' && path === '#/bug/new') on = true;
       return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
     };
     var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
@@ -380,7 +429,7 @@
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
         : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')]) +
-      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings')] : []).concat([L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
+      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/settings', 'Settings', 0, '', 'settings'), L('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([L('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
       '</nav>';
   }
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
@@ -688,8 +737,8 @@
   };
   pages.sync = function () {
     var items = Object.keys(S.outbox).map(function (k) { return S.outbox[k]; }).sort(function (a, b) { return a.seq - b.seq; }), rej = S.rejected();
-    var label = function (t, id) { var r = (S.data[t] || {})[id]; if (r && t === 'driver_equipment') return equipUnits(r).map(unitNo).join(' + ') + ' (' + (driverName(r.driver_id) || '') + ')'; return r ? (r.unit_number || r.item_label || r.name || r.title || r.topic || r.job || r.ticket_type || (t === 'incidents' ? 'Incident report' : '') || r.work_done || (r.driver_name ? KIND_LABEL[r.kind] + ' by ' + r.driver_name : '') || r.company_name || id) : id; };
-    var tname = Object.assign({ binder_docs: 'Binder item', units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment' }, SF ? SF.tableNames : {});
+    var label = function (t, id) { var r = (S.data[t] || {})[id]; if (r && t === 'driver_equipment') return equipUnits(r).map(unitNo).join(' + ') + ' (' + (driverName(r.driver_id) || '') + ')'; return r ? (r.unit_number || r.item_label || r.name || r.title || r.topic || r.job || r.ticket_type || (t === 'incidents' ? 'Incident report' : '') || (t === 'bug_reports' ? (r.title || r.what_went_wrong || 'Bug report') : '') || r.work_done || (r.driver_name ? KIND_LABEL[r.kind] + ' by ' + r.driver_name : '') || r.company_name || id) : id; };
+    var tname = Object.assign({ binder_docs: 'Binder item', units: 'Unit', maintenance_schedules: 'Schedule', maintenance_logs: 'Log entry', settings: 'Settings', inspections: 'Inspection', defects: 'Defect', driver_equipment: 'My equipment', bug_reports: 'Bug report' }, SF ? SF.tableNames : {});
     layout('Sync', '<h1>Sync</h1><div class="card"><p><b>' + esc(syncInfo().text) + '</b></p><p class="muted">Changes are saved on this device first and uploaded automatically when there is service (on start, when the connection comes back, and every ' + (CFG.syncIntervalSeconds || 60) + ' seconds).' +
       (S.state.lastSync ? ' Last successful sync: ' + esc(new Date(S.state.lastSync).toLocaleString('en-CA')) + '.' : '') + '</p>' +
       '<div class="actions"><button data-act="sync-now">⟳ Sync now</button><button class="sec" data-act="full-sync">Re-download everything</button></div></div>' +
@@ -1359,6 +1408,66 @@
     return { path: parts[0], q: q };
   }
   var UUID = '([0-9a-fA-F-]{36})';
+
+  pages.bugs = function (q) {
+    if (!adminView()) return denied();
+    var all = S.list('bug_reports').slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    var st = q.status || 'open';
+    var list = all.filter(function (r) { return st === 'all' || r.status === st; });
+    var filt = '<form data-form="bug-filter" class="filters card" id="bug-filter">' +
+      select('Status', 'status', [['open', 'Open'], ['fixed', 'Fixed'], ['all', 'All']], st) +
+      '<button>Filter</button></form>';
+    var rows = list.map(function (r) {
+      return '<tr data-act="bug-open" data-id="' + r.id + '"><td><a href="#/bug/' + r.id + '"><b>' + esc(fmtDT(r.created_at)) + '</b></a>' + pending('bug_reports', r.id) + '</td>' +
+        '<td>' + esc(r.reporter_name || driverName(r.reported_by) || '—') + '</td>' +
+        '<td>' + esc(r.title || bugTitle(r.what_went_wrong)) + '<div class="muted">' + esc(r.page || '') + '</div></td>' +
+        '<td><span class="bug-st bug-st-' + esc(r.status) + '">' + (r.status === 'fixed' ? 'Fixed' : 'Open') + '</span></td></tr>';
+    }).join('');
+    layout('Bug reports', '<h1>Bug reports</h1><p class="muted">Reports drivers and admins send from the app.</p>' +
+      filt + '<p><a class="btn" href="#/bug/new" id="bug-new-btn">Report a bug</a></p>' +
+      (list.length ? '<div class="table-wrap"><table id="bug-list"><thead><tr><th>When</th><th>From</th><th>What</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>' :
+        '<div class="card" id="bug-empty"><p class="muted">' + (all.length ? 'No reports with that status.' : 'No bug reports yet.') + '</p></div>'));
+  };
+  pages.bugNew = function (q) {
+    var from = bugFromPage(q);
+    layout('Report a bug', '<h1>Report a bug</h1><p class="muted">This goes to the Bug reports list that Chad checks. If you are offline, it is saved on this device and sent when you are back online.</p>' +
+      '<form data-form="bug-report" class="card grid" id="bug-form" style="max-width:640px;grid-template-columns:1fr">' +
+      field('What went wrong *', 'what_went_wrong', '', { type: 'textarea', required: true, placeholder: 'What did you tap, and what happened instead?' }) +
+      field('Steps to repeat it (optional)', 'steps', '', { type: 'textarea', placeholder: '1. Open …  2. Tap …' }) +
+      '<label>Screenshot or photo (optional)</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo<input type="file" accept="image/*" data-bug-photo hidden></label><span class="thumbs" id="bug-thumbs"></span></div>' +
+      '<div class="bug-meta" id="bug-meta"><div><span>Your name</span> ' + esc(user.name) + (user.email ? ' <span class="muted">(' + esc(user.email) + ')</span>' : '') + '</div>' +
+      '<div><span>Page</span> ' + esc(from) + '</div>' +
+      '<div><span>App version</span> ' + esc(APP_VERSION) + '</div>' +
+      '<div><span>Device</span> ' + esc(deviceInfo()) + '</div></div>' +
+      '<input type="hidden" name="page" value="' + esc(from) + '">' +
+      '<div class="actions"><button type="submit" id="bug-submit">Send report</button><a class="btn sec" href="#/">Cancel</a></div></form>');
+    bugThumbs();
+  };
+  pages.bug = function (q, id) {
+    var r = S.get('bug_reports', id);
+    if (!r || r.deleted) { flash('err', 'That report was not found.'); return go(adminView() ? '#/bugs' : '#/'); }
+    if (!adminView() && r.reported_by !== user.id) return denied();
+    var shot = r.screenshot_path ? '<div class="lt-photos" id="bug-shot">' + photoTag(r.screenshot_path, 'insp-photo') + '</div>' : '<p class="muted">No screenshot was attached.</p>';
+    var actions = adminView()
+      ? (r.status === 'open'
+        ? '<div class="actions"><button type="button" class="btn" data-act="bug-fix" data-id="' + r.id + '" id="bug-fix">Mark as fixed</button><a class="btn sec" href="#/bugs">Back to list</a></div>'
+        : '<div class="actions"><button type="button" class="btn sec" data-act="bug-reopen" data-id="' + r.id + '" id="bug-reopen">Reopen</button><a class="btn sec" href="#/bugs">Back to list</a></div>')
+      : '<div class="actions"><a class="btn sec" href="#/">Home</a> <a class="btn sec" href="#/bug/new">Report another</a></div>';
+    layout(r.status === 'fixed' ? 'Bug report (fixed)' : 'Bug report',
+      '<h1 id="bug-thanks">' + (r.status === 'fixed' ? 'Fixed' : 'Report sent') + '</h1>' +
+      '<div class="flash ok" id="bug-confirm">' + esc(bugMailStatus(r)) + '</div>' +
+      '<div class="card" id="bug-detail"><p><b>' + esc(r.title || bugTitle(r.what_went_wrong)) + '</b></p>' +
+      '<div class="bug-meta"><div><span>From</span> ' + esc(r.reporter_name || driverName(r.reported_by) || '—') + (r.reporter_email ? ' <span class="muted">(' + esc(r.reporter_email) + ')</span>' : '') + '</div>' +
+      '<div><span>When</span> ' + esc(fmtDT(r.created_at)) + ' ' + pending('bug_reports', r.id) + '</div>' +
+      '<div><span>Page</span> ' + esc(r.page || '—') + '</div>' +
+      '<div><span>App version</span> ' + esc(r.app_version || '—') + '</div>' +
+      '<div><span>Device</span> ' + esc(r.device || '—') + '</div>' +
+      '<div><span>Status</span> <span class="bug-st bug-st-' + esc(r.status) + '">' + (r.status === 'fixed' ? 'Fixed' : 'Open') + '</span></div></div>' +
+      '<h2>What went wrong</h2><p style="white-space:pre-wrap">' + esc(r.what_went_wrong) + '</p>' +
+      (r.steps ? '<h2>Steps</h2><p style="white-space:pre-wrap">' + esc(r.steps) + '</p>' : '') +
+      '<h2>Screenshot</h2>' + shot + actions + '</div>');
+  };
+
   function route() {
     applyTheme();
     var r = parseHash(), p = r.path, m;
@@ -1371,6 +1480,7 @@
       return pages.login(r.q);
     }
     if (recovery && p !== '/account') return go('#/account');
+    rememberBugFrom();
     if (p === '/') return adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal();
     if (p === '/dashboard') return pages.dashboard(r.q);
     if (p === '/portal') return pages.portal();
@@ -1390,6 +1500,9 @@
     if (p === '/account') return pages.account();
     if (p === '/sync') return pages.sync();
     if (p === '/equipment') return pages.equipment();
+    if (p === '/bugs') return pages.bugs(r.q);
+    if (p === '/bug/new') return pages.bugNew(r.q);
+    if ((m = p.match(new RegExp('^/bug/' + UUID + '$')))) return pages.bug(r.q, m[1]);
     if (BD && BD.route(p, r.q)) return;
     if (LT && LT.route(p, r.q)) return;
     if (WC && WC.route(p, r.q)) return;
@@ -2082,6 +2195,41 @@
       })
       .catch(function (e) { btn.disabled = false; btn.textContent = 'Submit inspection'; ptErrors(['Could not save: ' + errText(e)]); });
   };
+  forms['bug-filter'] = function (f, d) { go('#/bugs' + (d.status && d.status !== 'open' ? '?status=' + encodeURIComponent(d.status) : '')); };
+  forms['bug-report'] = function (f, d) {
+    var what = str(d.what_went_wrong);
+    if (!what) { flash('err', 'Please say what went wrong.'); return render(); }
+    var id = window.FleetSync.uuid();
+    var path = null;
+    var row = {
+      id: id,
+      reported_by: user.id,
+      reporter_name: user.name,
+      reporter_email: user.email || null,
+      title: bugTitle(what),
+      what_went_wrong: what,
+      steps: str(d.steps),
+      page: str(d.page) || bugFromPage(),
+      app_version: APP_VERSION,
+      device: deviceInfo(),
+      screenshot_path: null,
+      status: 'open'
+    };
+    var done = function () {
+      return S.save('bug_reports', row, 'insert').then(function () {
+        if (BUG && BUG.file && BUG.file.url) try { URL.revokeObjectURL(BUG.file.url); } catch (e) { }
+        BUG = null;
+        flash('ok', online() ? 'Bug report sent. Thank you.' : 'Bug report saved on this device. It will be sent when you are back online.');
+        go('#/bug/' + id);
+      });
+    };
+    if (BUG && BUG.file && BUG.file.blob) {
+      path = 'bugs/' + user.id + '/' + id + '.jpg';
+      row.screenshot_path = path;
+      return S.putFile(path, BUG.file.blob).then(done);
+    }
+    return done();
+  };
   forms['insp-filter'] = function (f, d) {
     var qs = Object.keys(d).filter(function (k) { return d[k]; }).map(function (k) { return k + '=' + encodeURIComponent(d[k]); }).join('&');
     go('#/inspections' + (qs ? '?' + qs : ''));
@@ -2121,6 +2269,25 @@
   };
   acts['sig-clear'] = function () { var c = document.getElementById('sig'); c.getContext('2d').clearRect(0, 0, c.width, c.height); if (PT) PT.sig = false; };
   acts['photo-remove'] = function (el) { var k = el.dataset.key, n = +el.dataset.n; if (PT && PT.photos[k]) { PT.photos[k].splice(n, 1); ptThumbs(k); } };
+  acts['bug-photo-remove'] = function () {
+    if (BUG && BUG.file && BUG.file.url) try { URL.revokeObjectURL(BUG.file.url); } catch (e) { }
+    BUG = null; dirty = true; bugThumbs();
+  };
+  acts['bug-open'] = function (el) { if (el.dataset.id) go('#/bug/' + el.dataset.id); };
+  acts['bug-fix'] = function (el) {
+    var r = S.get('bug_reports', el.dataset.id); if (!r) return;
+    if (!adminView()) { flash('err', 'Only an admin can mark a report fixed.'); return render(); }
+    S.save('bug_reports', Object.assign({}, r, { status: 'fixed', resolved_by: user.id, resolved_at: new Date().toISOString() }), 'update').then(function () {
+      flash('ok', 'Marked as fixed.'); go('#/bug/' + r.id);
+    });
+  };
+  acts['bug-reopen'] = function (el) {
+    var r = S.get('bug_reports', el.dataset.id); if (!r) return;
+    if (!adminView()) return;
+    S.save('bug_reports', Object.assign({}, r, { status: 'open', resolved_by: null, resolved_at: null }), 'update').then(function () {
+      flash('ok', 'Reopened.'); go('#/bug/' + r.id);
+    });
+  };
   acts['csv-inspections'] = function () {
     var rows = filteredInspections(parseHash().q), defs = S.list('defects');
     download('inspections-' + today() + '.csv', csv(rows, [['Date/time', function (i) { return fmtDT(i.inspected_at); }], ['Type', function (i) { return KIND_LABEL[i.kind]; }], ['Truck', function (i) { return unitNo(i.unit_id); }],
@@ -2199,6 +2366,7 @@
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.id === 'logo-file') handleLogo(t.files[0]);
+    else if (t.hasAttribute('data-bug-photo')) { bugAddPhoto(t.files[0]); t.value = ''; }
     else if (t.hasAttribute('data-cvip-date') && isDate(t.value)) {
       var exp = t.form.elements.cvip_expiry; if (exp && (!exp.value || exp.dataset.suggested === exp.value)) { exp.value = addYear(t.value); exp.dataset.suggested = exp.value; }
     }

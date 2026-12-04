@@ -7,13 +7,14 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments'].concat(SAFETY);
+  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
   var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
-    'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
+    'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards', 'bug_reports'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
   var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/, logs/, signoffs/, wallet-cards/
-  function bucketFor(path) { return /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs|signoffs|wallet-cards)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
+  var BUG_BUCKET = 'bug-reports'; // private bucket for bug-report screenshots: bugs/<user id>/<report id>.jpg
+  function bucketFor(path) { return /^bugs\//.test(path) ? BUG_BUCKET : /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs|signoffs|wallet-cards)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
@@ -62,7 +63,8 @@
     course_keys: ['id', 'answers', 'deleted', 'created_at', 'updated_at'],
     course_attempts: ['id', 'course_id', 'version', 'worker_id', 'answers', 'submitted_at', 'deleted', 'created_at', 'updated_at'],
     training_records: ['id', 'worker_id', 'course_id', 'title', 'completed_on', 'expires_on', 'score', 'attempt_id', 'source', 'notes', 'signoff_path', 'signoff_on', 'signoff_label', 'file_paths', 'created_by', 'deleted', 'created_at', 'updated_at'],
-    wallet_cards: ['id', 'worker_id', 'ticket_id', 'training_record_id', 'title', 'ticket_type', 'issuer', 'certificate_number', 'issued_on', 'expires_on', 'source', 'employer_file_path', 'signed_file_path', 'preview_path', 'status', 'employer_signed_by', 'employer_signed_at', 'driver_signed_by', 'driver_signed_at', 'driver_attested', 'sha256', 'created_by', 'deleted', 'created_at', 'updated_at']
+    wallet_cards: ['id', 'worker_id', 'ticket_id', 'training_record_id', 'title', 'ticket_type', 'issuer', 'certificate_number', 'issued_on', 'expires_on', 'source', 'employer_file_path', 'signed_file_path', 'preview_path', 'status', 'employer_signed_by', 'employer_signed_at', 'driver_signed_by', 'driver_signed_at', 'driver_attested', 'sha256', 'created_by', 'deleted', 'created_at', 'updated_at'],
+    bug_reports: ['id', 'reported_by', 'reporter_name', 'reporter_email', 'title', 'what_went_wrong', 'steps', 'page', 'app_version', 'device', 'screenshot_path', 'status', 'resolved_by', 'resolved_at', 'emailed_at', 'email_error', 'deleted', 'created_at', 'updated_at']
   };
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
@@ -89,7 +91,8 @@
     course_keys: { answers: [] },
     course_attempts: { version: 1, answers: [] },
     training_records: { source: 'manual', file_paths: [] },
-    wallet_cards: { source: 'workhub', status: 'awaiting_driver', driver_attested: false, deleted: false }
+    wallet_cards: { source: 'workhub', status: 'awaiting_driver', driver_attested: false, deleted: false },
+    bug_reports: { status: 'open', deleted: false }
   };
   var OVERLAP_MS = 60000, PAGE = 1000, CHUNK = 200;
   // Employees only pull (and keep) their own rows of these personal tables. The database already refuses the rest
@@ -98,7 +101,7 @@
   // Inspections, driver_equipment and meetings are shared (Chad, pt131u) and are not listed here.
   var OWN_COLUMN = { profiles: 'id', load_tickets: 'driver_id', driver_pay_settings: 'driver_id', driver_pay_access: 'driver_id', driver_ticket_pay: 'driver_id',
     tickets: 'worker_id', worker_records: 'worker_id', training_records: 'worker_id', wallet_cards: 'worker_id', acknowledgements: 'worker_id',
-    course_attempts: 'worker_id', hazard_assessments: 'worker_id', incidents: 'reported_by', corrective_actions: 'owner_id' };
+    course_attempts: 'worker_id', hazard_assessments: 'worker_id', incidents: 'reported_by', corrective_actions: 'owner_id', bug_reports: 'reported_by' };
   var OWN_SCOPE_KEY = 'scope:own-data-2';
 
   function uuid() {
@@ -115,7 +118,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 16; // load_ticket_import, nordic_invoices, nordic_month_payments (admin-only Nordic history, fleet_39); v49 added driver_pay_access (per-employee Can see rates + Pay type); v47 added worker_names
+  var IDB_VERSION = 17; // bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }
@@ -557,5 +560,5 @@
     }
   };
 
-  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, IDB_VERSION: IDB_VERSION, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, bucketFor: bucketFor };
+  root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, IDB_VERSION: IDB_VERSION, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, BUG_BUCKET: BUG_BUCKET, bucketFor: bucketFor };
 })(typeof window !== 'undefined' ? window : globalThis);
