@@ -500,7 +500,7 @@
       { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + trailers + ' trailers', href: '#/units' },
       { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: '#/units?dnd=1' },
       { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: '#/inspections?defects=1' },
-      { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: '#/binders' },
+      { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
       { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' }
     ];
     if (nopt) {
@@ -869,7 +869,7 @@
     var tdo = SF ? SF.todo(user.id) : { docs: [], bulletins: [], training: [], tickets: 0, actions: [], flha: [] };
     var gaps = BD ? BD.myGaps() : 0, soon = BD && BD.mySoon ? BD.mySoon() : 0;
     var bindIds = BD && BD.mineIds ? BD.mineIds() : [];
-    var bindHref = bindIds.length === 1 ? '#/binder/' + bindIds[0] : '#/binders';
+    var bindHref = BD && BD.tileHref ? BD.tileHref() : (bindIds.length === 1 ? '#/binder/' + bindIds[0] : '#/binders');
     var loads = LT ? LT.monthSum(user.id) : { n: 0, m3: 0, hours: 0, wait: 0, chain: 0 };
     var month = today().slice(0, 7);
     var monthLbl = (function () { var d = new Date(+month.slice(0, 4), +month.slice(5, 7) - 1, 1); return d.toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }); })();

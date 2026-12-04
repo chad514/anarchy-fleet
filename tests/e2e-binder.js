@@ -15,6 +15,7 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
 const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
 const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
 const shot = async (p, name) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); const v = p.viewportSize(); const h = await p.evaluate(() => document.documentElement.scrollHeight); await p.setViewportSize({ width: v.width, height: Math.min(h, 5000) }); await wait(250); await p.screenshot({ path: SHOTS + '/' + name + '.png' }); await p.setViewportSize(v); };
+const phoneShot = async (p, name) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); await wait(250); await p.screenshot({ path: SHOTS + '/' + name + '.png' }); };
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
 const st = (p, key) => p.evaluate(k => { const r = document.querySelector('.bd-row[data-item="' + k + '"] .pill'); return r && r.dataset.st; }, key);
@@ -104,8 +105,14 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   const dash = await A.p.evaluate(() => ({ n: +document.querySelector('#tile-binder b').textContent, tile: document.getElementById('tile-binder').textContent, first: [...document.querySelectorAll('.dash-grid a.stat')].slice(0, 4).map(s => s.id) }));
   ok(dash.n === 3 && /301/.test(dash.tile) && /T-401/.test(dash.tile), 'admin dashboard: "Units with binder gaps" tile (3) lists 301 and T-401');
   ok(dash.first.join() === 'tile-expired,tile-w1,tile-w2,tile-missing', 'reminder tiles start with expired, ≤30, ≤60, missing dates');
+  ok(await A.p.evaluate(() => document.getElementById('tile-binder').getAttribute('href') === '#/binders?gaps=1'), 'admin "Units with binder gaps" tile links to the short list of affected units');
+  await A.p.setViewportSize({ width: 390, height: 844 });
+  await A.p.evaluate(() => { const el = document.getElementById('tile-binder'); if (el) el.scrollIntoView({ block: 'center' }); });
+  await phoneShot(A.p, 'binder-tile-admin-home');
   await A.p.click('#tile-binder'); await A.p.waitForSelector('#binders-table');
-  ok(/Trip inspection schedule/.test(await A.p.textContent('main')) || true, 'binder tile opens the Binders screen');
+  ok(/gaps=1/.test(await A.p.evaluate(() => location.hash)) && await A.p.evaluate(() => document.querySelectorAll('#binders-table tbody tr[data-unit]').length === 3 && !document.querySelector('#bd-defaults') && document.querySelectorAll('#binders-table a[href*="focus=1"]').length >= 3 && !!document.getElementById('bd-all-binders')), 'admin tile opens a short list of just the units with gaps, each linking through to its binder');
+  await phoneShot(A.p, 'binder-tile-admin-list');
+  await A.p.setViewportSize({ width: 1280, height: 900 });
   await A.p.goto(APP + '#/'); await A.p.waitForSelector('#tile-binder');
   await shot(A.p, 'bd-05-admin-dashboard-binder-desktop');
   await go(A.p, '#/binders', '#binders-table'); await shot(A.p, 'bd-06-binders-and-requirements-desktop');
@@ -120,6 +127,29 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   const tile = await E.p.evaluate(() => ({ cls: document.getElementById('todo-binder').className, n: document.querySelector('#todo-binder b').textContent }));
   ok(/t-due/.test(tile.cls) && tile.n === '2', 'driver "Things to do": binder papers missing / expired for the picked truck + trailer (' + tile.n + ')');
   ok(await E.p.evaluate(() => !!document.getElementById('todo-binder') && !!document.getElementById('tile-my-units')), 'driver Home: binder tile and My units tile');
+  ok(await E.p.evaluate(() => document.getElementById('todo-binder').getAttribute('href') === '#/binders?gaps=1'), 'driver Binder papers tile (two affected units) opens the short list, not every binder');
+  await E.p.locator('#todo-binder').scrollIntoViewIfNeeded();
+  await phoneShot(E.p, 'binder-tile-employee-home');
+  await E.p.click('#todo-binder'); await E.p.waitForSelector('#binders-table');
+  ok(/gaps=1/.test(await E.p.evaluate(() => location.hash)) && await E.p.evaluate(([a, b, c]) => {
+    const ids = [...document.querySelectorAll('#binders-table tr[data-unit]')].map(r => r.dataset.unit);
+    return ids.length === 2 && ids.includes(a) && ids.includes(b) && !ids.includes(c) && !document.querySelector('#bd-defaults');
+  }, [u301, t401, u302]), 'driver short list is only the picked units with missing / overdue papers');
+  await phoneShot(E.p, 'binder-tile-employee-list');
+  await E.p.locator('#binders-table a[href="#/binder/' + u301 + '?focus=1"]').first().click();
+  await E.p.waitForSelector('#binder-summary');
+  ok(/focus=1/.test(await E.p.evaluate(() => location.hash)) && await st(E.p, 'nsc13') === 'missing' && await E.p.evaluate(() => !!document.querySelector('.bd-row[data-item=nsc13].bd-focus') && !document.querySelector('.bd-row[data-item=registration].bd-focus')), 'tapping a unit in the short list opens that binder with the problem items highlighted');
+  await E.p.locator('.bd-row[data-item=nsc13]').scrollIntoViewIfNeeded();
+  await phoneShot(E.p, 'binder-tile-employee-binder');
+  // one affected unit: the tile goes straight to that binder
+  await db.query('update driver_equipment set trailer_ids=array[]::uuid[] where driver_id=$1', [dan]);
+  await syncNow(E.p);
+  await go(E.p, '#/', '#todo-binder');
+  ok(await E.p.evaluate(h => document.getElementById('todo-binder').getAttribute('href') === h, '#/binder/' + u301 + '?focus=1'), 'when only one unit has gaps, the Binder papers tile goes straight to that unit\'s binder');
+  await E.p.click('#todo-binder'); await E.p.waitForSelector('#binder-summary');
+  ok(/focus=1/.test(await E.p.evaluate(() => location.hash)) && !!(await E.p.$('.bd-row.bd-focus')), 'single-unit tile opens that binder scrolled to / highlighting the problem items');
+  await db.query('update driver_equipment set trailer_ids=array[$1]::uuid[] where driver_id=$2', [t401, dan]);
+  await syncNow(E.p);
   await go(E.p, '#/units?mine=1', 'table');
   ok(await E.p.evaluate(ids => ids.every(id => !!document.querySelector('a.bd-btn[href="#/binder/' + id + '"], a[href="#/binder/' + id + '"]')), [u301, t401]), 'My units list has a Binder action for each picked unit');
   await go(E.p, '#/binder/' + u302, 'main'); ok(/Pick this unit/.test(await E.p.textContent('main')), "a driver can't open the binder of a unit they haven't picked");

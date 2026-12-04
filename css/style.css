@@ -321,6 +321,7 @@ nav#nav .ic{width:18px;height:18px;opacity:.8}
 .bd-row{display:flex;align-items:center;gap:.75rem;padding:.75rem 1rem;border-bottom:1px solid var(--line2);text-decoration:none;color:inherit;border-left:4px solid transparent}
 .bd-row:last-child{border-bottom:0}.bd-row:hover{background:#fafbfc}
 .bd-row.st-missing,.bd-row.st-expired{border-left-color:var(--red)}.bd-row.st-soon,.bd-row.st-today{border-left-color:var(--amber)}.bd-row.st-ok{border-left-color:var(--green)}.bd-row.st-na{opacity:.6}.bd-row.st-trip{border-left-color:#93c5fd}
+.bd-row.bd-focus{background:#fef3f2}.bd-row.bd-focus.st-soon{background:#fffbeb}
 .bd-main{flex:1;min-width:0}.bd-title{font-weight:650}
 .bd-meta{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;margin:.2rem 0}
 .bd-side{display:flex;align-items:center;gap:.25rem}.ic-chev{color:#9ca3af;width:18px;height:18px}

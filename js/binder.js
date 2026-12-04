@@ -208,18 +208,25 @@
           var rows = list.filter(function (s) { return s.item.sec === sec; });
           return '<h2>' + esc(SEC[sec]) + (sec === 'tank' ? ' <span class="muted">' + esc(u.tank_spec ? 'Spec ' + u.tank_spec : 'Tank spec not set') + '</span>' : '') + '</h2>' +
             (sec === 'tank' ? '<p class="muted">Periodic tests marked on the tank (date, letters, facility no.). Next due = date done + interval for this trailer.</p>' : '') +
-            '<div class="card list-card" id="bd-sec-' + sec + '">' + rows.map(function (s) { return itemRow(u, s); }).join('') +
+            '<div class="card list-card" id="bd-sec-' + sec + '">' + rows.map(function (s) { return itemRow(u, s, q && q.focus); }).join('') +
             (sec === 'hose' && !rows.length ? '<div class="bd-row st-missing"><div class="bd-main"><div class="bd-title">No hoses recorded yet</div><div class="muted">Add each product / transfer hose carried on this trailer with its test or cert date.</div></div></div>' : '') +
             (sec === 'hose' && canEdit(u) ? '<div class="list-foot"><button type="button" class="btn sm sec" data-act="bd-hose-add" data-unit="' + u.id + '" id="bd-hose-add">' + icon('plus') + ' Add hose</button></div>' : '') +
             (sec === 'driver' ? '<div class="list-foot"><a href="#/me">' + icon('user') + ' Open my safety file</a></div>' : '') + '</div>';
         }).join('') +
         (admin() ? flagsCard(u) : '<div class="card muted">Where this unit runs (outside Alberta, into the US, dangerous goods …) is set by an admin and turns items on or off.</div>');
       C.layout('Binder ' + u.unit_number, body);
+      if (q && q.focus) {
+        requestAnimationFrame(function () { requestAnimationFrame(function () {
+          var el = document.querySelector('.bd-row.bd-focus');
+          if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+        }); });
+      }
       if (C.online()) cacheUnits([u]).then(function (n) { if (n && location.hash.indexOf(u.id) >= 0) C.refresh(); });
     }
-    function itemRow(u, s) {
+    function itemRow(u, s, focus) {
       var it = s.item, r = s.row, open = it.sec === 'driver' ? (it.ticket ? '#/tickets' : '#/me') : it.autoTrip ? (s.inspection ? '#/inspection/' + s.inspection.id : '#/pretrip?kind=pre_trip&unit=' + u.id) : '#/binder/' + u.id + '/item/' + it.key;
-      return '<a class="bd-row st-' + s.st + '" href="' + open + '" data-item="' + it.key + '"><div class="bd-main"><div class="bd-title">' + esc(it.title) + '</div>' +
+      var hot = focus && (s.st === 'missing' || s.st === 'expired' || s.st === 'soon');
+      return '<a class="bd-row st-' + s.st + (hot ? ' bd-focus' : '') + '" href="' + open + '" data-item="' + it.key + '"' + (hot ? ' data-bd-focus="1"' : '') + '><div class="bd-main"><div class="bd-title">' + esc(it.title) + '</div>' +
         '<div class="bd-meta">' + tags(it) + '<span class="req req-' + it.req + '">' + esc(reqText(it)) + '</span></div>' +
         (s.exp ? '<div class="muted">' + (it.tank || it.hose ? 'Next due ' : 'Expires ') + esc(s.exp) + ' · ' + C.ago(C.daysBetween(today(), s.exp)) + '</div>' : '') +
         (r && r.doc_number && !it.hose ? '<div class="muted"># ' + esc(r.doc_number) + '</div>' : '') +
@@ -344,10 +351,24 @@
       return (e.trailer_ids || []).map(function (id) { return S().get('units', id); }).filter(Boolean);
     }
     // ---- binders overview ----
-    function pageBinders() {
+    function pageBinders(q) {
       var units = (admin() ? liveUnits() : liveUnits().filter(function (u) { return mineIds().indexOf(u.id) >= 0; }))
         .sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; });
       var d = defaults();
+      if (q && q.gaps) {
+        units = units.filter(function (u) { return gaps(u).length || (!admin() && soon(u).length); });
+        var rows = units.map(function (u) {
+          var c = summary(binder(u)), g = gaps(u).length, sn = soon(u).length;
+          return '<tr data-unit="' + u.id + '"><td><a href="#/binder/' + u.id + '?focus=1"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(u.type) + '</span></td><td>' + c.ok + '</td><td>' + (g ? '<span class="pill p-red">' + g + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (sn ? '<span class="pill p-amber">' + sn + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '?focus=1">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>';
+        }).join('');
+        C.layout('Binder papers', back('#/', 'Home') +
+          '<div class="page-head"><h1>' + icon('binder') + ' Units with binder papers due</h1>' +
+          '<div class="actions"><a class="btn sec" href="#/binders" id="bd-all-binders">All binders</a></div></div>' +
+          '<p class="muted" id="binder-gaps-lead">Only units with missing or overdue paperwork' + (admin() ? '' : ', or items due within 30 days') + '.</p>' +
+          '<div class="card table-wrap"><table class="tbl" id="binders-table"><thead><tr><th>Unit</th><th>On file</th><th>Missing / expired</th><th>Due ≤ 30 days</th><th></th></tr></thead><tbody>' +
+          (rows || '<tr><td colspan="5" class="muted">Nothing is missing or overdue.</td></tr>') + '</tbody></table></div>');
+        return;
+      }
       C.layout('Binders', '<div class="page-head"><h1>' + icon('binder') + ' Truck &amp; trailer binders</h1>' + (units.length ? '<div class="actions"><a class="btn" href="#/inspector">' + icon('eye') + ' Show inspector</a></div>' : '') + '</div>' +
         '<p class="muted">What Alberta and CVSA roadside inspectors expect in each unit — paperwork only.</p>' +
         '<div class="card table-wrap"><table class="tbl" id="binders-table"><thead><tr><th>Unit</th><th>On file</th><th>Missing / expired</th><th>Due ≤ 30 days</th><th></th></tr></thead><tbody>' +
@@ -398,14 +419,24 @@
     // ---------- dashboard / home hooks ----------
     function myGaps() { var n = 0; mineIds().forEach(function (id) { var u = S().get('units', id); if (u && u.status !== 'sold') n += gaps(u).length; }); return n; }
     function mySoon() { var n = 0; mineIds().forEach(function (id) { var u = S().get('units', id); if (u && u.status !== 'sold') n += soon(u).length; }); return n; }
+    function attentionUnits(kind) {
+      var pool = kind === 'admin' ? liveUnits() : liveUnits().filter(function (u) { return mineIds().indexOf(u.id) >= 0; });
+      return pool.filter(function (u) { return gaps(u).length || (kind !== 'admin' && soon(u).length); });
+    }
+    function tileHref(kind) {
+      var list = attentionUnits(kind);
+      if (!list.length) return '#/';
+      if (list.length === 1) return '#/binder/' + list[0].id + '?focus=1';
+      return '#/binders?gaps=1';
+    }
     function todoTile() {
       var ids = mineIds(); if (!ids.length) return '';
-      var n = myGaps(), m = mySoon(), first = ids[0];
-      return '<a class="todo-tile ' + (n ? 't-due' : m ? 't-info' : 't-done') + '" href="' + (ids.length === 1 ? '#/binder/' + first : '#/binders') + '" id="todo-binder">' + icon('binder', 'tile-ic') + '<b>' + (n || m || '✓') + '</b><span>' + (n ? 'Binder items missing / overdue' + (m ? ' · ' + m + ' due soon' : '') : m ? 'Binder items due ≤ 30 days' : 'Binder papers on file') + '</span></a>';
+      var n = myGaps(), m = mySoon();
+      return '<a class="todo-tile ' + (n ? 't-due' : m ? 't-info' : 't-done') + '" href="' + tileHref() + '" id="todo-binder">' + icon('binder', 'tile-ic') + '<b>' + (n || m || '✓') + '</b><span>' + (n ? 'Binder items missing / overdue' + (m ? ' · ' + m + ' due soon' : '') : m ? 'Binder items due ≤ 30 days' : 'Binder papers on file') + '</span></a>';
     }
     function adminTile() {
       var units = liveUnits().filter(function (u) { return gaps(u).length; });
-      return '<a class="stat s-binder" href="#binder-gaps" id="tile-binder">' + icon('binder', 'stat-ic') + '<b>' + units.length + '</b>Units with binder gaps</a>';
+      return '<a class="stat s-binder" href="' + tileHref('admin') + '" id="tile-binder">' + icon('binder', 'stat-ic') + '<b>' + units.length + '</b>Units with binder gaps</a>';
     }
     function adminCard() {
       var rows = liveUnits().map(function (u) { return { u: u, g: gaps(u), s: soon(u) }; }).filter(function (x) { return x.g.length || x.s.length; })
@@ -422,12 +453,12 @@
     function button(u, small) { return '<a class="btn ' + (small ? 'sm ' : '') + 'sec bd-btn" href="#/binder/' + u.id + '" data-binder="' + u.id + '">' + icon('binder', 'ic-xs') + ' Binder</a>'; }
     function route(p, q) {
       var m, U = '([0-9a-fA-F-]{36})';
-      if (p === '/binders') { pageBinders(); return true; }
+      if (p === '/binders') { pageBinders(q); return true; }
       if (p === '/inspector') { pageInspector(q); return true; }
       if ((m = p.match(new RegExp('^/binder/' + U + '/item/([a-z0-9_]+)$')))) { pageItem(q, m[1], m[2]); return true; }
       if ((m = p.match(new RegExp('^/binder/' + U + '$')))) { pageBinder(q, m[1]); return true; }
       return false;
     }
-    return { route: route, tankDefault: tankDefault, addMonths: addMonths, button: button, todoTile: todoTile, adminTile: adminTile, adminCard: adminCard, myGaps: myGaps, mySoon: mySoon, mineIds: mineIds, gaps: gaps, binder: binder, rowId: rowId, ITEMS: ITEMS, canSee: canSee };
+    return { route: route, tankDefault: tankDefault, addMonths: addMonths, button: button, todoTile: todoTile, adminTile: adminTile, adminCard: adminCard, myGaps: myGaps, mySoon: mySoon, mineIds: mineIds, gaps: gaps, binder: binder, rowId: rowId, ITEMS: ITEMS, canSee: canSee, tileHref: tileHref, attentionUnits: attentionUnits };
   };
 })();
