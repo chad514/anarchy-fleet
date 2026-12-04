@@ -87,11 +87,12 @@
     var month = opts.month, brokerage = opts.brokerage_pct == null ? 0.16 : +opts.brokerage_pct;
     var inv = opts.invoice_start == null ? 122 : +opts.invoice_start;
     var unitNo = opts.unitNumber || function (id) { return id; };
+    var monthOf = opts.monthOf || function (t) { return String(t.ticket_date || '').slice(0, 7); }; // imported history is billed by its Nordic work month
     var driverNm = opts.driverName || function (id, snap) { return snap || ''; };
     var ratesFor = opts.ratesFor || function () { return null; };
     var list = (tickets || []).filter(function (t) {
       if (t.status && t.status !== 'approved') return false;
-      if (month && String(t.ticket_date || '').slice(0, 7) !== month) return false;
+      if (month && monthOf(t) !== month) return false;
       return true;
     });
     var groups = {}, order = [];
@@ -116,7 +117,7 @@
         var ticket = t.ticket_number;
         if (ticket != null && /^\d+$/.test(String(ticket))) ticket = +ticket;
         rows = rows.concat(linesFromTicket({
-          date: t.ticket_date, customer: nordicCustomer(t.customer), ticket_number: ticket,
+          date: t.ticket_date, customer: (opts.customerOf && opts.customerOf(t)) || nordicCustomer(t.customer), ticket_number: ticket,
           driver: firstName(driverNm(t.driver_id, t.driver_name)),
           volume_m3: t.volume_m3, hours: t.hours, wait_hours: t.wait_hours, chain_ups: t.chain_ups,
           basis: r.basis, rate_m3: r.rate_m3, rate_hour: r.rate_hour,
@@ -409,6 +410,10 @@
     var v = +n, sign = v < 0 ? '-' : '';
     return sign + '$' + Math.abs(v).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  function moneyShort(n) { // $164.8k for the narrow bar labels on a phone
+    var v = +n || 0, a = Math.abs(v);
+    return (v < 0 ? '-' : '') + '$' + (a >= 1000 ? (a / 1000).toFixed(a >= 100000 ? 0 : 1) + 'k' : a.toFixed(0));
+  }
   function nfmt(n, d) {
     if (n == null || n === '') return '—';
     return (+n).toLocaleString('en-CA', { maximumFractionDigits: d == null ? 0 : d });
@@ -437,7 +442,7 @@
         return '<span class="col-seg" style="height:' + h + '%;background:' + colors[i] + '" title="' + esc(k) + '"></span>';
       }).join('');
       var total = 0; keys.forEach(function (k) { total += +m[k] || 0; });
-      return '<div class="col"><div class="col-stack">' + inner + '</div><div class="col-lab">' + esc(m.label) + '</div><div class="col-n">' + (moneyVals ? money(total) : nfmt(total)) + '</div></div>';
+      return '<div class="col"><div class="col-stack">' + inner + '</div><div class="col-lab">' + esc(m.label) + '</div><div class="col-n">' + (moneyVals ? '<span class="n-full">' + money(total) + '</span><span class="n-short">' + moneyShort(total) + '</span>' : nfmt(total)) + '</div></div>';
     }).join('') + '</div>';
   }
   function donut(items, colors) {
@@ -468,12 +473,13 @@
     var heatBody = heat.map(function (row) {
       return '<tr><td>' + esc(row.customer) + '</td>' + (row.vals || []).map(function (v) { return '<td class="num">' + (v == null || v === 0 ? '—' : money(v)) + '</td>'; }).join('') + '<td class="num"><b>' + money(row.total) + '</b></td></tr>';
     }).join('');
+    var hasInv = (model.payments || []).some(function (p) { return p.invNos != null; });
     var pays = (model.payments || []).map(function (p) {
-      return '<tr><td>' + esc(p.month) + '</td><td>' + esc(p.invoiceDate || '—') + '</td><td>' + esc(p.paidDate || '—') + '</td><td class="num">' + money(p.invoiced) + '</td><td class="num">' + money(p.deductions) + '</td><td class="num">' + (p.paid == null ? '<span class="pending">Pending</span>' : money(p.paid)) + '</td></tr>';
+      return '<tr><td>' + esc(p.month) + '</td>' + (hasInv ? '<td>' + esc(p.invNos || '—') + '</td>' : '') + '<td>' + esc(p.invoiceDate || '—') + '</td><td>' + esc(p.paidDate || '—') + '</td><td class="num">' + money(p.invoiced) + '</td><td class="num">' + money(p.deductions) + '</td><td class="num">' + (p.paid == null ? '<span class="pending">' + esc(p.status && p.status !== 'Paid' ? p.status : 'Pending') + '</span>' : money(p.paid)) + '</td></tr>';
     }).join('');
     var trucks = hbar(model.byTruck || [], null, c.dark);
     var drivers = hbar(model.byDriver || [], null, c.red);
-    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' + esc(model.title || 'Billing report') + '</title>' +
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(model.title || 'Billing report') + '</title>' +
       '<style>' +
       '@page{size:landscape;margin:9mm}*{box-sizing:border-box}' +
       'body{margin:0;background:' + c.bg + ';color:' + c.dark + ';font:11px/1.4 "Aptos",Calibri,Segoe UI,sans-serif}' +
@@ -503,39 +509,42 @@
       '.split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}' +
       'footer{margin-top:10px;border-top:1px solid #ddd;padding-top:8px;color:' + c.grey + ';font-size:9px}' +
       '.fn{margin:2px 0} .pending{color:' + c.red + ';font-weight:700} .mark{color:' + c.red + '}' +
+      '.n-short{display:none}' +
+      '@media (max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)!important}.grid,.split{grid-template-columns:1fr!important}.page{padding:8px}.bar-row{grid-template-columns:90px 1fr 74px}table{font-size:9px}.card{overflow-x:auto}.cols{gap:3px;padding:0}.col-stack{width:100%;max-width:30px}.col-lab{font-size:9px}.col-n{font-size:9px}.n-full{display:none}.n-short{display:inline}}' +
       '@media print{body{background:#fff}.page{padding:0} .kpi,.card{break-inside:avoid} .grid,.split,.kpis{break-inside:auto}}' +
       '</style></head><body><div class="page"><header class="top">' + logo +
       '<div><h1>' + esc(model.title || 'Billing report') + '</h1><div class="sub">' + esc(model.subtitle || '') + '</div></div>' +
       '<div class="brand">ANARCHY LOGISTICS LTD.<div class="sub" style="font-weight:400">Confidential — owner / lender</div></div></header>' +
       '<section class="kpis">' +
         kpi('Gross billed (lines + wait)', money(k.gross), 'FSC excluded on submission', k.grossFoot) +
-        kpi('Brokerage withheld', money(k.brokerage), (k.brokeragePct ? (k.brokeragePct * 100) + '%' : '16%')) +
+        kpi('Brokerage withheld', money(k.brokerage), (k.brokeragePct ? r2(k.brokeragePct * 100) + '%' : '16%')) +
         kpi('Chain-ups + GST', money((+k.chain || 0) + (+k.gst || 0)), 'Chain-ups ' + money(k.chain) + ' · GST ' + money(k.gst)) +
         kpi('Invoice total due', money(k.totalDue), 'As submitted, no FSC') +
         kpi('Net paid', k.netPaid == null ? '<span class="pending">Pending</span>' : money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) +
       '</section>' +
-      '<div class="kpis" style="grid-template-columns:repeat(4,1fr)">' +
+      '<div class="kpis" style="grid-template-columns:repeat(' + (4 + (model.extraKpis || []).length) + ',1fr)">' +
         kpi('Tickets', nfmt(k.tickets), 'Approved only') +
         kpi('Volume', nfmt(k.m3, 1) + ' m<sup>3</sup>') +
         kpi('Hours', nfmt(k.hours, 2) + ' h', 'Worked hours, not wait') +
         kpi('Nordic deductions', k.deductions == null ? '—' : money(k.deductions), k.deductNote || 'Tracker, fuel +5%, admin 15%') +
+        (model.extraKpis || []).map(function (x) { return kpi(x.label, x.val, x.sub, x.foot); }).join('') +
       '</div>' +
-      '<div class="grid"><div class="card"><h2>Revenue by customer (lines, Jul–Oct 2026)</h2>' +
+      '<div class="grid"><div class="card"><h2>' + esc(model.customerTitle || 'Revenue by customer (lines, Jul–Oct 2026)') + '</h2>' +
         donut(model.byCustomer || [], pal) + '</div>' +
         '<div class="card"><h2>Revenue by month (lines + wait)</h2>' +
         colStack(model.byMonth || [], ['lines','wait','chain'], [c.red, c.dark, '#c47a4a'], true) +
         '<p class="k-sub">FSC not included — Anarchy submits FSC rows with a blank rate.</p></div></div>' +
       '<div class="grid"><div class="card"><h2>Where each dollar goes (as submitted)</h2>' +
         hbar(model.waterfall || [], null, c.red) +
-        '<p class="k-sub">Net paid uses Nordic’s month-end invoice (tracker / fuel / admin). October 2026 payment is not on file yet.</p></div>' +
+        '<p class="k-sub">' + esc(model.balanceNote || 'Net paid uses Nordic’s month-end invoice (tracker / fuel / admin). October 2026 payment is not on file yet.') + '</p></div>' +
         '<div class="card"><h2>Line-haul / wait / chain-up split</h2>' +
         colStack(model.split || model.byMonth || [], ['lines','wait','chain'], [c.dark, c.red, '#c47a4a'], true) +
         '</div></div>' +
       '<div class="card" style="margin-bottom:12px"><h2>Customer × month (line $)</h2><table><thead><tr>' + heatHead + '</tr></thead><tbody>' + heatBody + '</tbody></table></div>' +
-      '<div class="split"><div class="card"><h2>By truck (Oct 2026 subject-to-brokerage)</h2>' + trucks + '</div>' +
-        '<div class="card"><h2>By driver (Oct 2026 line + wait)</h2>' + drivers + '</div></div>' +
-      '<div class="card"><h2>Payment timeline</h2><table><thead><tr><th>Work month</th><th>Invoice date</th><th>Paid (~15th, ≈45 days)</th><th class="num">Invoice total due</th><th class="num">Nordic deductions</th><th class="num">Net paid</th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
-      '<footer><p>Source: Anarchy Fleet App tickets, approved only, and the submitted Nordic contractor invoices for Jul–Oct 2026. FSC shown only where Nordic’s % is on file (none on these submissions). Figures that depend on an unknown are footnoted.</p>' + notes +
+      '<div class="split"><div class="card"><h2>' + esc(model.truckTitle || 'By truck (Oct 2026 subject-to-brokerage)') + '</h2>' + trucks + '</div>' +
+        '<div class="card"><h2>' + esc(model.driverTitle || 'By driver (Oct 2026 line + wait)') + '</h2>' + drivers + '</div></div>' +
+      '<div class="card"><h2>Payment timeline</h2><table><thead><tr><th>Work month</th>' + (hasInv ? '<th>Invoices</th>' : '') + '<th>Invoice date</th><th>Paid (~15th, ≈45 days)</th><th class="num">Invoice total due</th><th class="num">Nordic deductions</th><th class="num">Net paid</th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
+      '<footer><p>' + esc(model.sourceNote || 'Source: Anarchy Fleet App tickets, approved only, and the submitted Nordic contractor invoices for Jul–Oct 2026. FSC shown only where Nordic’s % is on file (none on these submissions). Figures that depend on an unknown are footnoted.') + '</p>' + notes +
       '<p>Anarchy Logistics Ltd. · 9716 62 Ave, Grande Prairie, AB  ·  Generated for internal review — not a tax invoice.</p></footer></div></body></html>';
   }
 
@@ -570,7 +579,7 @@
   var INVOICE_STORE = 'anarchy-nordic-next-invoice';
 
   function summarizeSheets(data) {
-    var byTruck = [], byDriver = {}, tickets = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
+    var byTruck = [], byDriver = {}, byCust = {}, tickets = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
     var lines = 0, wait = 0, chain = 0;
     (data.sheets || []).forEach(function (sh) {
       var tLine = 0, tWait = 0, tChain = 0, seen = {};
@@ -582,7 +591,7 @@
         else if (c === 'Chain Up') { chain += amt; tChain += amt; chainN += u; }
         else if (c === 'Fuel Surcharge') { /* submitted with blank rate */ }
         else {
-          lines += amt; tLine += amt;
+          lines += amt; tLine += amt; byCust[c] = (byCust[c] || 0) + amt;
           if (d) byDriver[d] = (byDriver[d] || 0) + amt;
           if (rate != null && +rate < 80) m3 += u; else hours += u;
           if (row.ticket != null && row.ticket !== '' && !seen[row.ticket]) { seen[row.ticket] = 1; tickets += 1; }
@@ -594,17 +603,113 @@
       .sort(function (a, b) { return b.value - a.value; });
     byTruck.sort(function (a, b) { return b.value - a.value; });
     return { tickets: tickets, m3: r2(m3), hours: r2(hours), waitHours: r2(waitH), chainCount: chainN,
-      lines: r2(lines), wait: r2(wait), chain: r2(chain), subject: r2(lines + wait), byTruck: byTruck, byDriver: drivers };
+      lines: r2(lines), wait: r2(wait), chain: r2(chain), subject: r2(lines + wait), byTruck: byTruck, byDriver: drivers,
+      byCustomer: Object.keys(byCust).map(function (k) { return { customer: k, value: r2(byCust[k]) }; }) };
   }
 
+  var SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function monthTitle(ym) {
     var m = /^(\d{4})-(\d{2})$/.exec(ym || '');
     return m ? (MONTHS_EN[+m[2] - 1] + ' ' + m[1]) : String(ym || '');
   }
 
+  /* Past months imported from the Nordic invoice workbooks (fleet_39): same report, filled from the imported tickets with their own rates
+     (customers, trucks, drivers) and from the imported invoices (totals as submitted, invoice numbers, FSC as typed, paid status). */
+  function shortDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    return m ? (+m[3]) + ' ' + MONTHS_EN[+m[2] - 1].slice(0, 3) + ' ' + m[1] : null;
+  }
+  function historyReportModel(opts, H) {
+    var month = opts.month, sum = opts.summary || {};
+    var hf = H.months.filter(function (x) { return x.month === month; })[0] || null;
+    var pct = hf && hf.subject && hf.brokerage != null ? hf.brokerage / hf.subject : 0.16;
+    var gross = hf && hf.subject != null ? hf.subject : sum.subject;
+    var notes = [], noteIx = {};
+    function note(key, text) { notes.push(text); noteIx[key] = notes.length; }
+    var fscMonths = H.months.filter(function (x) { return x.fscN; });
+    if (fscMonths.length) {
+      var fn = fscMonths.reduce(function (n, x) { return n + x.fscN; }, 0), fa = fscMonths.reduce(function (n, x) { return n + (x.fscAmount || 0); }, 0);
+      note('fsc', 'Fuel surcharge is shown only where Anarchy typed a % on the workbook (' + fscMonths.map(function (x) { return x.label; }).join(', ') + ': ' + fn + ' tickets, ' + money(fa) + '). It is not in the totals above; Nordic sets the final % when it approves. Every other month was submitted with a blank FSC rate.');
+    } else note('fsc', 'Fuel surcharge rows were submitted with a blank rate, so FSC dollars are not in these totals. Nordic’s FSC % is not on file.');
+    if (hf && !hf.detail) note('nodetail', 'No ticket detail for ' + monthTitle(month) + ': the invoice workbook was not available, so only the invoice-level figures from Nordic are shown. Customer, truck and driver breakdowns are not available for this month.');
+    if (hf && hf.approved != null && hf.due != null && Math.abs(hf.approved - hf.due) >= 0.5) note('appr', 'Nordic’s approved copy of these invoices totals ' + money(hf.approved) + ' against ' + money(hf.due) + ' submitted (difference ' + money(hf.approved - hf.due) + ').');
+    else if (hf && hf.approved != null && hf.due == null) note('appr', 'Nordic’s approved copy of these invoices totals ' + money(hf.approved) + '; the as-submitted totals are not on file.');
+    if (hf && hf.detail && hf.subject != null && sum.subject != null && Math.abs(sum.subject - hf.subject) >= 0.5) note('gap', 'Ticket detail adds to ' + money(sum.subject) + ' (lines + wait) against ' + money(hf.subject) + ' on the invoices (difference ' + money(sum.subject - hf.subject) + '); the tickets are as imported, see their flags.');
+    if (hf && hf.pay) {
+      if (hf.pay.status === 'paid') note('pay', 'Nordic pays one EFT per work month, net of its month-end invoice' + (hf.pay.paidDate ? ' (paid ' + shortDate(hf.pay.paidDate) + ')' : '') + '.' + (hf.pay.note ? ' ' + hf.pay.note : ''));
+      else note('pay', (hf.pay.note || 'No Nordic payment stub is on file for this month.'));
+    } else if (hf) note('pay', 'No Nordic payment record for this month.');
+    var k = {
+      gross: gross, brokerage: hf && hf.brokerage != null ? hf.brokerage : r2((gross || 0) * 0.16), brokeragePct: pct,
+      chain: hf && hf.chain != null ? hf.chain : sum.chain, gst: hf && hf.gst != null ? hf.gst : (hf ? null : r2(((sum.subject || 0) * 0.84 + (sum.chain || 0)) * 0.05)),
+      totalDue: hf ? hf.due : null,
+      tickets: hf ? (hf.detail ? hf.tickets : null) : sum.tickets, // imported months: every ticket row (the live month counts distinct ticket numbers)
+       m3: hf && !hf.detail ? null : sum.m3, hours: hf && !hf.detail ? null : sum.hours,
+      netPaid: hf && hf.pay && hf.pay.status === 'paid' ? hf.pay.eft : null, deductions: hf && hf.pay && hf.pay.status === 'paid' ? hf.pay.monthEnd : null,
+      grossFoot: noteIx.fsc, netFoot: noteIx.pay
+    };
+    k.netNote = hf ? (k.netPaid != null ? 'After Nordic month-end deductions' : (hf.pay && hf.pay.status !== 'paid' ? 'No payment stub on file' : 'Not on file')) : 'Not invoiced yet';
+    var cols = H.detailMonths.slice(), labels = cols.map(function (m) { return SHORT[+m.slice(5, 7) - 1]; });
+    var heat = H.customers.map(function (c) { return { customer: c.customer, vals: c.vals.slice(), total: c.total }; });
+    var byMonth = H.months.filter(function (x) { return x.detail && x.lines != null; }).map(function (x) { return { label: x.label, lines: x.lines, wait: x.wait, chain: x.chain }; });
+    if (!hf && (sum.lines || sum.wait || sum.chain)) { // the live month, from its approved tickets
+      byMonth.push({ label: SHORT[+month.slice(5, 7) - 1], lines: sum.lines, wait: sum.wait, chain: sum.chain });
+      labels.push(SHORT[+month.slice(5, 7) - 1]);
+      var seen = {};
+      (sum.byCustomer || []).forEach(function (x) {
+        seen[x.customer] = 1; var row = heat.filter(function (h) { return h.customer === x.customer; })[0];
+        if (!row) { row = { customer: x.customer, vals: cols.map(function () { return 0; }), total: 0 }; heat.push(row); }
+        row.vals.push(x.value); row.total = r2(row.total + x.value);
+      });
+      heat.forEach(function (h) { if (h.vals.length < labels.length) h.vals.push(0); });
+      heat.sort(function (a, b) { return b.total - a.total; });
+    }
+    var focusLabel = monthTitle(month);
+    var truckItems = (sum.byTruck || []).map(function (t) {
+      var no = hf && hf.invByUnit ? hf.invByUnit[t.label] : null;
+      return no ? { label: t.label + ' · inv ' + no, value: t.value } : t;
+    });
+    var extra = [
+      { label: 'Invoices', val: hf && hf.invRange ? esc(hf.invRange) : '—', sub: hf ? (hf.invoices + ' invoice' + (hf.invoices === 1 ? '' : 's') + ' · work month ' + monthTitle(month)) : 'Not invoiced yet' },
+      { label: 'FSC as typed', val: hf && hf.fscAmount != null ? money(hf.fscAmount) : '—', sub: hf ? (hf.fscN ? hf.fscN + ' tickets · not in totals' : 'blank on the workbook') : '', foot: noteIx.fsc },
+      { label: 'Payment', val: hf ? esc(hf.pay && hf.pay.status === 'paid' ? 'Paid ' + (shortDate(hf.pay.paidDate) || '') : (hf.pay ? 'No stub found' : 'No record')) : '—', sub: hf ? 'One EFT for the whole month' : '', foot: noteIx.pay }
+    ];
+    return {
+      title: monthTitle(month) + ' billing report',
+      subtitle: 'Anarchy Logistics Ltd.  ·  Nordic contractor invoices  ·  as submitted (FSC only as typed)',
+      logo: opts.logo || '',
+      kpis: k,
+      extraKpis: extra,
+      byCustomer: heat.map(function (c) { return { label: c.customer, value: c.total }; }),
+      byMonth: byMonth,
+      split: byMonth,
+      waterfall: [
+        { label: 'Line-haul', value: hf ? (hf.lines != null ? hf.lines : null) : sum.lines },
+        { label: 'Wait time', value: hf ? (hf.wait != null ? hf.wait : null) : sum.wait },
+        { label: 'Subject to brokerage', value: k.gross },
+        { label: 'Less ' + r2(pct * 100) + '% brokerage', value: k.brokerage },
+        { label: 'Chain-ups (kept)', value: k.chain },
+        { label: 'GST 5%', value: k.gst },
+        { label: 'Invoice total due', value: k.totalDue }
+      ],
+      heat: heat, monthCols: labels,
+      byTruck: truckItems, byDriver: sum.byDriver || [],
+      customerTitle: 'Revenue by customer (lines, ' + (H.detailMonths.length ? SHORT[+H.detailMonths[0].slice(5, 7) - 1] + '–' + SHORT[+H.detailMonths[H.detailMonths.length - 1].slice(5, 7) - 1] + ' ' + H.detailMonths[0].slice(0, 4) : '') + (!hf && labels.length > H.detailMonths.length ? ' + ' + monthTitle(month) : '') + ')',
+      truckTitle: 'By truck (' + focusLabel + ' subject-to-brokerage)', driverTitle: 'By driver (' + focusLabel + ' line + wait)',
+      balanceNote: k.netPaid != null ? 'Net paid is the one EFT Nordic made for ' + focusLabel + ', after its month-end invoice (tracker / fuel / admin).' : 'Net paid is not on file for ' + focusLabel + '.',
+      sourceNote: 'Source: Anarchy Fleet App tickets, approved only, and the Nordic contractor invoices for Jan–Oct 2026 as Anarchy submitted them (February at invoice level only). FSC is shown only where Anarchy typed a % on the workbook. Figures that depend on an unknown are footnoted.',
+      payments: H.months.map(function (x) {
+        return { month: SHORT[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), workMonth: x.month, invoiceDate: shortDate(x.invDate), paidDate: x.pay && x.pay.status === 'paid' ? shortDate(x.pay.paidDate) : null,
+          invoiced: x.due, deductions: x.pay && x.pay.status === 'paid' ? x.pay.monthEnd : null, paid: x.pay && x.pay.status === 'paid' ? x.pay.eft : null, invNos: x.invRange, status: x.pay ? (x.pay.status === 'paid' ? 'Paid' : 'No stub found') : 'No record' };
+      }),
+      footnotes: notes
+    };
+  }
+
   function reportModel(opts) {
     opts = opts || {};
     var month = opts.month || '2026-10';
+    if (opts.history && opts.history.months && opts.history.months.length) return historyReportModel(Object.assign({}, opts, { month: month }), opts.history);
     var focus = SUBMITTED_MONTHS.filter(function (x) { return x.month === month; })[0];
     var sum = opts.summary || {};
     var k = {
@@ -747,6 +852,8 @@
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      monthOf: ctx.monthOf,
+      customerOf: ctx.customerOf,
       idleUnits: ctx.idleUnits
     });
     var billed = input.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -757,7 +864,7 @@
     return loadExcelJS().then(function (ExcelJS) {
       return loadTemplate(ctx.templateUrl).then(function (buf) {
         return buildWorkbook(ExcelJS, buf, input).then(function (out) {
-          saveNextInvoice(input.next_invoice_no);
+          if (!ctx.noSaveNext) saveNextInvoice(input.next_invoice_no); // a re-made past month must not move the live month's next invoice number
           ctx.download(fileName(month), out, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
           var msg = 'Nordic invoice exported for ' + month + ' (' + billed + ' truck tab' + (billed === 1 ? '' : 's') + ').';
           if (input.blank_ticket_numbers) msg += ' ' + input.blank_ticket_numbers + ' ticket(s) had no ticket number.';
@@ -780,6 +887,8 @@
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      monthOf: ctx.monthOf,
+      customerOf: ctx.customerOf,
       idleUnits: ctx.idleUnits
     });
     var billed = preview.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -805,11 +914,13 @@
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      monthOf: ctx.monthOf,
+      customerOf: ctx.customerOf,
       idleUnits: ctx.idleUnits
     });
     var sum = summarizeSheets(input);
     return logoDataUri().then(function (logo) {
-      var html = reportHtml(reportModel({ month: month, summary: sum, logo: logo }));
+      var html = reportHtml(reportModel({ month: month, summary: sum, logo: logo, history: ctx.history }));
       openHtml(html, 'report-' + month + '.html', ctx.download);
       if (ctx.toast) ctx.toast('Opened the ' + monthTitle(month) + ' billing report. Print it to save a PDF.');
     }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });

@@ -245,7 +245,7 @@
     function ratesFor(t) {
       if (!admin()) return null;
       var o = t && t.id ? S().get('load_ticket_rates', t.id) : null;
-      if (o && o.source === 'override') return pickRates(o, 'override');
+      if (o && (o.source === 'override' || o.source === 'imported')) return pickRates(o, o.source); // imported = Nordic history (fleet_39): the rate the ticket was billed at
       if (o && o.source === 'approved') {
         var r = pickRates(o, 'approved');
         if (o.lane_id || o.lane_from || o.lane_to) { r.lane_id = o.lane_id; r.lane_from = o.lane_from; r.lane_to = o.lane_to; }
@@ -283,6 +283,10 @@
       z.charges = (r.other_charges || []).map(function (c) { return Object.assign({}, c, { dollars: chargeAmt(c, t) }); });
       z.other = r2(z.charges.reduce(function (n, c) { return n + c.dollars; }, 0));
       z.fsc = fscAmt(r, t, z.vol + z.hr);
+      if (r.src === 'imported') { // FSC as typed on the Nordic workbook (fleet_39) belongs in the FSC column, not under Other
+        var typed = r2(z.charges.reduce(function (n, c) { return n + (/^FSC as submitted/.test(c.name) ? c.dollars : 0); }, 0));
+        z.fsc = r2(z.fsc + typed); z.other = r2(z.other - typed);
+      }
       z.total = r2(z.vol + z.hr + z.wait + z.chain + z.other + z.fsc);
       return z;
     }
@@ -290,6 +294,7 @@
       if (!r) return 'no rate set';
       var lane = r.lane ? laneLabel(r.lane) : ((r.lane_from != null || r.lane_to != null) ? laneLabel({ from_location: r.lane_from, to_location: r.lane_to }) : '');
       if (r.src === 'override') return 'special rates for this ticket';
+      if (r.src === 'imported') return 'Nordic history: rates as submitted';
       if (r.src === 'approved') return 'locked when approved' + (lane ? ' (lane: ' + lane + ')' : '');
       if (r.src === 'lane') return 'lane rates' + (lane ? ': ' + lane : '');
       if (r.axle_row) return 'customer rates · ' + r.axle_row.axles + ' axles';
@@ -342,7 +347,8 @@
     function sortT(l) { return l.sort(function (a, b) { return String(b.ticket_date).localeCompare(String(a.ticket_date)) || String(b.created_at || b.updated_at).localeCompare(String(a.created_at || a.updated_at)); }); }
     function pending(t) { return !!S().outbox['load_tickets:' + t.id] || S().pendingFiles().some(function (p) { return (t.photo_paths || []).indexOf(p) >= 0; }); }
     function syncTag(t) { return pending(t) ? '<span class="pending-tag">waiting to upload</span>' : ''; }
-    function statusPill(t) { return t.status === 'approved' ? '<span class="badge b-ok">Approved</span>' : '<span class="badge b-window2">Submitted</span>'; }
+    function isHistory(t) { return !!t && t.source === 'nordic_import'; } // imported Nordic history (fleet_39): approved, locked, never priced with today's rates or pay %
+    function statusPill(t) { return isHistory(t) ? '<span class="badge b-ok lt-hist-pill">Imported · verified</span>' : (t.status === 'approved' ? '<span class="badge b-ok">Approved</span>' : '<span class="badge b-window2">Submitted</span>'); }
 
     // ---------- filtering + totals ----------
     function readFilter(q) {
@@ -517,18 +523,18 @@
           }) +
           '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
-      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + stats + totals + table);
+      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + stats + historyMonthCard(f.month) + totals + table);
     }
 
     // ---------- add / edit form ----------
     function pageForm(q, id) {
       var A = admin(), uid = me().id, t = id ? S().get('load_tickets', id) : null;
       if (id && (!t || (!A && t.driver_id !== uid))) return C.layout('Load ticket', '<h1>Load ticket</h1><div class="card muted">This ticket is not on this device (or it is not yours). <a href="#/loads">Back to tickets</a></div>');
-      var locked = t && t.status === 'approved' && !A;
+      var locked = t && ((t.status === 'approved' && !A) || isHistory(t));
       if (!t) {
         var src = q.copy ? S().get('load_tickets', q.copy) : null, eq = C.myEquipToday();
         if (src && !A && src.driver_id !== uid) src = null;
-        var last = sortT(all().filter(function (x) { return x.driver_id === uid; }))[0];
+        var last = sortT(all().filter(function (x) { return x.driver_id === uid && !isHistory(x); }))[0];
         t = { id: null, driver_id: src && A ? src.driver_id : uid, ticket_date: C.today(), loads: 1, chain_ups: 0, photo_paths: [],
           unit_id: q.unit && S().get('units', q.unit) && S().get('units', q.unit).type !== 'trailer' ? q.unit : src ? src.unit_id : eq && eq.truck_id ? eq.truck_id : last ? last.unit_id : null,
           trailer_id: src ? src.trailer_id : eq && (eq.trailer_ids || []).length ? eq.trailer_ids[0] : last ? last.trailer_id : null };
@@ -627,11 +633,14 @@
     function pageView(t) {
       var row = function (l, v) { return v === '' || v == null ? '' : '<tr><th>' + esc(l) + '</th><td>' + esc(v) + '</td></tr>'; };
       C.layout('Load ticket', '<div class="page-head"><div><div class="eyebrow"><a href="' + listReturn(t) + '">Load tickets</a></div><h1>Load ticket ' + esc(t.ticket_number || t.ticket_date) + '</h1></div><div>' + statusPill(t) + '</div></div>' +
-        '<div class="flash ok" id="lt-locked">Approved by the office' + (t.approved_by ? ' (' + esc(C.driverName(t.approved_by, t.approved_by_name)) + ')' : '') + ' — this ticket is locked. Ask the office if something needs changing.</div>' +
+        (isHistory(t) ? '<div class="flash ok" id="lt-locked">Imported history from the Nordic invoices — verified and locked. It cannot be edited from the app.</div>'
+          : '<div class="flash ok" id="lt-locked">Approved by the office' + (t.approved_by ? ' (' + esc(C.driverName(t.approved_by, t.approved_by_name)) + ')' : '') + ' — this ticket is locked. Ask the office if something needs changing.</div>') +
         '<div class="card table-wrap"><table class="tbl lt-kv">' + row('Date', t.ticket_date) + row('Ticket #', t.ticket_number) + row('Truck', unitLabel(t.unit_id)) + row('Trailer', unitLabel(t.trailer_id)) + row('Customer', t.customer) + row('PO / AFE', t.po_afe) +
         row('From', t.from_location) + row('To', t.to_location) + row('Product', t.product) + row('Volume (m³)', n2(t.volume_m3)) + row('Axles', t.axles != null ? t.axles + ' axles' : '') + row('Hours', n2(t.hours)) + row('Wait hours', n2(t.wait_hours)) + row('Chain-ups', t.chain_ups ? t.chain_ups : '') + row('Notes', t.notes) + '</table>' +
         ((t.photo_paths || []).length ? '<div class="lt-photos">' + t.photo_paths.map(function (p) { return C.photoTag(p); }).join('') + '</div>' : '') + '</div>' +
-        '<div class="actions"><a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a></div>');
+        (isHistory(t) && admin() ? historyBillingHtml(t) : '') +
+        (isHistory(t) && !admin() ? driverPayBox(t) : '') +
+        (isHistory(t) ? '' : '<div class="actions"><a class="btn sec" href="#/load/new?copy=' + t.id + '">Copy to new ticket</a></div>'));
     }
 
     // ---- photo-to-autofill: reads the picked photo on the device and fills the form; the driver checks it and presses Save ----
@@ -1713,15 +1722,29 @@
         C.toast('Exported ' + list.length + ' ticket' + (list.length === 1 ? '' : 's') + ' to Excel.');
       }).catch(function (e) { C.toast(e.message || String(e)); });
     };
+    // Nordic's invoice tabs are named by the truck alone (C850); a unit number like 01/C850 holds a '/', which Excel does not allow in a tab name
+    function nordicTab(n) { return String(n || '').replace(/^\s*\d+\s*\/\s*/, ''); }
+    // the customer cell as the Nordic workbook had it (e.g. "Absolute - Whitecap" is a site label under Whitecap); only imported history carries it
+    function sheetCustomer(t) {
+      var h = isHistory(t) ? S().get('load_ticket_import', t.id) : null, m = h && h.flags ? /CUSTOMER_CELL_TEXT:"([^"]+)"/.exec(h.flags) : null;
+      return m ? m[1] : null;
+    }
     function nordicCtx() {
-      var f = readFilter(C.parseHash().q);
+      var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
       return {
         month: f.month,
         tickets: all(),
+        customerOf: sheetCustomer,
+        monthOf: workMonth, // imported tickets belong to the month of the Nordic invoice they were billed on
         ratesFor: ratesFor,
-        unitNumber: function (id) { return C.unitNo(id); },
+        unitNumber: function (id) { return nordicTab(C.unitNo(id)); },
         driverName: function (id, snap) { return driverLabel(id, snap); },
-        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck'; }).map(function (u) { return u.unit_number; }),
+        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck'; }).map(function (u) { return nordicTab(u.unit_number); }),
+        history: hist,
+        // a past month that was imported starts at its own invoice numbers and never moves the "next invoice number" for the live month
+        invoice_start: hm && hm.firstInvoice ? +hm.firstInvoice : undefined,
+        brokerage_pct: hm && hm.brokerageRate != null ? +hm.brokerageRate : undefined,
+        noSaveNext: !!(hm && hm.detail),
         toast: function (m) { C.toast(m); },
         download: function (n, b, t) { C.download(n, b, t); }
       };
@@ -1839,8 +1862,15 @@
       return { matched: !!(row && row.matched), ratesHidden: true, pending: !row, lineHaul: null, parts: null, base: null, percent: pct,
         pay: row && row.driver_pay != null && row.driver_pay !== '' ? +row.driver_pay : null, truck: null };
     }
+    // Imported Nordic history is never priced here: no lane match, no pay %, no wage (they are today's, not the ones of the day).
+    function historyPay(t, uid) {
+      var h = qtyOf(t && t.hours) || 0, w = qtyOf(t && t.wait_hours) || 0;
+      return { history: true, hourly: payType(uid) === 'hourly', matched: false, hours: h, waitHours: w, paidHours: r2(h + w), wage: null, pay: null, percent: null,
+        lineHaul: null, parts: null, base: null, truck: null };
+    }
     function payFor(t, uid) {
       uid = uid || (t && t.driver_id) || (me() && me().id);
+      if (isHistory(t)) return historyPay(t, uid);
       if (payType(uid) === 'hourly') return hourlyPayFor(t, uid);
       if (!ratesOn() && me() && uid === me().id) return hiddenRatePay(t, uid);
       var base = payBaseFor(t);
@@ -1905,6 +1935,7 @@
       return body;
     }
     function driverPayHtml(t) {
+      if (isHistory(t)) return '<p class="muted" id="lt-pay-history">Imported history. Pay is not worked out for past months loaded from the Nordic invoices.</p>';
       if (payType((t && t.driver_id) || (me() && me().id)) === 'hourly') return hourlyPayHtml(t);
       var info = payFor(t || {}, (t && t.driver_id) || (me() && me().id));
       var pct = info.percent;
@@ -1966,6 +1997,11 @@
       return S().save('driver_pay_settings', row);
     }
     function monthPay(uid, ym) {
+      var s = monthPay0(uid, ym);
+      s.allHistory = s.rows.length > 0 && s.rows.every(function (r) { return r.info && r.info.history; }); // a month of imported history only: no pay is worked out
+      return s;
+    }
+    function monthPay0(uid, ym) {
       ym = ym || month0();
       var list = all().filter(function (t) { return t.driver_id === uid && String(t.ticket_date).slice(0, 7) === ym; });
       var rows = list.map(function (t) { return { t: t, info: payFor(t, uid) }; });
@@ -2095,7 +2131,7 @@
         (rows.map(function (r) {
           var t = r.t, info = r.info;
           var lane = (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '';
-          var amt = s.type === 'hourly'
+          var amt = info.history ? '<div class="lt-pay-item-amt"><span class="muted lt-pay-hist">' + esc(qtyText(t)) + ' · imported history, pay not worked out</span></div>' : s.type === 'hourly'
             ? ('<div class="lt-pay-item-amt"><span>Hours ' + n2(info.hours) + ' h' + (info.waitHours ? ' + wait ' + n2(info.waitHours) + ' h' : '') + ' = ' + n2(info.paidHours) + ' h × ' + (info.wage == null ? 'wage not set' : money(info.wage) + '/h') + ' = <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></span></div>')
             : !s.rates
               ? ('<div class="lt-pay-item-amt"><span>' + n2(t.volume_m3) + ' m³' + (+t.hours ? ' · ' + n2(t.hours) + ' h' : '') + (info.pending ? ' · pay shows after sync' : (!info.matched ? ' · <span class="lt-pay-status">no rate</span>' : ' · My pay <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b>')) + '</span></div>')
@@ -2109,10 +2145,10 @@
       var totals = s.type === 'hourly'
         ? '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
           '<div><span>Hours</span><b>' + n2(s.hours) + '</b></div><div><span>Wait hours</span><b>' + n2(s.waitHours) + '</b></div><div><span>Paid hours</span><b>' + n2(s.paid) + '</b></div>' +
-          '<div><span>Hourly wage</span><b>' + (s.wage == null ? 'not set' : money(s.wage) + '/h') + '</b></div><div><span>Pay</span><b id="lt-pay-statement-pay">' + (s.wage == null ? '—' : money(s.pay)) + '</b></div></div>'
+          '<div><span>Hourly wage</span><b>' + (s.wage == null ? 'not set' : money(s.wage) + '/h') + '</b></div><div><span>Pay</span><b id="lt-pay-statement-pay">' + (s.wage == null || s.allHistory ? '—' : money(s.pay)) + '</b></div></div>'
         : !s.rates
         ? '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
-          '<div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b id="lt-pay-statement-pay">' + (s.percent == null ? '—' : money(s.pay)) + '</b></div></div>'
+          '<div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b id="lt-pay-statement-pay">' + (s.percent == null || s.allHistory ? '—' : money(s.pay)) + '</b></div></div>'
         : '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
         (s.cube ? '<div><span>Cube</span><b>' + money(s.cube) + '</b></div>' : '') +
         (s.hourly ? '<div><span>Hourly</span><b>' + money(s.hourly) + '</b></div>' : '') +
@@ -2151,6 +2187,118 @@
       return '<div class="card lt-mine" id="lt-mine"><div class="card-h"><b>' + icon('fileText') + ' My loads — ' + esc(monthLabel(month0())) + '</b><a href="#/loads">All my tickets →</a></div>' +
         '<div class="lt-mine-n"><span><b>' + s.n + '</b> tickets</span><span><b>' + n2(s.m3) + '</b> m³</span><span><b>' + n2(s.hours) + '</b> h</span><span><b>' + n2(s.wait) + '</b> wait h</span><span><b>' + s.chain + '</b> chain-ups</span></div>' +
         '<div class="actions"><a class="btn" href="#/load/new" id="lt-add-home">' + icon('plus') + ' Add load ticket</a></div></div>';
+    }
+    // ---------- Billing history (admin only): imported Nordic tickets + invoices, look back by month / driver / unit ----------
+    // Everything here is read-only. Money is what Anarchy SUBMITTED to Nordic (Nordic's approved copy is shown next to it on Invoices).
+    function monthPaymentRow(ym) { return (S().list('nordic_month_payments') || []).filter(function (r) { return !r.deleted && r.work_month === ym; })[0] || null; }
+    function payStatusText(p) {
+      if (!p) return 'No payment record';
+      if (p.payment_status === 'paid') return 'Paid' + (p.paid_date ? ' ' + p.paid_date : '');
+      return 'No payment stub found';
+    }
+    var HIST_QUIET = /^(LANE_UNKNOWN|PRODUCT_UNKNOWN|NO_FSC_ROW_ON_WORKBOOK|FSC_PCT_UNKNOWN|PAID_MONTH_LEVEL_STUB|NO_PAYMENT_STUB_FOR_MONTH)/;
+    function historyBillingHtml(t) {
+      var h = S().get('load_ticket_import', t.id), a = amounts(t), r = a.rates, priced = hasMainRate(r), pay = h ? monthPaymentRow(h.work_month) : null;
+      function row(l, v, id) { return v === '' || v == null ? '' : '<tr' + (id ? ' id="' + id + '"' : '') + '><th>' + esc(l) + '</th><td>' + v + '</td></tr>'; }
+      var notes = h && h.flags ? h.flags.split(';').filter(function (f) { return f && !HIST_QUIET.test(f); }).map(function (f) { return esc(f); }).join('<br>') : '';
+      var rateBits = [];
+      if (r && r.rate_m3 != null) rateBits.push(money(r.rate_m3) + '/m³');
+      if (r && r.rate_hour != null) rateBits.push(money(r.rate_hour) + '/h');
+      if (r && r.rate_wait != null) rateBits.push('wait ' + money(r.rate_wait) + '/h');
+      if (r && r.chainup_charge != null) rateBits.push('chain-up ' + money(r.chainup_charge));
+      return '<div class="card table-wrap lt-hist-billing" id="lt-hist-billing"><div class="card-h"><b>Nordic billing (as submitted)</b></div><table class="tbl lt-kv">' +
+        row('Invoice #', h && h.invoice_no ? esc(h.invoice_no) : '', 'lt-hist-invoice') + row('Workbook sheet', h ? esc(h.sheet_name || '') + ' · ' + esc(monthLabel(h.work_month)) : '') +
+        row('Rates on this ticket', priced || rateBits.length ? esc(rateBits.join(' · ')) : '<span class="muted">no rate</span>', 'lt-hist-rates') +
+        (a.vol ? row('Volume', money(a.vol)) : '') + (a.hr ? row('Hourly', money(a.hr)) : '') + (a.wait ? row('Wait', money(a.wait)) : '') + (a.chain ? row('Chain-ups', money(a.chain)) : '') +
+        a.charges.map(function (c) { return row(c.name, money(c.dollars)); }).join('') +
+        row('Ticket total', priced ? '<b id="lt-hist-total">' + money(a.total) + '</b>' : '<span class="muted" id="lt-hist-total">no rate</span>') +
+        row('Payment', esc(payStatusText(pay)) + (pay ? ' <span class="muted">(Nordic pays one EFT for the whole month)</span>' : '')) +
+        row('Import notes', notes) + row('Source', h ? esc(h.import_ref || '') : '') + '</table></div>';
+    }
+    // the month of the Nordic invoice the ticket was billed on (a ticket can carry a date outside it, e.g. a typo on the workbook); falls back to the ticket date
+    function workMonth(t) { var h = S().get('load_ticket_import', t.id); return (h && h.work_month) || String(t.ticket_date).slice(0, 7); }
+    // ---------- Nordic history inside the existing Loads screens (admin only, read-only; fleet_39) ----------
+    // Imported Jan–Oct tickets are ordinary rows in the Loads list (month picker, unit / status filter, search, By month / unit). What the
+    // list cannot show — the Nordic invoices of that month, FSC as typed, paid status — comes from the admin-only tables, as a card on the
+    // Loads page and as extra figures in the Billing report. Drivers never get these tables.
+    var SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function nInv(v) { return v == null || v === '' ? null : +v; }
+    function sumN(list, k) { var any = false, n = 0; list.forEach(function (r) { var v = nInv(r[k]); if (v != null) { any = true; n += v; } }); return any ? r2(n) : null; }
+    function invoiceRows(ym) {
+      return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym; })
+        .sort(function (a, b) { return (+a.invoice_no || 0) - (+b.invoice_no || 0); });
+    }
+    function importRows(ym) { return (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted && r.work_month === ym; }); }
+    function invoiceRange(rows) {
+      var nos = rows.map(function (r) { return +r.invoice_no; }).filter(function (n) { return n > 0; }).sort(function (a, b) { return a - b; });
+      if (!nos.length) return '';
+      var out = [], a = nos[0], b = a;
+      for (var i = 1; i <= nos.length; i++) { if (nos[i] === b + 1) { b = nos[i]; continue; } out.push(a === b ? String(a) : a + '–' + b); a = b = nos[i]; }
+      return out.join(', ');
+    }
+    // tickets dated in this month but billed on another month's Nordic invoice (a date typo on the workbook), and the reverse
+    function strayTickets(ym) {
+      return all().filter(function (t) { return isHistory(t) && String(t.ticket_date).slice(0, 7) === ym && workMonth(t) !== ym; });
+    }
+    function historyMonthCard(ym) {
+      if (!admin() || !ym || ym === 'all') return '';
+      var invs = invoiceRows(ym), imps = importRows(ym);
+      if (!invs.length && !imps.length) return '';
+      var pay = monthPaymentRow(ym), stray = strayTickets(ym);
+      var billedHere = all().filter(function (t) { return isHistory(t) && workMonth(t) === ym && String(t.ticket_date).slice(0, 7) !== ym; });
+      var due = sumN(invs, 'total_due_submitted'), appr = sumN(invs, 'nordic_approved_total'), subj = sumN(invs, 'subject_to_brokerage');
+      var fscN = 0, fscSum = 0; imps.forEach(function (r) { if (r.fsc_amount != null && r.fsc_amount !== '') { fscN++; fscSum += +r.fsc_amount; } });
+      var bits = [];
+      if (invs.length) bits.push('Invoice' + (invs.filter(function (r) { return +r.invoice_no > 0; }).length === 1 ? '' : 's') + ' <b>' + esc(invoiceRange(invs)) + '</b>');
+      bits.push('Total due as submitted <b>' + (due == null ? 'not on file' : money(due)) + '</b>');
+      if (appr != null) bits.push('Nordic approved <b>' + money(appr) + '</b>');
+      bits.push('<span id="lt-nh-pay">' + esc(payStatusText(pay)) + '</span>' + (pay && pay.payment_status === 'paid' ? ' <span class="muted">(Nordic pays one EFT for the whole month)</span>' : ''));
+      if (fscN) bits.push('FSC as typed by Anarchy <b>' + money(fscSum) + '</b> on ' + fscN + ' ticket' + (fscN === 1 ? '' : 's') + ' <span class="muted">(Nordic sets the final %)</span>');
+      var notes = [];
+      if (!imps.length) notes.push('<b>No ticket detail for ' + esc(monthLabel(ym)) + '.</b> The ' + esc(monthLabel(ym)) + ' invoice workbook was not available, so only the invoice-level figures from Nordic are shown' + (invs.length ? '' : '') + '.');
+      if (stray.length) notes.push(stray.length + ' ticket' + (stray.length === 1 ? '' : 's') + ' dated in ' + esc(monthLabel(ym)) + ' ' + (stray.length === 1 ? 'was' : 'were') + ' billed on the ' + esc(monthLabel(workMonth(stray[0]))) + ' invoice (' + stray.map(function (t) { return esc(t.ticket_number || t.ticket_date); }).join(', ') + ').');
+      if (billedHere.length) notes.push(billedHere.length + ' ticket' + (billedHere.length === 1 ? ' is' : 's are') + ' billed on this month\'s invoice but dated in another month (' + billedHere.map(function (t) { return esc(t.ticket_number || '') + ' ' + esc(t.ticket_date); }).join(', ') + ').');
+      if (pay && pay.note) notes.push(esc(pay.note));
+      var rows = invs.map(function (r) {
+        return '<tr data-inv="' + esc(r.invoice_no) + '"><td><b>' + esc(r.invoice_no) + '</b></td><td>' + esc(r.unit_label || r.sheet_name || '') + '</td><td class="num hide-sm">' + (r.tickets == null ? '' : r.tickets) + '</td>' +
+          '<td class="num hide-sm">' + (r.subject_to_brokerage == null ? '—' : money(r.subject_to_brokerage)) + '</td><td class="num">' + (r.total_due_submitted == null ? '—' : money(r.total_due_submitted)) + '</td><td class="num hide-sm">' + (r.nordic_approved_total == null ? '—' : money(r.nordic_approved_total)) + '</td></tr>';
+      }).join('');
+      return '<div class="card table-wrap lt-nordic-hist" id="lt-nordic-history" data-month="' + esc(ym) + '"><div class="card-h"><b>Nordic invoices · ' + esc(monthLabel(ym)) + '</b> <span class="muted">imported, as Anarchy submitted them</span></div>' +
+        '<p class="lt-nh-line">' + bits.join(' · ') + '</p>' + notes.map(function (n) { return '<p class="muted lt-nh-note">' + n + '</p>'; }).join('') +
+        (rows ? '<table class="tbl"><thead><tr><th>Invoice #</th><th>Truck</th><th class="num hide-sm">Tickets</th><th class="num hide-sm">Subject to brokerage</th><th class="num">Total due</th><th class="num hide-sm">Nordic approved</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') + '</div>';
+    }
+    // everything the Billing report needs for past months (null when nothing was imported, then the report is exactly as before)
+    function historyForReport() {
+      if (!admin()) return null;
+      var invs = (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted; });
+      if (!invs.length) return null;
+      var set = {}; invs.forEach(function (r) { set[r.work_month] = 1; });
+      var months = Object.keys(set).sort();
+      var imps = (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted; });
+      var cust = {}, custMonths = {};
+      imps.forEach(function (r) {
+        var t = S().get('load_tickets', r.id); if (!t || t.deleted) return;
+        var c = sheetCustomer(t) || (window.FleetNordic && FleetNordic.nordicCustomer ? FleetNordic.nordicCustomer(t.customer) : t.customer) || '(no customer)';
+        custMonths[r.work_month] = 1; cust[c] = cust[c] || {}; cust[c][r.work_month] = (cust[c][r.work_month] || 0) + (+r.line_amount || 0);
+      });
+      var out = months.map(function (m) {
+        var rows = invoiceRows(m), ims = importRows(m), fscN = 0, fscSum = 0;
+        ims.forEach(function (r) { if (r.fsc_amount != null && r.fsc_amount !== '') { fscN++; fscSum += +r.fsc_amount; } });
+        var pay = monthPaymentRow(m), sub = sumN(rows, 'subject_to_brokerage'), br = sumN(rows, 'brokerage_amount');
+        var invNo = {}; rows.forEach(function (r) { if (r.unit_id && +r.invoice_no > 0) invNo[nordicTab(C.unitNo(r.unit_id))] = r.invoice_no; });
+        return { month: m, label: SHORT_MONTHS[+m.slice(5, 7) - 1], invoices: rows.length, invRange: invoiceRange(rows), invByUnit: invNo, firstInvoice: (rows.filter(function (r) { return +r.invoice_no > 0; })[0] || {}).invoice_no || null,
+          invDate: (rows.filter(function (r) { return r.invoice_date; })[0] || {}).invoice_date || null,
+          brokerageRate: (rows.filter(function (r) { return r.brokerage_rate != null; })[0] || {}).brokerage_rate,
+          lines: sumN(rows, 'gross_lines'), wait: sumN(rows, 'wait_amount'), chain: sumN(rows, 'chain_ups'), subject: sub, brokerage: br, gst: sumN(rows, 'gst'),
+          due: sumN(rows, 'total_due_submitted'), approved: sumN(rows, 'nordic_approved_total'), tickets: ims.length, detail: ims.length > 0, fscN: fscN, fscAmount: fscN ? r2(fscSum) : null,
+          pay: pay ? { status: pay.payment_status, paidDate: pay.paid_date, eft: nInv(pay.eft_amount), monthEnd: nInv(pay.month_end_invoice_total), note: pay.note || '', check: pay.check_note || '' } : null,
+          payText: payStatusText(pay) };
+      });
+      var custList = Object.keys(cust).map(function (c) {
+        var vals = months.filter(function (m) { return custMonths[m]; }).map(function (m) { return r2(cust[c][m] || 0); });
+        return { customer: c, vals: vals, total: r2(vals.reduce(function (a, b) { return a + b; }, 0)) };
+      }).sort(function (a, b) { return b.total - a.total; });
+      return { months: out, detailMonths: months.filter(function (m) { return custMonths[m]; }), customers: custList };
     }
     function route(p, q) {
       var m;

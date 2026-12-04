@@ -659,3 +659,7 @@ a.rp-item:hover{border-color:var(--primary);box-shadow:var(--shadow-h)}
 /* tile click-through: the "why you are here" line and the deficient rows it points at */
 .tile-why{margin:.2rem 0 .9rem}.tile-why a{font-weight:600}
 tr.tile-hot td{background:#fef3f2}tr.tile-hot.r-window1 td,tr.tile-hot.r-window2 td{background:#fffbeb}
+
+/* Billed tile: a big amount such as $214,486.80 must fit the tile on a phone and on desktop */
+#lt-amount b{font-size:clamp(1.3rem,1.15rem + 1.3vw,1.7rem);white-space:nowrap;letter-spacing:-.03em}
+@media (max-width:600px){#lt-amount b{font-size:1.45rem}}

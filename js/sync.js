@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay and worker_names are pull-only
+  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -115,7 +115,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 15; // driver_pay_access (per-employee Can see rates + Pay type); v47 added worker_names
+  var IDB_VERSION = 16; // load_ticket_import, nordic_invoices, nordic_month_payments (admin-only Nordic history, fleet_39); v49 added driver_pay_access (per-employee Can see rates + Pay type); v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }

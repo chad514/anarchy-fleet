@@ -1,0 +1,8 @@
+ticket_no,date,driver,unit,customer,lane_from,lane_to,product,volume_m3,hours,wait_hours,rate,rate_unit,chain_up,line_amount,fsc_base,fsc_pct,fsc_amount,invoice_no,work_month,billing_status,paid_date,source_file,flags,sheet_name,rate_m3,rate_hour,wait_rate,wait_amount,chain_up_count,fsc_pct_ref_not_applied
+900001,2026-01-04,Kyle,C850,Kelt,,,,,4.5,,215,hour,,967.5,,,,11,2026-01,paid,2026-03-15,2026-01 Sample.xlsx | sheet C850 | rows 01,LANE_UNKNOWN;PRODUCT_UNKNOWN,C850,,215,,,,
+900002,2026-01-05,Kyle,C850,Kelt,,,,28.0,,1.0,24,m3,,672.0,822,6.6,54.25,11,2026-01,paid,2026-03-15,2026-01 Sample.xlsx | sheet C850 | rows 02,LANE_UNKNOWN;PRODUCT_UNKNOWN,C850,24,,150,150,,
+900003,2026-01-06,Brandon,C851,Whitecap,,,,30.0,1.0,,,m3+hour,100,935.0,,,,12,2026-01,paid,2026-03-15,2026-01 Sample.xlsx | sheet C851 Tri | rows 03,LANE_UNKNOWN;PRODUCT_UNKNOWN,C851 Tri,24,215,,,1,
+900004,2026-01-07,Derek,C851,Arc,,,,20.0,,,20,m3,,400.0,,,,12,2026-01,paid,2026-03-15,2026-01 Sample.xlsx | sheet C851 Tri | rows 04,LANE_UNKNOWN;PRODUCT_UNKNOWN,C851 Tri,20,,,,,
+900005,2026-01-08,Braden F,,Kelt,,,,,2.0,,200,hour,,400.0,,,,13,2026-01,paid,2026-03-15,2026-01 Sample.xlsx | sheet Sample Trailer Loads | rows 05,LANE_UNKNOWN;PRODUCT_UNKNOWN,Sample Trailer Loads,,200,,,,
+900006,2026-03-02,Kyle,C850,Kelt,,,,,,3.0,,,,,,,,21,2026-03,no_stub_found,,2026-03 Sample.xlsx | sheet C850 | rows 06,LANE_UNKNOWN;PRODUCT_UNKNOWN;ORPHAN_ROW_NO_MATCHING_TICKET_LINE,C850,,,150,450,,
+900007,2026-03-03,Brandon,C850,Kelt,,,,25.0,,,24,m3,,600.0,,,,21,2026-03,no_stub_found,,2026-03 Sample.xlsx | sheet C850 | rows 07,LANE_UNKNOWN;PRODUCT_UNKNOWN,C850,24,,,,,
