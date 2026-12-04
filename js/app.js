@@ -676,11 +676,11 @@
     var pend = users.filter(function (u) { return !u.active; });
     layout('Users', '<h1>Users</h1>' + (!online() ? '<div class="flash warn">You are offline. Adding or changing users needs service.</div>' : '') +
       (pend.length ? '<h2>Waiting for approval</h2><div class="card table-wrap"><table><tbody>' + pend.map(function (u) { return '<tr><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td><button class="sm" data-act="approve" data-id="' + u.id + '">Approve</button> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>'; }).join('') + '</tbody></table></div>' : '') +
-      '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Pay %</th><th>Status</th><th></th></tr></thead><tbody>' +
+      '<div class="card table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Units</th><th>Pay</th><th>Rates</th><th>Status</th><th></th></tr></thead><tbody>' +
       users.slice().sort(function (a, b) { return (b.active - a.active) || String(a.name).localeCompare(String(b.name)); }).map(function (u) {
-        var pct = LT && LT.payPercent ? LT.payPercent(u.id) : null;
-        var pctLbl = pct == null ? '—' : (Math.round(+pct * 100) / 100) + '%';
-        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + esc(pctLbl) + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/driver-pay/' + u.id + '">Pay statement</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
+        var pctLbl = LT && LT.payLabel ? LT.payLabel(u.id) : '—';
+        var ratesLbl = LT && LT.ratesOnFor && !LT.ratesOnFor(u.id) ? '<b>Off</b>' : 'On';
+        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + esc(pctLbl) + '</td><td>' + ratesLbl + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/driver-pay/' + u.id + '">Pay statement</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
       field('Email (optional)', 'email', '', { type: 'email', extra: 'autocapitalize="none"', hint: 'You can leave this blank and add their email later under Edit, then Send sign-in email.' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
@@ -751,7 +751,13 @@
     layout('Edit user', '<h1>Edit user — ' + esc(u.name || u.email || 'employee') + '</h1><form data-form="user-edit" data-id="' + u.id + '" class="card"><div class="grid">' + field('Full name', 'name', u.name, { required: true }) +
       field('Email', 'email', u.email || '', { type: 'email', extra: 'autocapitalize="none"', hint: u.email ? '' : 'Add their email, Save, then use Send sign-in email below to create their login.' }) +
       select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], u.role) + select('Status', 'active', [['1', 'Active'], ['0', 'Disabled (cannot see data)']], u.active ? '1' : '0') +
-      field('Driver pay %', 'pay_percent', (LT && LT.payPercent && LT.payPercent(u.id) != null ? LT.payPercent(u.id) : ''), { type: 'number', extra: 'min="0" max="100" step="0.01" inputmode="decimal" id="user-pay-percent"', hint: 'Share of cube + hourly + wait + chain-ups (when those are on the ticket). The driver can also change this whenever.' }) +
+      '</div><h2 style="margin:1rem 0 .3rem">Pay and rates</h2><div class="grid" id="user-pay-box">' +
+      select('Pay type', 'pay_type', [['percent', '% contract (share of the load)'], ['hourly', 'Hourly (hours × wage)']], LT && LT.payType ? LT.payType(u.id) : 'percent') +
+      '<div data-pay-for="percent"' + (LT && LT.payType && LT.payType(u.id) === 'hourly' ? ' style="display:none"' : '') + '>' +
+      field('Driver pay %', 'pay_percent', (LT && LT.payPercent && LT.payPercent(u.id) != null ? LT.payPercent(u.id) : ''), { type: 'number', extra: 'min="0" max="100" step="0.01" inputmode="decimal" id="user-pay-percent"', hint: 'Share of cube + hourly + wait + chain-ups (when those are on the ticket). The driver can also change this whenever.' }) + '</div>' +
+      '<div data-pay-for="hourly"' + (LT && LT.payType && LT.payType(u.id) === 'hourly' ? '' : ' style="display:none"') + '>' +
+      field('Hourly wage ($ per hour)', 'hourly_wage', (LT && LT.hourlyWage && LT.hourlyWage(u.id) != null ? LT.hourlyWage(u.id) : ''), { type: 'number', extra: 'min="0" max="1000" step="0.01" inputmode="decimal" id="user-hourly-wage"', hint: 'Pay = this wage × the hours and wait hours on their tickets.' }) + '</div>' +
+      '<label class="switch" id="user-rates-switch"><input type="checkbox" name="can_see_rates" value="1" id="user-can-see-rates"' + (LT && LT.ratesOnFor && !LT.ratesOnFor(u.id) ? '' : ' checked') + '><span>Can see rates<small>On: lane rates and the pay breakdown show on their phone. Off: the server sends them no rates and their phone shows no rates or load totals. Their own pay still shows.</small></span></label>' +
       '</div><div class="actions"><button id="user-save">Save</button><a class="btn sec" href="#/users">Back</a> <a class="btn sec" href="#/driver-pay/' + u.id + '">Pay statement</a></div></form>' +
       inviteLinkBox() +
       '<div class="card" id="user-login-box"><h2 style="margin-top:0">Create login / Send sign-in email</h2>' +
@@ -949,10 +955,7 @@
     // last post-trip sub-line can get messy; simplify if needed after tests
     var pay = LT && LT.payOverviewTiles ? LT.payOverviewTiles(user.id) : null;
     var payBlock = pay ? ('<h2 class="dash-h">This month</h2><div class="dash-grid" id="lt-pay-month">' + pay.tiles.map(dashTile).join('') + '</div>' +
-      '<div class="card lt-pay-overview" id="lt-pay-overview">' + (LT.payPie ? LT.payPie(pay.sum.pay, pay.sum.truck) : '') +
-      (LT.payMonthBreakdown ? LT.payMonthBreakdown(pay.sum) : '') +
-      '<p class="muted">Example data — your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' +
-      (LT.payPctEditor ? LT.payPctEditor(user.id) : '') + '</div>') : '';
+      '<div class="card lt-pay-overview" id="lt-pay-overview">' + LT.payHomeCardHtml(pay.sum, user.id) + '</div>') : '';
     layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' +
       dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +
       payBlock +
@@ -1645,8 +1648,9 @@
       if (!r.data || !r.data.length) { flash('err', 'Not saved (no permission?).'); return render(); }
       return S.saveLocal('profiles', r.data[0]).then(function () {
         var pct = String(d.pay_percent == null ? '' : d.pay_percent).trim();
-        var next = pct === '' ? Promise.resolve() : (LT && LT.savePayPercent ? LT.savePayPercent(id, pct) : Promise.resolve());
-        return next.then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); });
+        var next = pct === '' || d.pay_type === 'hourly' ? Promise.resolve() : (LT && LT.savePayPercent ? LT.savePayPercent(id, pct) : Promise.resolve());
+        next = next.then(function () { return LT && LT.savePayAccess ? LT.savePayAccess(id, { pay_type: d.pay_type, hourly_wage: String(d.hourly_wage == null ? '' : d.hourly_wage).trim(), can_see_rates: !!d.can_see_rates }) : null; });
+        return next.then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); }, function (e) { flash('err', errText(e)); render(); });
       });
     });
   };
@@ -1987,6 +1991,13 @@
       ['Result', function (i) { return i.result; }], ['Defects', function (i) { return (i.items || []).filter(function (it) { return it.status === 'minor' || it.status === 'major'; }).map(function (it) { return it.label + ' (' + it.status + (it.note ? ': ' + it.note : '') + ')'; }).join('; '); }],
       ['Open defects', function (i) { return defs.filter(function (d) { return d.inspection_id === i.id && d.status === 'open'; }).length; }], ['Repair note', function (i) { return i.repair_note; }], ['Inspection ID', function (i) { return i.id; }]]), 'text/csv;charset=utf-8');
   };
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t && t.name === 'pay_type' && t.closest && t.closest('#user-pay-box')) {
+      toArr(document.querySelectorAll('#user-pay-box [data-pay-for]')).forEach(function (el) { el.style.display = el.getAttribute('data-pay-for') === t.value ? '' : 'none'; });
+      return;
+    }
+  });
   document.addEventListener('change', function (e) {
     var t = e.target, f = ptForm(); if (!f || !f.contains(t)) return;
     if (t.name && t.name.indexOf('st_') === 0) { f.elements['cf_' + t.name.slice(3)].checked = true; ptProgress(); }

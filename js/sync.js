@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_line_haul_lanes', 'driver_customer_pay_rates'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates and worker_names are pull-only
+  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay and worker_names are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -27,8 +27,10 @@
     lane_location_hints: ['id', 'customer', 'from_location', 'to_location', 'deleted', 'created_at', 'updated_at'],
     load_ticket_rates: ['id', 'source', 'basis', 'rate_m3', 'rate_hour', 'rate_wait', 'chainup_charge', 'fsc_type', 'fsc_value', 'fsc_effective', 'other_charges', 'lane_id', 'lane_from', 'lane_to', 'axles', 'created_by', 'deleted', 'created_at', 'updated_at'],
     driver_pay_settings: ['id', 'driver_id', 'pay_percent', 'updated_by', 'deleted', 'created_at', 'updated_at'],
+    driver_pay_access: ['id', 'driver_id', 'can_see_rates', 'pay_type', 'hourly_wage', 'updated_by', 'deleted', 'created_at', 'updated_at'], // admin writes; the employee only reads their own row
     driver_line_haul_lanes: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'rate_hour', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'deleted', 'created_at', 'updated_at'],
+    driver_ticket_pay: ['id', 'driver_id', 'ticket_date', 'driver_pay', 'pay_percent', 'matched', 'deleted', 'created_at', 'updated_at'], // own pay per ticket, only while Can see rates is off
     worker_names: ['id', 'full_name', 'active', 'deleted', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
@@ -72,6 +74,7 @@
     customer_axle_rates: { basis: 'both', confidence: 'known' },
     load_ticket_rates: { basis: 'both', source: 'approved', fsc_type: 'none', other_charges: [] },
     driver_pay_settings: { pay_percent: 0, deleted: false },
+    driver_pay_access: { can_see_rates: true, pay_type: 'percent', deleted: false },
     settings: { binder_defaults: {}, axle_options: [6, 7, 8] },
     worker_records: { licence_province: 'AB', air_brake: false },
     tickets: { photo_paths: [], file_paths: [], verified: false },
@@ -93,7 +96,7 @@
   // (fleet_35 row level security); this keeps the phone honest even if a policy is ever loosened, and clears
   // other people's full profile rows (email, role) an older version left on the device. Admins pull everything.
   // Inspections, driver_equipment and meetings are shared (Chad, pt131u) and are not listed here.
-  var OWN_COLUMN = { profiles: 'id', load_tickets: 'driver_id', driver_pay_settings: 'driver_id',
+  var OWN_COLUMN = { profiles: 'id', load_tickets: 'driver_id', driver_pay_settings: 'driver_id', driver_pay_access: 'driver_id', driver_ticket_pay: 'driver_id',
     tickets: 'worker_id', worker_records: 'worker_id', training_records: 'worker_id', wallet_cards: 'worker_id', acknowledgements: 'worker_id',
     course_attempts: 'worker_id', hazard_assessments: 'worker_id', incidents: 'reported_by', corrective_actions: 'owner_id' };
   var OWN_SCOPE_KEY = 'scope:own-data-2';
@@ -112,7 +115,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 14; // v47: worker_names (id + full name only; no email or role)
+  var IDB_VERSION = 15; // driver_pay_access (per-employee Can see rates + Pay type); v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }
@@ -530,7 +533,9 @@
         // Profiles and worker_names are few, and a hard-deleted user never appears in an incremental
         // cursor, so a stale local "ghost" would otherwise stay on the device until
         // someone taps Re-download everything. Reconcile both on every pull.
-        var fullThis = !!full || table === 'profiles' || table === 'worker_names';
+        // The two driver rate views and driver_ticket_pay are small too, and change the moment the office turns
+        // "Can see rates" on or off for someone: a full pull lets the phone drop the rates (or pay rows) it already holds.
+        var fullThis = !!full || table === 'profiles' || table === 'worker_names' || table === 'driver_line_haul_lanes' || table === 'driver_customer_pay_rates' || table === 'driver_ticket_pay';
         var cur = fullThis ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
         var seen = fullThis ? {} : null;
         var page = function (off) {

@@ -35,6 +35,15 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
     ok(m.sw <= m.iw && !m.clipped && m.toggle === 'none', 'phone header fits and shows the full company name on ' + h + ' (' + m.sw + '/' + m.iw + ')');
   }
   ok(await p.evaluate(() => !!document.querySelector('nav#nav #nav-view-as-employee')), 'the Admin / Employee switch is still in the menu on phones');
+  await p.click('[data-act=menu]');
+  await p.waitForSelector('nav#nav.open .view-as');
+  ok(await p.evaluate(() => {
+    const box = document.querySelector('nav#nav .view-as');
+    if (!box) return false;
+    const h = box.getBoundingClientRect().height;
+    return h > 40 && h < 120;
+  }), 'the View as box in the phone menu is only as tall as the label and buttons');
+  await p.click('[data-act=menu]'); // close the drawer
   const wide = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const dp = await wide.newPage();
   await go(dp, '', 'form[data-form=login]'); await dp.fill('form[data-form=login] [name=email]', 'chad@tidy.test'); await dp.fill('form[data-form=login] [name=password]', 'OwnerPass1!'); await dp.click('form[data-form=login] button');
   await dp.waitForSelector('.topbar #view-as-employee');

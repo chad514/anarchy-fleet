@@ -3,7 +3,7 @@
    product, volume (m³), hours, wait hours, chain-ups, notes and a photo of the paper ticket (read on the device by js/ocr.js to pre-fill the form; never saves by itself).
    Drivers see and enter only their own tickets; admins see every unit and driver with monthly totals.
    Admin only: customer rates (per m³, hourly, wait, chain-up, fuel surcharge, other charges), dollar amounts, rates locked onto a ticket when it is approved.
-   Drivers never receive rates or dollars (admin-only tables). Export to Excel (.xlsx) with SheetJS, bundled in js/vendor so it works offline. Plugs into app.js like binder.js. */
+   Drivers receive company rates and dollar amounts only while the office leaves "Can see rates" on for them (Users → Edit); the database empties the driver rate views when it is off, but the driver's own pay still shows. Pay type is % contract (today) or Hourly (hours × wage). Export to Excel (.xlsx) with SheetJS, bundled in js/vendor so it works offline. Plugs into app.js like binder.js. */
 (function () {
   'use strict';
   window.FleetTickets = function (C) {
@@ -168,6 +168,7 @@
     function laneRows() {
       var raw = S().list('lane_rates') || [];
       if (raw.length) return raw;
+      if (!ratesOn()) return [];
       return S().list('driver_line_haul_lanes') || [];
     }
     function lanesFor(customer) {
@@ -1019,7 +1020,7 @@
         '<li><b>Fuel surcharge</b> is % of line-haul (volume $ + hourly $), or a $ per hour or $ per m³, with its own effective date so you can update it when fuel changes. It is added to the ticket total.</li>' +
         '<li><b>Other charges</b> (disposal, pad, etc.) can auto-apply from the customer card, or be added by hand on one ticket. Units: flat, per ticket, per m³, or per hour.</li>' +
         '<li>A ticket cannot be approved until a main charge rate is set. When you approve a ticket its rates, FSC and other charges are locked onto it, so later rate changes only affect tickets not yet approved.</li>' +
-        '<li>Drivers never see rates or dollar amounts.</li></ul></div>');
+        '<li>Whether an employee can see rates is a switch per person (<b>Users → Edit → Can see rates</b>). It is on by default, so a driver sees the lane rates and their pay breakdown on their phone until you turn it off; when it is off the database sends them no rates at all and their phone drops the ones it had. An <b>Hourly</b> employee is paid hours × their hourly wage, not a % of these rates.</li></ul></div>');
     }
     function pageRateForm(q, id) {
       if (!admin()) return C.go('#/loads');
@@ -1745,9 +1746,42 @@
       var row = paySetting(uid);
       return row && row.pay_percent != null && row.pay_percent !== '' ? +row.pay_percent : null;
     }
+    // ---- pay type + "can see rates" (set by the office on Users → Edit; the employee can only read their own row) ----
+    // No row = today's behaviour: rates visible, % contract.
+    function accessRow(uid, any) {
+      uid = uid || (me() && me().id);
+      var all = (S().data && S().data.driver_pay_access) || {};
+      return Object.keys(all).map(function (k) { return all[k]; }).filter(function (r) { return r && r.driver_id === uid && (any || !r.deleted); })[0] || null;
+    }
+    function payType(uid) { var a = accessRow(uid); return a && a.pay_type === 'hourly' ? 'hourly' : 'percent'; }
+    function hourlyWage(uid) { var a = accessRow(uid); return a && a.hourly_wage != null && a.hourly_wage !== '' ? +a.hourly_wage : null; }
+    function ratesOn() {
+      if (C.isAdmin && C.isAdmin()) return true;
+      var a = accessRow(me() && me().id);
+      return !a || a.can_see_rates !== false;
+    }
+    function ratesOnFor(uid) { var a = accessRow(uid); return !a || a.can_see_rates !== false; }
+    function payLabel(uid) {
+      if (payType(uid) === 'hourly') { var w = hourlyWage(uid); return w == null ? 'Hourly (no wage)' : money(w) + '/h'; }
+      var p = payPercent(uid); return p == null ? '—' : r2(p) + '%';
+    }
+    function payTypeName(uid) { return payType(uid) === 'hourly' ? 'Hourly' : '% contract'; }
+    function savePayAccess(uid, o) {
+      if (!(C.isAdmin && C.isAdmin())) return Promise.reject(new Error('Only the office can change pay type or rates access.'));
+      var type = o.pay_type === 'hourly' ? 'hourly' : 'percent';
+      var wage = o.hourly_wage === '' || o.hourly_wage == null ? null : +o.hourly_wage;
+      if (wage != null && (isNaN(wage) || wage < 0 || wage > 1000)) return Promise.reject(new Error('Enter an hourly wage between $0 and $1,000.'));
+      if (type === 'hourly' && wage == null) return Promise.reject(new Error('Enter the hourly wage ($ per hour) for an hourly employee.'));
+      var on = !!o.can_see_rates, row = accessRow(uid, true);
+      if (!row && on && type === 'percent' && wage == null) return Promise.resolve(null); // all defaults: no row needed
+      row = Object.assign({}, row || { id: window.FleetSync.uuid(), driver_id: uid });
+      row.can_see_rates = on; row.pay_type = type; row.hourly_wage = wage == null ? null : r2(wage); row.updated_by = me().id; row.deleted = false;
+      return S().save('driver_pay_access', row);
+    }
     function payCardRows() {
       var raw = S().list('customer_rates') || [];
       if (raw.length) return raw;
+      if (!ratesOn()) return [];
       return S().list('driver_customer_pay_rates') || [];
     }
     function payCard(customer) {
@@ -1791,9 +1825,26 @@
       var base = r2((parts.cube.amount || 0) + (parts.hourly ? parts.hourly.amount : 0) + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
       return { lineHaul: lh, parts: parts, base: base, lane: lane, card: card };
     }
+    // Hourly employees: paid hours (hours + wait hours on the ticket, wait is not inside hours) × the wage the office set. No company rates are used.
+    function hourlyPayFor(t, uid) {
+      var wage = hourlyWage(uid), h = qtyOf(t && t.hours) || 0, w = qtyOf(t && t.wait_hours) || 0, hrs = r2(h + w);
+      return { hourly: true, matched: false, hours: h, waitHours: w, paidHours: hrs, wage: wage, pay: wage == null ? null : r2(hrs * wage),
+        lineHaul: null, parts: null, base: null, percent: null, truck: null };
+    }
+    // Rates off (set by the office): the phone holds no lane rates, so a % contract driver's own pay per ticket
+    // comes from the server (view driver_ticket_pay, own rows). Rates and load totals stay hidden; pay is shown.
+    function hiddenRatePay(t, uid) {
+      var row = t && t.id ? (S().list('driver_ticket_pay') || []).filter(function (r) { return r && r.id === t.id; })[0] : null;
+      var pct = row && row.pay_percent != null && row.pay_percent !== '' ? +row.pay_percent : payPercent(uid);
+      return { matched: !!(row && row.matched), ratesHidden: true, pending: !row, lineHaul: null, parts: null, base: null, percent: pct,
+        pay: row && row.driver_pay != null && row.driver_pay !== '' ? +row.driver_pay : null, truck: null };
+    }
     function payFor(t, uid) {
+      uid = uid || (t && t.driver_id) || (me() && me().id);
+      if (payType(uid) === 'hourly') return hourlyPayFor(t, uid);
+      if (!ratesOn() && me() && uid === me().id) return hiddenRatePay(t, uid);
       var base = payBaseFor(t);
-      var pct = payPercent(uid || (t && t.driver_id));
+      var pct = payPercent(uid);
       if (!base) return { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
       var pay = pct == null ? null : r2(base.base * pct / 100);
       return { matched: true, lineHaul: base.lineHaul, parts: base.parts, base: base.base, percent: pct, pay: pay, truck: pay == null ? null : r2(base.base - pay) };
@@ -1806,15 +1857,16 @@
           : (n2(qty) + ' m³ × ' + money(rate) + '/m³ = ' + money(amount)));
       return '<div' + (id ? ' id="' + id + '"' : '') + '><span>' + esc(label) + '</span><b>' + right + '</b></div>';
     }
-    function payBreakdownHtml(info, ids) {
-      ids = ids || {};
+    function payBreakdownHtml(info, ids, opts) {
+      ids = ids || {}; opts = opts || {};
       if (!info || !info.matched) return '';
       var p = info.parts, rows = '';
       if (p.cube) rows += payPartLine('Cube', p.cube.qty, 'm³', p.cube.rate, p.cube.amount, ids.cube);
       if (p.hourly) rows += payPartLine('Hourly', p.hourly.qty, 'h', p.hourly.rate, p.hourly.amount, ids.hourly);
       if (p.wait) rows += payPartLine('Wait', p.wait.qty, 'h', p.wait.rate, p.wait.amount, ids.wait);
       if (p.chain) rows += payPartLine('Chain-ups', p.chain.qty, 'chain', p.chain.rate, p.chain.amount, ids.chain);
-      rows += '<div class="lt-pay-total"' + (ids.total ? ' id="' + ids.total + '"' : '') + '><span>Total</span><b>' + money(info.base) + '</b></div>';
+      rows += '<div class="lt-pay-total"' + (ids.total ? ' id="' + ids.total + '"' : '') + '><span>' + (opts.noPay ? 'Load value' : 'Total') + '</span><b>' + money(info.base) + '</b></div>';
+      if (opts.noPay) return '<div class="lt-pay-rows">' + rows + '</div>';
       var pctLbl = info.percent == null ? 'not set' : (r2(info.percent) + '%');
       rows += '<div' + (ids.pay ? ' id="' + ids.pay + '"' : '') + '><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div>';
       if (info.truck != null) rows += '<div><span>Truck share</span><b>' + money(info.truck) + '</b></div>';
@@ -1836,12 +1888,34 @@
       var el = function (n) { return f.elements[n] ? f.elements[n].value : ''; };
       return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), hours: el('hours'), wait_hours: el('wait_hours'), chain_ups: el('chain_ups'), driver_id: el('driver_id') || (me() && me().id) };
     }
+    function hourlyRowsHtml(h, ids) {
+      ids = ids || {};
+      function row(label, val, id, cls) { return '<div' + (cls ? ' class="' + cls + '"' : '') + (id ? ' id="' + id + '"' : '') + '><span>' + esc(label) + '</span><b>' + val + '</b></div>'; }
+      return '<div class="lt-pay-rows">' +
+        row('Hours', n2(h.hours) + ' h', ids.hours) + (h.waitHours ? row('Wait hours', n2(h.waitHours) + ' h', ids.wait) : '') +
+        row('Paid hours', n2(h.paidHours) + ' h', ids.paid) + row('Hourly wage', h.wage == null ? 'not set' : money(h.wage) + '/h', ids.wage) +
+        row('My pay', h.pay == null ? '—' : money(h.pay), ids.pay, 'lt-pay-total') + '</div>';
+    }
+    function hourlyPayHtml(t) {
+      var uid = (t && t.driver_id) || (me() && me().id), h = hourlyPayFor(t || {}, uid);
+      var body = hourlyRowsHtml(h, { hours: 'lt-pay-hrs', wait: 'lt-pay-waitrow', paid: 'lt-pay-paid', wage: 'lt-pay-wage', pay: 'lt-pay-mine' });
+      body += h.wage == null ? '<p class="muted">Your hourly wage has not been set yet. Ask the office.</p>' : '<p class="muted">Pay is your hourly wage × the hours and wait hours on this ticket.</p>';
+      var pb = ratesOn() ? payBaseFor(t || {}) : null;
+      if (pb) body += '<div class="muted" style="margin-top:.5rem">Load value (company rates, not your pay)</div>' + payBreakdownHtml({ matched: true, parts: pb.parts, base: pb.base }, {}, { noPay: true });
+      return body;
+    }
     function driverPayHtml(t) {
+      if (payType((t && t.driver_id) || (me() && me().id)) === 'hourly') return hourlyPayHtml(t);
       var info = payFor(t || {}, (t && t.driver_id) || (me() && me().id));
       var pct = info.percent;
       var pctLbl = pct == null ? 'not set' : (r2(pct) + '%');
       var body;
-      if (!info.matched) {
+      if (info.ratesHidden) {
+        if (info.pending) body = '<p class="muted" id="lt-pay-pending">Your pay for this ticket shows after it has synced.</p>';
+        else if (!info.matched) body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>';
+        else body = '<div class="lt-pay-rows"><div id="lt-pay-mine"><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div></div>' +
+          '<p class="muted">Company rates are not shown for your account. Example data — pay uses the saved pay %.</p>';
+      } else if (!info.matched) {
         body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>' +
           '<p class="muted">No matching lane rate for this customer, lane and volume. Cube is the lane rate × m³ — a default rate is never used.</p>';
       } else {
@@ -1853,7 +1927,9 @@
     }
     function driverPayBox(t) {
       if (admin()) return '';
-      return '<div class="card lt-pay" id="lt-driver-pay"><div class="card-h"><b>' + icon('fileText') + ' Line-haul &amp; my pay</b></div>' + driverPayHtml(t) + '</div>';
+      var hourly = payType(me() && me().id) === 'hourly';
+      var title = hourly ? ' My pay (hourly)' : (ratesOn() ? ' Line-haul &amp; my pay' : ' My pay'); // rates off: pay only, no rates or load totals
+      return '<div class="card lt-pay" id="lt-driver-pay"><div class="card-h"><b>' + icon('fileText') + title + '</b></div>' + driverPayHtml(t) + '</div>';
     }
     function paintDriverPay() {
       var box = document.getElementById('lt-driver-pay');
@@ -1893,7 +1969,18 @@
       ym = ym || month0();
       var list = all().filter(function (t) { return t.driver_id === uid && String(t.ticket_date).slice(0, 7) === ym; });
       var rows = list.map(function (t) { return { t: t, info: payFor(t, uid) }; });
+      if (payType(uid) === 'hourly') {
+        var hh = 0, ww = 0, pp = 0, mm = 0;
+        rows.forEach(function (r) { hh += r.info.hours; ww += r.info.waitHours; mm += +r.t.volume_m3 || 0; if (r.info.pay != null) pp += r.info.pay; });
+        return { type: 'hourly', rates: ratesOn(), ym: ym, uid: uid, wage: hourlyWage(uid), percent: null, rows: rows, n: list.length, m3: r2(mm), hours: r2(hh), waitHours: r2(ww), paid: r2(hh + ww),
+          pay: r2(pp), line: 0, cube: 0, hourly: 0, wait: 0, chain: 0, truck: 0 };
+      }
       var line = 0, pay = 0, m3 = 0, n = list.length, cube = 0, hourly = 0, wait = 0, chain = 0;
+      if (rows.some(function (r) { return r.info.ratesHidden; }) || (!ratesOn() && me() && uid === me().id)) {
+        var pend = 0;
+        rows.forEach(function (r) { m3 += +r.t.volume_m3 || 0; if (r.info.pay != null) pay += r.info.pay; if (r.info.pending) pend++; });
+        return { type: 'percent', rates: false, ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: 0, cube: 0, hourly: 0, wait: 0, chain: 0, pay: r2(pay), truck: 0, pending: pend };
+      }
       rows.forEach(function (r) {
         m3 += +r.t.volume_m3 || 0;
         if (r.info.matched) {
@@ -1905,7 +1992,7 @@
           if (r.info.pay != null) pay += r.info.pay;
         }
       });
-      return { ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay) };
+      return { type: 'percent', rates: ratesOn(), ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay) };
     }
     function payMonthBreakdown(s) {
       if (!s || !s.line) return '';
@@ -1917,6 +2004,23 @@
       rows += '<div class="lt-pay-total"><span>Total</span><b id="lt-pay-home-total">' + money(s.line) + '</b></div>';
       rows += '<div><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div>';
       return '<div class="lt-pay-rows" id="lt-pay-month-breakdown">' + rows + '</div>';
+    }
+    function hourlyMonthRows(s) {
+      return hourlyRowsHtml({ hours: s.hours, waitHours: s.waitHours, paidHours: s.paid, wage: s.wage, pay: s.wage == null ? null : s.pay },
+        { hours: 'lt-pay-home-hours', wait: 'lt-pay-home-wait', paid: 'lt-pay-home-paid', wage: 'lt-pay-home-wage', pay: 'lt-pay-home-mine' });
+    }
+    // The card under the Home tiles. Same markup as before for a % contract driver with rates on.
+    function payHomeCardHtml(s, uid) {
+      if (s.type === 'hourly') {
+        return hourlyMonthRows(s) + '<p class="muted">Example data — your pay is your hourly wage × the hours and wait hours on your tickets.</p>' +
+          (s.wage == null ? '<p class="muted">Your hourly wage has not been set yet. Ask the office.</p>' : '');
+      }
+      if (!s.rates) {
+        return '<div class="lt-pay-rows" id="lt-pay-month-breakdown"><div class="lt-pay-total"><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + (s.percent != null ? money(s.pay) : '—') + '</b></div></div>' +
+          '<p class="muted" id="lt-pay-rates-off">Rates are turned off for your account, so company rates and load totals are not shown. Your loads, m³, pay % and pay still are.</p>' + payPctEditor(uid);
+      }
+      return payPie(s.pay, s.truck) + payMonthBreakdown(s) +
+        '<p class="muted">Example data — your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' + payPctEditor(uid);
     }
     function payPie(driverAmt, truckAmt) {
       var d = Math.max(0, +driverAmt || 0), t = Math.max(0, +truckAmt || 0), tot = d + t;
@@ -1943,6 +2047,22 @@
       var s = monthPay(uid, month0());
       var href = '#/my-pay';
       var pctLbl = s.percent == null ? '—' : (r2(s.percent) + '%');
+      if (s.type === 'hourly') {
+        return { sum: s, tiles: [
+          { id: 'tile-pay-loads', ic: 'fileText', cls: 's-loads', val: s.n, title: 'Loads this month', sub: monthLabel(s.ym), href: href },
+          { id: 'tile-pay-hours', ic: 'clock', cls: 's-units', val: n2(s.paid) || '0', title: 'Hours this month', sub: 'Hours + wait hours on your tickets', href: href },
+          { id: 'tile-pay-wage', ic: 'settings', cls: 's-window2', val: s.wage == null ? '—' : money(s.wage) + '/h', title: 'My hourly wage', sub: s.wage == null ? 'Not set yet' : 'Set by the office', href: href },
+          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: s.wage == null ? '—' : money(s.pay), title: 'My pay', sub: 'Hours × hourly wage', href: href }
+        ] };
+      }
+      if (!s.rates) {
+        return { sum: s, tiles: [
+          { id: 'tile-pay-loads', ic: 'fileText', cls: 's-loads', val: s.n, title: 'Loads this month', sub: monthLabel(s.ym), href: href },
+          { id: 'tile-pay-m3', ic: 'fileText', cls: 's-units', val: n2(s.m3) || '0', title: 'm³ this month', sub: 'Volume on your tickets', href: href },
+          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: s.percent != null ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of the load'), href: href },
+          { id: 'tile-pay-pct', ic: 'settings', cls: 's-window2', val: pctLbl, title: 'My %', sub: 'Change this whenever', href: href }
+        ] };
+      }
       return {
         sum: s,
         tiles: [
@@ -1975,36 +2095,52 @@
         (rows.map(function (r) {
           var t = r.t, info = r.info;
           var lane = (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '';
-          var amt = info.matched
-            ? ('<div class="lt-pay-item-amt">' + payStatementLines(info) + '</div>')
-            : '<div class="lt-pay-item-amt"><span class="lt-pay-status">no rate</span></div>';
+          var amt = s.type === 'hourly'
+            ? ('<div class="lt-pay-item-amt"><span>Hours ' + n2(info.hours) + ' h' + (info.waitHours ? ' + wait ' + n2(info.waitHours) + ' h' : '') + ' = ' + n2(info.paidHours) + ' h × ' + (info.wage == null ? 'wage not set' : money(info.wage) + '/h') + ' = <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></span></div>')
+            : !s.rates
+              ? ('<div class="lt-pay-item-amt"><span>' + n2(t.volume_m3) + ' m³' + (+t.hours ? ' · ' + n2(t.hours) + ' h' : '') + (info.pending ? ' · pay shows after sync' : (!info.matched ? ' · <span class="lt-pay-status">no rate</span>' : ' · My pay <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b>')) + '</span></div>')
+              : info.matched
+                ? ('<div class="lt-pay-item-amt">' + payStatementLines(info) + '</div>')
+                : '<div class="lt-pay-item-amt"><span class="lt-pay-status">no rate</span></div>';
           return '<li class="lt-pay-item"><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_number || 'Ticket') + '</b> · ' + esc(t.ticket_date || '') + '</a>' +
             '<div class="muted">' + esc(t.customer || '') + (lane ? ' · ' + lane : '') + '</div>' + amt + '</li>';
         }).join('') || '<li class="muted">No tickets this month.</li>') +
         '</ul></div>';
-      var totals = '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
+      var totals = s.type === 'hourly'
+        ? '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
+          '<div><span>Hours</span><b>' + n2(s.hours) + '</b></div><div><span>Wait hours</span><b>' + n2(s.waitHours) + '</b></div><div><span>Paid hours</span><b>' + n2(s.paid) + '</b></div>' +
+          '<div><span>Hourly wage</span><b>' + (s.wage == null ? 'not set' : money(s.wage) + '/h') + '</b></div><div><span>Pay</span><b id="lt-pay-statement-pay">' + (s.wage == null ? '—' : money(s.pay)) + '</b></div></div>'
+        : !s.rates
+        ? '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
+          '<div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b id="lt-pay-statement-pay">' + (s.percent == null ? '—' : money(s.pay)) + '</b></div></div>'
+        : '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
         (s.cube ? '<div><span>Cube</span><b>' + money(s.cube) + '</b></div>' : '') +
         (s.hourly ? '<div><span>Hourly</span><b>' + money(s.hourly) + '</b></div>' : '') +
         (s.wait ? '<div><span>Wait</span><b>' + money(s.wait) + '</b></div>' : '') +
         (s.chain ? '<div><span>Chain-ups</span><b>' + money(s.chain) + '</b></div>' : '') +
         '<div><span>Total</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
+      var lead = s.type === 'hourly'
+        ? 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is the hourly wage × the hours and wait hours on each ticket.'
+        : !s.rates
+          ? 'Monthly statement. The current month resets on the 1st (America/Edmonton). Rates are turned off for this account, so company rates and load totals are not shown. Your pay is.'
+          : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket. Example data — figures use the saved pay %.';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
-        '<p class="page-lead">Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket. Example data — figures use the saved pay %.</p>' +
+        '<p class="page-lead">' + lead + '</p>' +
         '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
-        payPctEditor(uid) + totals + (s.line ? payPie(s.pay, s.truck) : '') + table);
+        (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
     }
     function pagePayList() {
       if (!(C.isAdmin && C.isAdmin())) return C.denied();
       var ym = month0();
       var users = (C.DB.users || []).slice().sort(function (a, b) { return String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')); });
       var rows = users.map(function (u) {
-        var s = monthPay(u.id, ym);
-        var pct = s.percent == null ? '—' : (r2(s.percent) + '%');
-        return '<tr><td>' + esc(u.name || u.email || '') + '</td><td>' + esc(u.role) + '</td><td>' + pct + '</td><td>' + s.n + '</td><td>' + (s.line ? money(s.line) : '—') + '</td><td>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
+        var s = monthPay(u.id, ym), hourly = s.type === 'hourly';
+        var pct = payLabel(u.id);
+        return '<tr><td>' + esc(u.name || u.email || '') + '</td><td>' + esc(u.role) + '</td><td>' + esc(payTypeName(u.id)) + '</td><td>' + pct + '</td><td>' + (ratesOnFor(u.id) ? 'On' : '<b>Off</b>') + '</td><td>' + s.n + '</td><td>' + (!hourly && s.line ? money(s.line) : '—') + '</td><td>' + (hourly ? (s.wage == null ? '—' : money(s.pay)) : ((s.line && s.percent != null) ? money(s.pay) : '—')) + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
       }).join('');
-      C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of cube + hourly + wait + chain-ups on their tickets for ' + esc(monthLabel(ym)) + '. Drivers can also set their own %.</p>' +
-        '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay %</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +
-        (rows || '<tr><td colspan="7" class="muted">No users.</td></tr>') + '</tbody></table></div>');
+      C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of cube + hourly + wait + chain-ups on their tickets for ' + esc(monthLabel(ym)) + ', or hours × wage for hourly employees. Pay type, hourly wage and whether an employee can see rates are set under Users → Edit. % contract drivers can also set their own %.</p>' +
+        '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay type</th><th>Pay rate</th><th>Rates</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="9" class="muted">No users.</td></tr>') + '</tbody></table></div>');
     }
 
     // ---------- tiles for home / dashboard ----------
@@ -2030,6 +2166,6 @@
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

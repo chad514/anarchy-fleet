@@ -1,4 +1,4 @@
-// SQL / RLS tests for driver pay (fleet_31 + fleet_32). Cube is lane rate × m³; pay base also adds hourly, wait and chain-ups when present. FSC stays hidden from drivers.
+// SQL / RLS tests for driver pay (fleet_31 + fleet_32) and the per-employee Can see rates switch + Pay type (fleet_37). Cube is lane rate × m³; pay base also adds hourly, wait and chain-ups when present. FSC stays hidden from drivers.
 // Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-driver-pay.js
 const { Client } = require('pg');
 const url = process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp';
@@ -108,6 +108,80 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
 
   ok(await fails(null, 'select * from public.my_ticket_pay()') === '42501', 'anon cannot call my_ticket_pay');
   ok(await fails(null, "select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6',null,28)") === '42501', 'anon cannot call preview_line_haul');
+
+  // ---------- fleet_37: Can see rates switch + pay type ----------
+  const nrows = r => r.rowCount;
+  // defaults: no access row = rates visible, % contract (nothing changes until the office flips a switch)
+  ok(nrows(await as(driver, () => q('select * from public.driver_line_haul_lanes where not deleted'))) === 2, 'fleet_37 default: a driver with no access row still reads the lane view');
+  ok(nrows(await as(driver, () => q('select * from public.driver_customer_pay_rates'))) === 1, 'fleet_37 default: and the customer extras view');
+  ok((await as(driver, () => q('select pay_type, hourly_wage, paid_hours from public.my_ticket_pay(null, null) limit 1'))).rows[0].pay_type === 'percent', 'fleet_37 default: my_ticket_pay reports pay_type percent');
+  ok(await fails(driver, "insert into public.driver_pay_access (driver_id, can_see_rates) values ($1, true)", [driver]) === '42501', 'fleet_37: a driver cannot create their own pay-access row');
+  ok(await fails(driver, "select public.can_see_rates()") === '42501', 'fleet_37: can_see_rates() is not callable by app users (not an advisor warning)');
+  ok(await fails(null, 'select * from public.driver_pay_access') === '42501', 'fleet_37: anon cannot read driver_pay_access');
+  ok(await fails(admin, "insert into public.driver_pay_access (driver_id, pay_type) values ($1, 'weekly')", [driver]) === '23514', 'fleet_37: pay_type only accepts percent or hourly');
+  ok(await fails(admin, "insert into public.driver_pay_access (driver_id, pay_type, hourly_wage) values ($1, 'hourly', 5000)", [driver]) === '23514', 'fleet_37: a $5,000/h wage is refused');
+
+  // switch rates OFF for Dan (still % contract)
+  await as(admin, () => q("insert into public.driver_pay_access (driver_id, can_see_rates, pay_type) values ($1, false, 'percent')", [driver]));
+  ok(await fails(admin, "insert into public.driver_pay_access (driver_id) values ($1)", [driver]) === '23505', 'fleet_37: one access row per person');
+  ok(nrows(await as(driver, () => q('select * from public.driver_pay_access'))) === 1, 'fleet_37: a driver can read their own access row');
+  ok(nrows(await as(sam, () => q('select * from public.driver_pay_access'))) === 0, 'fleet_37: another driver cannot read it');
+  ok(await fails(driver, "update public.driver_pay_access set can_see_rates = true where driver_id = $1", [driver]) === 'nochange', 'fleet_37: a driver cannot switch rates back on for themselves');
+  ok(await fails(driver, "update public.driver_pay_access set pay_type = 'hourly', hourly_wage = 99 where driver_id = $1", [driver]) === 'nochange', 'fleet_37: a driver cannot change their own pay type or wage');
+  ok(await fails(driver, "delete from public.driver_pay_access where driver_id = $1", [driver]) === 'nochange', 'fleet_37: a driver cannot delete their access row');
+  ok((await q("select can_see_rates from public.driver_pay_access where driver_id=$1", [driver])).rows[0].can_see_rates === false, 'fleet_37: the row is still off after those attempts');
+  ok(nrows(await as(driver, () => q('select * from public.driver_line_haul_lanes'))) === 0, 'fleet_37 rates off: driver_line_haul_lanes returns no rows');
+  ok(nrows(await as(driver, () => q('select * from public.driver_customer_pay_rates'))) === 0, 'fleet_37 rates off: driver_customer_pay_rates returns no rows');
+  ok(nrows(await as(driver, () => q("select * from public.match_line_haul_lane('Kelt','11-31-073-08W6','01-14-072-08W6', null)"))) === 0, 'fleet_37 rates off: match_line_haul_lane returns nothing');
+  const offPrev = (await as(driver, () => q("select public.preview_line_haul('Kelt','11-31-073-08W6','01-14-072-08W6', null, 28, 2, 1, 2) as j"))).rows[0].j;
+  ok(offPrev.matched === false && !('rate_m3' in offPrev) && !('line_haul' in offPrev) && !('pay_base' in offPrev), 'fleet_37 rates off: preview_line_haul says no match and gives no amounts');
+  const offPay = await as(driver, () => q('select * from public.my_ticket_pay(null, null) order by ticket_number'));
+  const offKeys = ['rate_m3', 'line_haul', 'rate_hour', 'hourly', 'rate_wait', 'wait', 'chainup_charge', 'chain', 'pay_base'];
+  ok(offPay.rowCount === 2 && offPay.rows.every(r => offKeys.every(k => r[k] == null)), 'fleet_37 rates off: my_ticket_pay lists the tickets but every rate and rate-based amount column (rate, line-haul, hourly, wait, chain-ups, pay base) is empty');
+  const offK28 = offPay.rows.find(r => r.ticket_number === 'K-28'), offKmix = offPay.rows.find(r => r.ticket_number === 'K-MIX');
+  ok(Number(offK28.driver_pay) === 201.6 && Number(offKmix.driver_pay) === 435.6 && offPay.rows.every(r => r.matched === true), 'fleet_37 rates off, % contract: the driver STILL gets their own pay ($201.60 and $435.60, same as with rates on) while every rate stays empty');
+  ok(offPay.rows.every(r => Number(r.pay_percent) === 30 && r.pay_type === 'percent') && Number(offKmix.volume_m3) === 28, 'fleet_37 rates off: % and volume are still shown');
+  // own pay per ticket for the phone (pull-only view, only while rates are off)
+  const tp = await as(driver, () => q('select * from public.driver_ticket_pay order by ticket_date, id'));
+  const tpKeys = (await q("select attname from pg_attribute where attrelid='public.driver_ticket_pay'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
+  ok(tp.rowCount === 2 && tp.rows.map(r => Number(r.driver_pay)).sort((x, y) => x - y).join() === '201.6,435.6' && tp.rows.every(r => r.driver_id === driver && Number(r.pay_percent) === 30 && r.matched === true), 'fleet_37 rates off: driver_ticket_pay gives the driver their own pay per ticket');
+  ok(!tpKeys.some(k => /rate|line_haul|pay_base|fsc|cost|hourly|wait|chain/i.test(k)), 'fleet_37: driver_ticket_pay has no rate, load value, FSC or cost columns: ' + tpKeys.join(', '));
+  ok(nrows(await as(sam, () => q('select * from public.driver_ticket_pay'))) === 0, 'fleet_37: driver_ticket_pay is empty for a driver whose rates are on (and never shows another driver\'s tickets)');
+  ok(nrows(await as(admin, () => q('select * from public.driver_ticket_pay'))) === 0, 'fleet_37: driver_ticket_pay is empty for the office');
+  ok(await fails(null, 'select * from public.driver_ticket_pay') === '42501', 'fleet_37: anon cannot read driver_ticket_pay');
+  ok(await fails(driver, "select * from public.match_line_haul_lane_core('Kelt','11-31-073-08W6','01-14-072-08W6', null)") === '42501', 'fleet_37: the ungated lane matcher is not callable by app users');
+  ok(nrows(await as(sam, () => q('select * from public.driver_line_haul_lanes where not deleted'))) === 2, 'fleet_37: the switch is per person (Sam still sees the lanes)');
+  const adminSees = await as(admin, () => q('select * from public.my_ticket_pay(null, $1) order by ticket_number', [driver]));
+  ok(Number(adminSees.rows.find(r => r.ticket_number === 'K-28').driver_pay) === 201.6 && Number(adminSees.rows.find(r => r.ticket_number === 'K-28').line_haul) === 672, 'fleet_37: the office still sees Dan\'s full statement (rates and pay) while his rates are off');
+  ok(nrows(await as(admin, () => q('select * from public.driver_line_haul_lanes where not deleted'))) === 2, 'fleet_37: admins always see the lane view');
+
+  // switch back ON: everything returns
+  await as(admin, () => q("update public.driver_pay_access set can_see_rates = true where driver_id = $1", [driver]));
+  ok(nrows(await as(driver, () => q('select * from public.driver_line_haul_lanes where not deleted'))) === 2, 'fleet_37: switching rates back on restores the lane view');
+  ok(Number((await as(driver, () => q("select driver_pay from public.my_ticket_pay(null, null) where ticket_number='K-28'"))).rows[0].driver_pay) === 201.6, 'fleet_37: and the % contract statement is exactly as before ($201.60)');
+  ok(Number((await as(driver, () => q("select line_haul from public.my_ticket_pay(null, null) where ticket_number='K-28'"))).rows[0].line_haul) === 672 && nrows(await as(driver, () => q('select * from public.driver_ticket_pay'))) === 0, 'fleet_37: switching rates back on restores the rate columns and empties driver_ticket_pay');
+
+  // hourly (rates still on): pay = (hours + wait hours) x wage, not a % of the load
+  await as(admin, () => q("update public.driver_pay_access set pay_type='hourly', hourly_wage=28 where driver_id=$1", [driver]));
+  const hr = await as(driver, () => q('select * from public.my_ticket_pay(null, null) order by ticket_number'));
+  const hmix = hr.rows.find(r => r.ticket_number === 'K-MIX'), h28 = hr.rows.find(r => r.ticket_number === 'K-28');
+  ok(hmix.pay_type === 'hourly' && Number(hmix.hourly_wage) === 28 && Number(hmix.paid_hours) === 3 && Number(hmix.driver_pay) === 84 && hmix.pay_percent == null, 'fleet_37 hourly: K-MIX (2 h + 1 h wait) × $28 = $84.00, no pay %');
+  ok(Number(h28.paid_hours) === 0 && Number(h28.driver_pay) === 0, 'fleet_37 hourly: a ticket with no hours pays $0');
+  ok(Number(hmix.pay_base) === 1452, 'fleet_37 hourly + rates on: the load value is still returned for information');
+  // hourly with rates off: they still see what they earn (it is not a company rate)
+  await as(admin, () => q("update public.driver_pay_access set can_see_rates=false where driver_id=$1", [driver]));
+  const hoff = (await as(driver, () => q("select * from public.my_ticket_pay(null, null) where ticket_number='K-MIX'"))).rows[0];
+  ok(Number(hoff.driver_pay) === 84 && Number(hoff.paid_hours) === 3 && offKeys.filter(k => k !== 'driver_pay').every(k => hoff[k] == null), 'fleet_37 hourly + rates off: pay $84.00 and hours show, every company rate and load value is empty');
+  ok(nrows(await as(driver, () => q('select * from public.driver_line_haul_lanes'))) === 0, 'fleet_37 hourly + rates off: lane view is empty');
+  // wage not set yet
+  await as(admin, () => q("update public.driver_pay_access set hourly_wage=null where driver_id=$1", [driver]));
+  ok((await as(driver, () => q("select driver_pay from public.my_ticket_pay(null, null) where ticket_number='K-MIX'"))).rows[0].driver_pay == null, 'fleet_37 hourly with no wage set: no pay amount');
+  // admin view of an hourly employee's statement (admin sees rates regardless)
+  await as(admin, () => q("update public.driver_pay_access set hourly_wage=28 where driver_id=$1", [driver]));
+  const adminH = (await as(admin, () => q("select * from public.my_ticket_pay(null, $1) where ticket_number='K-MIX'", [driver]))).rows[0];
+  ok(Number(adminH.driver_pay) === 84 && Number(adminH.pay_base) === 1452, 'fleet_37: the office sees an hourly employee\'s pay ($84.00) and the load value ($1,452.00)');
+  // put Dan back to the defaults for later tests
+  await q('delete from public.driver_pay_access');
 
   await db.end();
   console.log('\nALL ' + passed + ' DRIVER-PAY SQL CHECKS PASSED');
