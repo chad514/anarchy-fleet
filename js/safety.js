@@ -154,6 +154,28 @@
       var ok = items.filter(function (i) { return i.ok; }).length;
       return { items: items, ok: ok, total: items.length, pct: items.length ? Math.round(100 * ok / items.length) : 100, problems: items.filter(function (i) { return !i.ok; }), soon: items.filter(function (i) { return i.ok && (i.level === 'window1'); }) };
     }
+    // Safety-ticket check for the Workers tile: required tickets missing / expired, tickets or licence expiring soon,
+    // tickets with no picture or PDF on file, and ticket wallet cards still waiting for the worker's signature.
+    function ticketGaps(wid) {
+      var c = compliance(wid), held = ticketsOf(wid), ids = {};
+      held.forEach(function (t) { ids[t.id] = 1; });
+      var missing = c.problems.filter(function (i) { return i.area === 'Ticket' || i.area === 'Licence'; });
+      var soon = c.soon.filter(function (i) { return i.area === 'Ticket' || i.area === 'Licence'; });
+      var noPic = held.filter(function (t) { return !(t.photo_paths || []).length && !(t.file_paths || []).length; });
+      var unsigned = list('wallet_cards').filter(function (k) { return k.worker_id === wid && k.ticket_id && ids[k.ticket_id] && k.status !== 'fully_signed'; });
+      var n = missing.length + soon.length + noPic.length + unsigned.length;
+      var bits = [];
+      if (missing.length) bits.push(plural(missing.length, 'missing / expired item'));
+      if (soon.length) bits.push(soon.length + ' expiring soon');
+      if (noPic.length) bits.push(plural(noPic.length, 'ticket') + ' without a picture');
+      if (unsigned.length) bits.push(plural(unsigned.length, 'card') + ' unsigned');
+      return { n: n, missing: missing, soon: soon, noPic: noPic, unsigned: unsigned, text: bits.join(' · ') };
+    }
+    function workerAttention() { return workers().filter(function (w) { return ticketGaps(w.id).n > 0; }); }
+    function workersTileHref() {
+      var list = workerAttention();
+      return !list.length ? '#/workers' : list.length === 1 ? '#/worker/' + list[0].id + '?focus=1' : '#/workers?attention=1';
+    }
     function pctBar(p) { return '<span class="pct ' + (p >= 100 ? 'p-ok' : p >= 75 ? 'p-mid' : 'p-low') + '"><span style="width:' + Math.max(4, p) + '%"></span><b>' + p + '%</b></span>'; }
 
     // ---------- home tiles + nav counts ----------
@@ -228,7 +250,8 @@
         incSub = last && (last.occurred_on || last.title) ? ((last.title ? last.title + (last.occurred_on ? ' · ' + last.occurred_on : '') : last.occurred_on) + ', still open') : inc.length + ' open';
       }
       var ticketSub = !expNow.length ? 'All current' : ((expiredN ? expiredN + ' expired' : '') + (expiredN && soonN ? ', ' : '') + (soonN ? soonN + ' due ≤ 30 days' : ''));
-      return { avg: avg, workers: ws.length, need: need, inc: inc.length, incSub: incSub, cas: cas.length, overdue: od.length, tickets: expNow.length, ticketsExp: expiredN, ticketSub: ticketSub, mine: mine, mineSub: bits.length ? bits.join(', ') : 'You’re caught up' };
+      var wAtt = workerAttention();
+      return { wkNeed: wAtt.length, wkHref: workersTileHref(), wkNames: wAtt.map(function (w) { return w.name; }), avg: avg, workers: ws.length, need: need, inc: inc.length, incSub: incSub, cas: cas.length, overdue: od.length, tickets: expNow.length, ticketsExp: expiredN, ticketSub: ticketSub, mine: mine, mineSub: bits.length ? bits.join(', ') : 'You’re caught up' };
     }
     function adminDash() {
       var ws = workers(), comp = ws.map(function (w) { return compliance(w.id); }), avg = comp.length ? Math.round(comp.reduce(function (s, c) { return s + c.pct; }, 0) / comp.length) : 100;
@@ -1263,16 +1286,18 @@
     // =====================================================================
     // Workers (safety file) and compliance dashboard
     // =====================================================================
-    pages.workers = function () {
+    pages.workers = function (q) {
       if (!admin()) return C.denied();
       var ws = workers(), pcts = ws.map(function (w) { return compliance(w.id).pct; }), teamPct = pcts.length ? Math.round(pcts.reduce(function (s, n) { return s + n; }, 0) / pcts.length) : 100;
-      C.layout('Workers', '<h1>Workers</h1><p class="muted">Each worker’s safety file: licence, medical, abstract, tickets, training and sign-offs. Add or approve people under <a href="#/users">Users</a>.</p>' +
-        '<div class="card workers-sum" id="workers-summary"><div class="ws-n"><b>' + ws.length + '</b> ' + (ws.length === 1 ? 'worker' : 'workers') + '</div><div class="ws-bar">' + pctBar(teamPct) + '</div><div class="ws-l">team compliance</div></div>' +
+      var att = q && q.attention === '1', all = ws;
+      if (att) ws = ws.filter(function (w) { return ticketGaps(w.id).n > 0; });
+      C.layout('Workers', '<h1>Workers</h1>' + (att ? '<div class="flash warn" id="workers-filter">Showing ' + ws.length + ' of ' + all.length + ' workers with missing or expired tickets, pictures or signatures. <a href="#/workers">Show all workers</a></div>' : '') + '<p class="muted">Each worker’s safety file: licence, medical, abstract, tickets, training and sign-offs. Add or approve people under <a href="#/users">Users</a>.</p>' +
+        '<div class="card workers-sum" id="workers-summary"><div class="ws-n"><b>' + all.length + '</b> ' + (all.length === 1 ? 'worker' : 'workers') + '</div><div class="ws-bar">' + pctBar(teamPct) + '</div><div class="ws-l">team compliance</div></div>' +
         '<div class="card table-wrap"><table><thead><tr><th>Worker</th><th>Compliance</th><th class="hide-sm">Licence</th><th>Needs attention</th></tr></thead><tbody>' +
         ws.map(function (w) {
           var c = compliance(w.id), r = recordOf(w.id);
           return '<tr data-worker="' + w.id + '"><td><a href="#/worker/' + w.id + '"><b>' + esc(w.name) + '</b></a><div class="muted">' + esc((r && r.position) || w.role) + '</div></td><td>' + pctBar(c.pct) + '</td><td class="hide-sm">' + esc(r && r.licence_class ? 'Class ' + r.licence_class : '—') + (r && r.licence_expiry ? '<div class="muted nw">exp ' + esc(r.licence_expiry) + '</div>' : '') + '</td><td>' +
-            (c.problems.length ? '<span class="badge b-expired">' + c.problems.length + '</span> ' + esc(c.problems.slice(0, 2).map(function (i) { return i.label; }).join('; ')) + (c.problems.length > 2 ? '…' : '') : c.soon.length ? '<span class="badge b-window1">' + c.soon.length + ' expiring soon</span>' : '<span class="badge b-ok">All good</span>') + '</td></tr>';
+            (att ? '<div class="muted ws-gaps">' + esc(ticketGaps(w.id).text) + '</div>' : '') + (c.problems.length ? '<span class="badge b-expired">' + c.problems.length + '</span> ' + esc(c.problems.slice(0, 2).map(function (i) { return i.label; }).join('; ')) + (c.problems.length > 2 ? '…' : '') : c.soon.length ? '<span class="badge b-window1">' + c.soon.length + ' expiring soon</span>' : (att ? '' : '<span class="badge b-ok">All good</span>')) + '</td></tr>';
         }).join('') + '</tbody></table></div>');
     };
     pages.worker = function (q, wid) {
@@ -1280,7 +1305,9 @@
       var p = profileOf(wid); if (!p) return C.go(admin() ? '#/workers' : '#/');
       var r = recordOf(wid) || {}, c = compliance(wid), A = admin(), w = C.windows();
       var acksDone = list('acknowledgements').filter(function (a) { return a.worker_id === wid && a.kind === 'document'; });
+      var tg = A && q && q.focus ? ticketGaps(wid) : null;
       C.layout(p.full_name || p.email, (A ? back('#/workers', 'Workers') : '') + '<h1>' + esc(p.full_name || p.email) + (A ? '' : ' — my safety file') + '</h1>' +
+        (tg && tg.n ? '<div class="flash warn" id="worker-gaps"><b>Ticket check:</b> ' + esc(tg.text) + '.' + (tg.noPic.length ? '<br>No picture: ' + tg.noPic.map(function (t) { return '<a href="#/ticket/' + t.id + '">' + esc(ticketTypeShort(t.ticket_type)) + '</a>'; }).join(', ') : '') + (tg.unsigned.length ? '<br>Waiting for the worker to sign: ' + tg.unsigned.map(function (k) { return esc(k.title); }).join(', ') : '') + '</div>' : '') +
         '<div class="card"><div class="comp-head">' + pctBar(c.pct) + ' <span class="muted">' + c.ok + ' of ' + c.total + ' items OK</span></div>' +
         (c.problems.length ? '<ul class="warn-list" id="worker-problems">' + c.problems.map(function (i) { return '<li><a href="' + i.href + '">' + esc(i.label) + '</a> <span class="muted">' + esc(i.area) + '</span></li>'; }).join('') + '</ul>' : '<p>✅ Everything is current.</p>') +
         (c.soon.length ? '<p class="muted">Expiring within ' + w.w1 + ' days: ' + c.soon.map(function (i) { return esc(i.label); }).join('; ') + '</p>' : '') + '</div>' +
@@ -1381,7 +1408,7 @@
     }
 
     return {
-      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, todo: todo,
+      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, ticketGaps: ticketGaps, workerAttention: workerAttention, workersTileHref: workersTileHref, todo: todo,
       tableNames: { worker_records: 'Worker details', tickets: 'Ticket', documents: 'Document', bulletins: 'Bulletin', acknowledgements: 'Signature / acknowledgement', meetings: 'Safety meeting',
         hazard_assessments: 'Hazard assessment', incidents: 'Incident report', corrective_actions: 'Corrective action', courses: 'Course', course_keys: 'Quiz answers', course_attempts: 'Quiz answers', training_records: 'Training record', wallet_cards: 'Wallet card' }
     };

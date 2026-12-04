@@ -531,6 +531,7 @@
     var safety = [];
     if (st) {
       safety = [
+        { id: 'tile-workers', ic: 'users', cls: st.wkNeed ? 's-window1' : 's-ok', val: st.workers, title: 'Workers', sub: st.wkNeed ? st.wkNeed + ' with missing or expired items' : 'Tickets, pictures and signatures all on file', href: st.wkHref },
         { id: 'tile-comp', ic: 'chart', cls: st.avg < 100 ? 's-window1' : 's-comp', val: st.avg + '%', title: 'Team compliance', sub: st.need ? st.need + ' of ' + st.workers + ' workers need action' : 'Everyone is up to date', href: '#/compliance' },
         { id: 'tile-incidents', ic: 'siren', cls: dashTone(st.inc, 's-inc'), val: st.inc, title: 'Open incidents', sub: st.incSub || (st.inc ? 'Open incidents' : 'None open'), href: '#/incidents?status=open' },
         { id: 'tile-actions', ic: 'target', cls: st.cas ? 's-ca' : 's-ok', val: st.cas, title: 'Open corrective actions', sub: st.overdue ? st.overdue + ' overdue' : (st.cas ? 'None overdue' : 'None open'), href: '#/actions' },
