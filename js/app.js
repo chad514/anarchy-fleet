@@ -289,11 +289,12 @@
     return '<label>' + esc(label) + '<select name="' + name + '">' + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
   }
   function ago(d) { return d == null ? '' : d < 0 ? (-d) + (d === -1 ? ' day ago' : ' days ago') : d === 0 ? 'today' : 'in ' + d + (d === 1 ? ' day' : ' days'); }
-  function reminderTable(items, w, showUnit) {
+  function reminderTable(items, w, showUnit, hot) {
     if (!items.length) return '<p class="muted">Nothing here. 🎉</p>';
     return '<div class="table-wrap"><table><thead><tr>' + (showUnit ? '<th>Unit</th>' : '') + '<th>Item</th><th>Due</th><th>Status</th><th class="hide-sm">Details</th></tr></thead><tbody>' +
       items.map(function (i) {
-        return '<tr class="r-' + i.level + '">' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b>' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
+        var isHot = hot && hot.indexOf(remKey(i)) >= 0;
+        return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b>' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
           '<td>' + esc(i.kind) + '<div class="muted">' + (i.cat === 'maintenance' ? 'Maintenance' : 'Document') + '</div></td>' +
           '<td class="nw">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
           '<td>' + badge(i.level, w) + '</td><td class="hide-sm">' + esc(i.detail) + '</td></tr>';
@@ -466,6 +467,15 @@
   function itemBits(items, n) {
     return items.slice(0, n || 3).map(function (i) { return unitNo(i.unit.id) + ' ' + i.kind; }).join(', ');
   }
+  // Tile click-through: a short "why you are here" line, and a link to the exact deficient record(s).
+  function tileWhy(html, allHref, allLabel) {
+    return '<div class="flash warn tile-why" id="tile-why">' + html + (allHref ? ' <a href="' + allHref + '">' + esc(allLabel || 'Show all') + '</a>' : '') + '</div>';
+  }
+  function remKey(i) { return i.cat === 'document' ? 'd:' + i.kind : 'm:' + (i.schedule && i.schedule.id); }
+  function remHref(list, fallback) {
+    var ids = []; list.forEach(function (i) { if (ids.indexOf(i.unit.id) < 0) ids.push(i.unit.id); });
+    return ids.length === 1 ? '#/unit/' + ids[0] + '?focus=' + list.map(remKey).join(',') : fallback;
+  }
   function myUnitList() {
     var picked = equipUnits(myEquip()).map(function (id) { return S.get('units', id); }).filter(Boolean);
     return picked.concat(DB.units.filter(function (u) { return u.driver_id === user.id && u.status !== 'sold' && picked.indexOf(u) < 0; })
@@ -482,12 +492,17 @@
   function dashReminders(q) {
     var w = windows(), items = reminders(), t = today();
     var count = function (l) { return items.filter(function (i) { return i.level === l; }).length; };
-    var show = ['expired', 'window1', 'window2', 'unknown'].indexOf(q.level) >= 0 ? [q.level] : ['expired', 'window1', 'window2'];
     var cat = q.cat === 'document' || q.cat === 'maintenance' ? q.cat : null;
-    var list = items.filter(function (i) { return show.indexOf(i.level) >= 0 && (!cat || i.cat === cat); });
+    var lvls = String(q.level || '').split(',').filter(function (l) { return ['expired', 'window1', 'window2', 'unknown'].indexOf(l) >= 0; });
+    // a category tile counts every unit item that is not OK (including missing dates), so its list shows the same items
+    var show = lvls.length ? lvls : (cat ? ['expired', 'window1', 'window2', 'unknown'] : ['expired', 'window1', 'window2']);
+    var mineIds = q.mine === '1' ? myUnitList().map(function (u) { return u.id; }) : null;
+    var list = items.filter(function (i) { return show.indexOf(i.level) >= 0 && (!cat || i.cat === cat) && (!mineIds || mineIds.indexOf(i.unit.id) >= 0); });
+    var why = (q.level || q.cat || q.mine) ? tileWhy(esc('Showing ' + list.length + (list.length === 1 ? ' item' : ' items') + (mineIds ? ' on your units' : '') + ' that ' + (list.length === 1 ? 'is ' : 'are ') +
+      (lvls.length ? lvls.map(function (l) { return levelLabel(l, w).toLowerCase().replace('due ≤ ', 'due within ').replace(' days', ' days'); }).join(' or ') : cat === 'maintenance' ? 'overdue, due soon or missing a service date' : 'expired, due soon or missing a date') + '.'), '#/dashboard?upcoming=1', 'Show all upcoming') : '';
     var b = function (h, l, on) { return '<a class="btn sm ' + (on ? '' : 'sec') + '" href="' + h + '">' + l + '</a>'; };
     var title = cat === 'maintenance' ? 'Maintenance' : (cat === 'document' ? 'Insurance, registration &amp; CVIP' : 'Expiries &amp; maintenance');
-    layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' +
+    layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' + why +
       '<div class="actions">' + b('#/dashboard?upcoming=1', 'All upcoming', !cat && show.length > 1) + b('#/?cat=document', 'Insurance / Reg / CVIP', cat === 'document') + b('#/?cat=maintenance', 'Maintenance', cat === 'maintenance') +
       b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button></div>' +
       (cat === 'maintenance' ? '<div class="dash-grid" id="maint-tiles">' + dashTile(repairsTile()) + '</div>' : '') +
@@ -507,38 +522,42 @@
     var defs = openDefects(), major = defs.filter(function (d) { return d.severity === 'major'; });
     var dnd = units.filter(function (u) { return u.status !== 'sold' && doNotDrive(u.id); });
     var nopt = DB.settings.hide_no_pretrip ? null : noPretripToday();
+    var dndMajor = dnd.length === 1 ? openDefects(dnd[0].id).filter(function (d) { return d.severity === 'major'; }) : [];
+    var dndHref = dnd.length === 1 ? (dndMajor.length === 1 ? '#/defect/' + dndMajor[0].id + '?from=repairs' : '#/repairs?unit=' + dnd[0].id) : '#/units?dnd=1';
+    var defUnits = defs.map(function (d) { return d.unit_id; }).filter(function (x, n, a) { return a.indexOf(x) === n; });
+    var defHref = defs.length === 1 ? '#/defect/' + defs[0].id + '?from=repairs' : defUnits.length === 1 ? '#/repairs?unit=' + defUnits[0] : '#/inspections?defects=1';
     var gapUnits = BD ? inService.filter(function (u) { return BD.gaps(u).length; }) : [];
     var todayEq = equipRows().filter(function (e) { return isToday(e.selected_at) && equipUnits(e).length; });
     var loads = LT ? LT.monthSum() : { n: 0, m3: 0, amt: 0 };
     var st = SF && SF.dashStats ? SF.dashStats() : null;
     var rem = [
-      { id: 'tile-expired', ic: 'alert', cls: dashTone(expired.length, 's-expired'), val: expired.length, title: 'Expired / overdue', sub: expired.length ? itemBits(expired) : 'Nothing expired', href: '#/?level=expired' },
-      { id: 'tile-w1', ic: 'clock', cls: dashTone(w1.length, 's-window1'), val: w1.length, title: 'Due ≤ ' + w.w1 + ' days', sub: w1.length ? (docs.filter(function (i) { return i.level === 'window1'; }).length + ' documents, ' + maint.filter(function (i) { return i.level === 'window1'; }).length + ' services') : 'Nothing due in ' + w.w1 + ' days', href: '#/?level=window1' },
-      { id: 'tile-w2', ic: 'calendar', cls: dashTone(w2.length, 's-window2'), val: w2.length, title: 'Due ≤ ' + w.w2 + ' days', sub: w2.length ? itemBits(w2) : 'Nothing due in ' + w.w2 + ' days', href: '#/?level=window2' },
-      { id: 'tile-missing', ic: 'search', cls: dashTone(missing.length, 's-missing'), val: missing.length, title: 'Missing dates', sub: missing.length ? itemBits(missing) : 'Every unit has dates on file', href: '#/?level=unknown' },
-      { id: 'tile-docs', ic: 'fileText', cls: dashTone(docs.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: docs.length, title: 'Insurance, reg & CVIP', sub: docs.length ? (docs.filter(function (i) { return i.level === 'expired'; }).length + ' expired, ' + docs.filter(function (i) { return i.level !== 'expired'; }).length + ' upcoming') : 'Documents are current', href: '#/?cat=document' },
-      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: '#/?cat=maintenance' }
+      { id: 'tile-expired', ic: 'alert', cls: dashTone(expired.length, 's-expired'), val: expired.length, title: 'Expired / overdue', sub: expired.length ? itemBits(expired) : 'Nothing expired', href: remHref(expired, '#/?level=expired') },
+      { id: 'tile-w1', ic: 'clock', cls: dashTone(w1.length, 's-window1'), val: w1.length, title: 'Due ≤ ' + w.w1 + ' days', sub: w1.length ? (docs.filter(function (i) { return i.level === 'window1'; }).length + ' documents, ' + maint.filter(function (i) { return i.level === 'window1'; }).length + ' services') : 'Nothing due in ' + w.w1 + ' days', href: remHref(w1, '#/?level=window1') },
+      { id: 'tile-w2', ic: 'calendar', cls: dashTone(w2.length, 's-window2'), val: w2.length, title: 'Due ≤ ' + w.w2 + ' days', sub: w2.length ? itemBits(w2) : 'Nothing due in ' + w.w2 + ' days', href: remHref(w2, '#/?level=window2') },
+      { id: 'tile-missing', ic: 'search', cls: dashTone(missing.length, 's-missing'), val: missing.length, title: 'Missing dates', sub: missing.length ? itemBits(missing) : 'Every unit has dates on file', href: remHref(missing, '#/?level=unknown') },
+      { id: 'tile-docs', ic: 'fileText', cls: dashTone(docs.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: docs.length, title: 'Insurance, reg & CVIP', sub: docs.length ? [docs.filter(function (i) { return i.level === 'expired'; }).length + ' expired', docs.filter(function (i) { return i.level === 'window1' || i.level === 'window2'; }).length + ' upcoming'].concat(docs.filter(function (i) { return i.level === 'unknown'; }).length ? [docs.filter(function (i) { return i.level === 'unknown'; }).length + ' missing a date'] : []).join(', ') : 'Documents are current', href: remHref(docs, '#/?cat=document') },
+      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: remHref(maint, '#/?cat=maintenance') }
     ];
     var equip = [
       { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' },
-      { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: '#/units?dnd=1' },
-      { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: '#/inspections?defects=1' },
+      { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: dndHref },
+      { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: defHref },
       { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
       { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' }
     ];
     if (nopt) {
-      equip.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: '#/inspections?pretrip=missing' });
+      equip.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
     }
     var loadTiles = [{ id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : ''), href: '#/loads?month=' + t.slice(0, 7) }];
     var safety = [];
     if (st) {
       safety = [
         { id: 'tile-workers', ic: 'users', cls: st.wkNeed ? 's-window1' : 's-ok', val: st.workers, title: 'Workers', sub: st.wkNeed ? st.wkNeed + ' with missing or expired items' : 'Tickets, pictures and signatures all on file', href: st.wkHref },
-        { id: 'tile-comp', ic: 'chart', cls: st.avg < 100 ? 's-window1' : 's-comp', val: st.avg + '%', title: 'Team compliance', sub: st.need ? st.need + ' of ' + st.workers + ' workers need action' : 'Everyone is up to date', href: '#/compliance' },
-        { id: 'tile-incidents', ic: 'siren', cls: dashTone(st.inc, 's-inc'), val: st.inc, title: 'Open incidents', sub: st.incSub || (st.inc ? 'Open incidents' : 'None open'), href: '#/incidents?status=open' },
-        { id: 'tile-actions', ic: 'target', cls: st.cas ? 's-ca' : 's-ok', val: st.cas, title: 'Open corrective actions', sub: st.overdue ? st.overdue + ' overdue' : (st.cas ? 'None overdue' : 'None open'), href: '#/actions' },
-        { id: 'tile-people', ic: 'award', cls: dashTone(st.ticketsExp, 's-expired', 's-people'), val: st.tickets, title: 'Tickets / licences', sub: st.ticketSub || (st.tickets ? 'Expired or due soon' : 'All current'), href: '#/compliance' },
-        { id: 'tile-mine', ic: 'checkCircle', cls: dashTone(st.mine, 's-window1'), val: st.mine, title: 'Things for you to do', sub: st.mineSub || (st.mine ? 'Items waiting for you' : 'You’re caught up'), href: '#/portal' }
+        { id: 'tile-comp', ic: 'chart', cls: st.avg < 100 ? 's-window1' : 's-comp', val: st.avg + '%', title: 'Team compliance', sub: st.need ? st.need + ' of ' + st.workers + ' workers need action' : 'Everyone is up to date', href: st.compHref },
+        { id: 'tile-incidents', ic: 'siren', cls: dashTone(st.inc, 's-inc'), val: st.inc, title: 'Open incidents', sub: st.incSub || (st.inc ? 'Open incidents' : 'None open'), href: st.incHref },
+        { id: 'tile-actions', ic: 'target', cls: st.cas ? 's-ca' : 's-ok', val: st.cas, title: 'Open corrective actions', sub: st.overdue ? st.overdue + ' overdue' : (st.cas ? 'None overdue' : 'None open'), href: st.actHref },
+        { id: 'tile-people', ic: 'award', cls: dashTone(st.ticketsExp, 's-expired', 's-people'), val: st.tickets, title: 'Tickets / licences', sub: st.ticketSub || (st.tickets ? 'Expired or due soon' : 'All current'), href: st.peopleHref },
+        { id: 'tile-mine', ic: 'checkCircle', cls: dashTone(st.mine, 's-window1'), val: st.mine, title: 'Things for you to do', sub: st.mineSub || (st.mine ? 'Items waiting for you' : 'You’re caught up'), href: st.mineHref }
       ];
     }
     layout('Dashboard', '<h1>' + icon('dashboard') + ' Dashboard</h1><p class="page-lead">Reminders as of ' + prettyDay(t) + '</p>' +
@@ -573,11 +592,12 @@
     var s = (q.q || '').toLowerCase();
     var list = DB.units.filter(function (u) {
       return (!q.type || u.type === q.type) && (!q.status || u.status === q.status) && (q.mine !== '1' || u.driver_id === user.id || equipUnits(myEquip()).indexOf(u.id) >= 0) &&
-        (q.dnd !== '1' || (u.status !== 'sold' && doNotDrive(u.id))) &&
+        (q.dnd !== '1' || (u.status !== 'sold' && doNotDrive(u.id))) && (q.attn !== '1' || openDefects(u.id).length > 0 || items.some(function (i) { return i.unit.id === u.id && i.cat === 'document' && (i.level === 'expired' || i.level === 'window1'); })) &&
         (!s || [u.unit_number, u.vin, u.plate, u.make, u.model].some(function (x) { return x && x.toLowerCase().indexOf(s) >= 0; }));
     }).sort(byUnitType);
     layout(q.dnd === '1' ? 'Do not drive' : 'Units', '<h1>' + (q.dnd === '1' ? 'Do not drive' : 'Trucks, light duty &amp; trailers') + '</h1>' +
       (q.dnd === '1' ? '<p class="page-lead">Units with an open major defect. They must not be driven until repaired.</p>' : '') +
+      (q.attn === '1' ? tileWhy(esc('Showing the ' + list.length + (list.length === 1 ? ' unit' : ' units') + ' with an expired or soon-to-expire document, or an open defect.'), '#/units?mine=1', 'Show all my units') : '') +
       '<form data-form="unit-filter" class="filters card">' + field('Search', 'q', q.q, { placeholder: 'Unit #, VIN, plate…' }) +
       select('Type', 'type', [['', 'All'], ['truck', 'Trucks'], ['light', 'Light duty'], ['trailer', 'Trailers']], q.type) + select('Status', 'status', [['', 'All'], ['active', 'Active'], ['out_of_service', 'Out of service'], ['sold', 'Sold']], q.status) +
       select('Show', 'mine', [['', 'All units'], ['1', 'Mine (assigned or picked)']], q.mine) +
@@ -620,20 +640,23 @@
         '<button class="sm">' + act + '</button>' + (s.id ? '<button type="button" class="sm danger" data-act="delete-schedule" data-id="' + s.id + '">Delete</button>' : '') + '</form>';
     };
     var udefs = openDefects(u.id);
+    var hot = q && q.focus ? String(q.focus).split(',') : [], hotItems = items.filter(function (i) { return hot.indexOf(remKey(i)) >= 0; });
+    var hotWhy = hotItems.length ? tileWhy('<b>Needs attention:</b> ' + hotItems.map(function (i) { return esc(i.kind) + ' — ' + esc(levelLabel(i.level, w).toLowerCase()) + (i.due_date ? ' (' + esc(i.due_date) + ')' : ''); }).join('; ') + '.') : '';
+    if (hotItems.length) requestAnimationFrame(function () { requestAnimationFrame(function () { var el = document.querySelector('tr.tile-hot'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' }); }); });
     if (q && q.log === '1') setTimeout(function () { var el = document.querySelector('form[data-form=log]'); if (el) { el.scrollIntoView(); var t = el.querySelector('[name=work_done]'); if (t) t.focus(); } }, 50);
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + '</h1>' +
-      (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
+      hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
       '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
       '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(u.notes || '—') + '</dd></dl></div>' +
-      '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false) + '</div></div>' +
+      '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
       '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (scheds.map(function (s) {
         var n = nextDue(s, u.odometer), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
-        return '<tr class="r-' + (it ? it.level : '') + '"><td><b>' + esc(s.name) + '</b>' + pending('maintenance_schedules', s.id) + (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + '</td><td>' + [s.interval_km ? km(s.interval_km) : '', s.interval_days ? s.interval_days + ' days' : ''].filter(Boolean).join(' or ') + '</td>' +
+        return '<tr class="r-' + (it ? it.level : '') + (it && hot.indexOf(remKey(it)) >= 0 ? ' tile-hot' : '') + '"><td><b>' + esc(s.name) + '</b>' + pending('maintenance_schedules', s.id) + (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + '</td><td>' + [s.interval_km ? km(s.interval_km) : '', s.interval_days ? s.interval_days + ' days' : ''].filter(Boolean).join(' or ') + '</td>' +
           '<td>' + esc(s.last_done_date || '—') + (s.last_done_km != null ? '<div class="muted">' + km(s.last_done_km) + '</div>' : '') + '</td><td>' + esc(n.due_date || '') + (n.due_km != null ? '<div class="muted">' + km(n.due_km) + '</div>' : '') + ' ' + (it ? badge(it.level, w) : '') + '</td>' +
           (admin ? '<td><details><summary class="btn sm sec">Edit</summary>' + schedForm(s, 'Save') + '</details></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="5" class="muted">No schedules yet.</td></tr>') + '</tbody></table>' +
@@ -927,21 +950,24 @@
       if (localDay(iso) === addDays(today(), -1)) return 'yesterday ' + hhmm(iso);
       return fmtDT(iso);
     }
+    var tripUnit = eq && eq.truck_id && S.get('units', eq.truck_id) ? '&unit=' + eq.truck_id : '';
+    var warnUnits = mine.filter(function (u) { return warn.some(function (i) { return i.unit.id === u.id; }) || myDefs.some(function (d) { return d.unit_id === u.id; }); });
+    var myDefUnits = myDefs.map(function (d) { return d.unit_id; }).filter(function (x, n, a) { return a.indexOf(x) === n; });
     var postSub = todayPost ? ('Completed today ' + hhmm(todayPost.inspected_at)) : (lastPost ? ('End of shift · last one ' + lastWhen(lastPost.inspected_at)) : 'End of shift');
     var todayTiles = [
-      { id: 'tile-pretrip', ic: 'checkCircle', cls: todayPre ? 's-ok' : 's-window1', val: todayPre ? 'Done' : 'Start', valCls: 'lbl', title: 'Pre-trip', sub: todayPre ? ('Completed today ' + hhmm(todayPre.inspected_at) + (todayPre.unit_id ? ' · Unit ' + unitNo(todayPre.unit_id) : '')) : 'Not done today', href: '#/pretrip?kind=pre_trip' },
-      { id: 'tile-posttrip', ic: 'clipboard', cls: todayPost ? 's-ok' : 's-window1', val: todayPost ? 'Done' : 'Due', valCls: 'lbl', title: 'Post-trip', sub: postSub, href: '#/pretrip?kind=post_trip' },
+      { id: 'tile-pretrip', ic: 'checkCircle', cls: todayPre ? 's-ok' : 's-window1', val: todayPre ? 'Done' : 'Start', valCls: 'lbl', title: 'Pre-trip', sub: todayPre ? ('Completed today ' + hhmm(todayPre.inspected_at) + (todayPre.unit_id ? ' · Unit ' + unitNo(todayPre.unit_id) : '')) : 'Not done today', href: '#/pretrip?kind=pre_trip' + (todayPre ? '' : tripUnit) },
+      { id: 'tile-posttrip', ic: 'clipboard', cls: todayPost ? 's-ok' : 's-window1', val: todayPost ? 'Done' : 'Due', valCls: 'lbl', title: 'Post-trip', sub: postSub, href: '#/pretrip?kind=post_trip' + (todayPost ? '' : tripUnit) },
       { id: 'go-flha', ic: 'hardhat', cls: 's-flha', val: 'Start', valCls: 'lbl', title: 'Start FLHA', sub: 'New field-level hazard assessment', href: '#/flha/new' },
       { id: 'go-incident', ic: 'siren', cls: 's-inc', val: 'Report', valCls: 'lbl', title: 'Report incident', sub: 'Near miss, injury or damage', href: '#/incident/new' },
       { id: 'go-inspector', ic: 'eye', cls: eq || bindIds.length ? 's-ok' : 's-missing', val: eq || bindIds.length ? 'Ready' : 'Open', valCls: 'lbl', title: 'Show inspector', sub: eq ? ('Binder for ' + eqNames(eq)) : 'Open the binder for the inspector', href: '#/inspector' }
     ];
     var todo = [
-      { id: 'todo-docs', ic: 'book', cls: tdo.docs.length ? 't-due' : 't-done', val: tdo.docs.length ? tdo.docs.length : '✓', title: tdo.docs.length ? 'Policies to read & sign' : 'Policies signed', sub: tdo.docs.length ? tdo.docs[0].title : 'No policies waiting', href: tdo.docs.length ? '#/doc/' + tdo.docs[0].id : '#/library?cat=policy' },
-      { id: 'todo-bulletins', ic: 'megaphone', cls: tdo.bulletins.length ? 't-info' : 't-done', val: tdo.bulletins.length ? tdo.bulletins.length : '✓', title: 'Bulletins', sub: tdo.bulletins.length ? (tdo.bulletins[0].title || 'Bulletin to acknowledge') : 'Bulletins read', href: '#/bulletins' },
-      { id: 'todo-training', ic: 'shield', cls: tdo.training.length ? 't-due' : 't-done', val: tdo.training.length ? tdo.training.length : '✓', title: 'Training', sub: tdo.training.length ? tdo.training.length + ' assigned' : 'All assigned training is up to date', href: '#/training' },
-      { id: 'todo-tickets', ic: 'award', cls: tdo.tickets ? 't-info' : 't-done', val: tdo.tickets ? tdo.tickets : '✓', title: 'Tickets / licence', sub: tdo.tickets ? 'Expiring or due soon' : 'Tickets current', href: '#/tickets' },
-      { id: 'todo-wallet', ic: 'wallet', cls: tdo.wallet ? 't-due' : 't-done', val: tdo.wallet ? tdo.wallet : '✓', title: 'Wallet cards', sub: tdo.wallet ? (tdo.wallet + ' card' + (tdo.wallet === 1 ? '' : 's') + ' awaiting your signature') : 'All wallet cards signed', href: '#/wallet-cards' },
-      { id: 'todo-actions', ic: 'target', cls: tdo.actions.length ? 't-info' : 't-done', val: tdo.actions.length, title: 'Corrective actions', sub: tdo.actions.length ? tdo.actions.length + ' action' + (tdo.actions.length === 1 ? '' : 's') + ' assigned to you' : 'Nothing assigned to you', href: '#/actions' },
+      { id: 'todo-docs', ic: 'book', cls: tdo.docs.length ? 't-due' : 't-done', val: tdo.docs.length ? tdo.docs.length : '✓', title: tdo.docs.length ? 'Policies to read & sign' : 'Policies signed', sub: tdo.docs.length ? tdo.docs.map(function (d) { return d.title; }).slice(0, 2).join(', ') : 'No policies waiting', href: SF ? SF.todoHref('docs', tdo) : '#/library?cat=policy' },
+      { id: 'todo-bulletins', ic: 'megaphone', cls: tdo.bulletins.length ? 't-info' : 't-done', val: tdo.bulletins.length ? tdo.bulletins.length : '✓', title: 'Bulletins', sub: tdo.bulletins.length ? (tdo.bulletins[0].title || 'Bulletin to acknowledge') : 'Bulletins read', href: SF ? SF.todoHref('bulletins', tdo) : '#/bulletins' },
+      { id: 'todo-training', ic: 'shield', cls: tdo.training.length ? 't-due' : 't-done', val: tdo.training.length ? tdo.training.length : '✓', title: 'Training', sub: tdo.training.length ? tdo.training.length + ' assigned' : 'All assigned training is up to date', href: SF ? SF.todoHref('training', tdo) : '#/training' },
+      { id: 'todo-tickets', ic: 'award', cls: tdo.tickets ? 't-info' : 't-done', val: tdo.tickets ? tdo.tickets : '✓', title: 'Tickets / licence', sub: tdo.tickets ? (tdo.ticketItems || []).map(function (x) { return x.label; }).slice(0, 3).join(', ') || 'Expiring or due soon' : 'Tickets current', href: SF ? SF.todoHref('tickets', tdo) : '#/tickets' },
+      { id: 'todo-wallet', ic: 'wallet', cls: tdo.wallet ? 't-due' : 't-done', val: tdo.wallet ? tdo.wallet : '✓', title: 'Wallet cards', sub: tdo.wallet ? (tdo.wallet + ' card' + (tdo.wallet === 1 ? '' : 's') + ' awaiting your signature') : 'All wallet cards signed', href: SF ? SF.todoHref('wallet', tdo) : '#/wallet-cards' },
+      { id: 'todo-actions', ic: 'target', cls: tdo.actions.length ? 't-info' : 't-done', val: tdo.actions.length, title: 'Corrective actions', sub: tdo.actions.length ? tdo.actions.length + ' action' + (tdo.actions.length === 1 ? '' : 's') + ' assigned to you' : 'Nothing assigned to you', href: SF ? SF.todoHref('actions', tdo) : '#/actions' },
       { id: 'todo-flha', ic: 'hardhat', cls: tdo.flha.length ? 't-info' : 't-done', val: tdo.flha.length, title: 'Open FLHA', sub: tdo.flha.length ? 'Field-level assessment to close out' : 'Nothing to close out', href: tdo.flha.length ? '#/flha/' + tdo.flha[0].id : '#/flha' },
       { id: 'todo-binder', ic: 'binder', cls: gaps ? 't-due' : (soon ? 't-info' : 't-done'), val: gaps || soon || '✓', title: 'Binder papers', sub: gaps ? (gaps + ' item' + (gaps === 1 ? '' : 's') + ' missing / overdue' + (soon ? ' · ' + soon + ' due soon' : '')) : (soon ? soon + ' item' + (soon === 1 ? '' : 's') + ' due ≤ 30 days' : 'Binder papers on file'), href: bindHref }
     ];
@@ -949,10 +975,10 @@
       { id: 'lt-mine', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'My loads — ' + monthLbl, sub: loads.n + ' tickets · ' + n2short(loads.m3) + ' m³ · ' + n2short(loads.hours) + ' hrs · ' + n2short(loads.wait) + ' hr wait', href: '#/loads' },
       { id: 'lt-add-home', ic: 'plus', cls: 's-action', val: 'Add', valCls: 'lbl', title: 'Add load ticket', sub: "New ticket for today's run", href: '#/load/new' },
       { id: 'tile-equip', ic: 'truck', cls: eq ? 's-ok' : 's-window1', val: eq && eq.truck_id ? unitNo(eq.truck_id) : (eqAny && eqAny.truck_id ? unitNo(eqAny.truck_id) : 'Pick'), valCls: (eq && eq.truck_id) || (eqAny && eqAny.truck_id) ? '' : 'lbl', title: 'My equipment today', sub: eq ? (eqNames(eq) + ' · picked ' + hhmm(eq.selected_at)) : (eqAny && equipUnits(eqAny).length ? ('Last picked: ' + eqNames(eqAny) + ' — confirm for today') : 'Pick the truck and trailer(s) for today'), href: '#/equipment' },
-      { id: 'tile-my-units', ic: 'trailer', cls: dashTone(warn.length + myDefs.length, 's-expired', 's-window1'), val: mine.length, title: 'My units', sub: mine.length ? (mine.map(function (u) { return u.unit_number; }).join(', ') + (warn.length || myDefs.length ? ' · ' + warn.length + ' warning' + (warn.length === 1 ? '' : 's') + (myDefs.length ? ', ' + myDefs.length + ' defect' + (myDefs.length === 1 ? '' : 's') : '') : ' · all clear')) : 'No units assigned or picked', href: '#/units?mine=1' },
-      { id: 'tile-expiries', ic: 'calendar', cls: dashTone(warn.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: warn.length, title: 'Expiries on my units', sub: warn.length ? itemBits(warn) : 'Insurance, registration and CVIP are current', href: '#/dashboard' },
-      { id: 'tile-defects', ic: 'alert', cls: dashTone(myDefs.length, 's-defects'), val: myDefs.length, title: 'Open defects', sub: myDefs.length ? myDefs.map(function (d) { return unitNo(d.unit_id) + ' ' + d.item_label + ' (' + d.severity + ')'; }).join(', ') : 'No open defects on your units', href: '#/inspections?defects=1' },
-      { id: 'tile-dnd', ic: 'stop', cls: dashTone(myDnd.length, 's-dnd'), val: myDnd.length, title: 'Do not drive', sub: myDnd.length ? myDnd.map(function (u) { return u.unit_number; }).join(', ') + ' — major defect' : 'None of your units are flagged', href: '#/units?dnd=1' },
+      { id: 'tile-my-units', ic: 'trailer', cls: dashTone(warn.length + myDefs.length, 's-expired', 's-window1'), val: mine.length, title: 'My units', sub: mine.length ? (mine.map(function (u) { return u.unit_number; }).join(', ') + (warn.length || myDefs.length ? ' · ' + warn.length + ' warning' + (warn.length === 1 ? '' : 's') + (myDefs.length ? ', ' + myDefs.length + ' defect' + (myDefs.length === 1 ? '' : 's') : '') : ' · all clear')) : 'No units assigned or picked', href: warnUnits.length === 1 ? remHref(warn.filter(function (i) { return i.unit.id === warnUnits[0].id; }), '#/unit/' + warnUnits[0].id) : warnUnits.length ? '#/units?mine=1&attn=1' : '#/units?mine=1' },
+      { id: 'tile-expiries', ic: 'calendar', cls: dashTone(warn.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: warn.length, title: 'Expiries on my units', sub: warn.length ? itemBits(warn) : 'Insurance, registration and CVIP are current', href: remHref(warn, '#/dashboard?cat=document&level=expired,window1&mine=1') },
+      { id: 'tile-defects', ic: 'alert', cls: dashTone(myDefs.length, 's-defects'), val: myDefs.length, title: 'Open defects', sub: myDefs.length ? myDefs.map(function (d) { return unitNo(d.unit_id) + ' ' + d.item_label + ' (' + d.severity + ')'; }).join(', ') : 'No open defects on your units', href: myDefUnits.length === 1 ? '#/repairs?unit=' + myDefUnits[0] : '#/inspections?defects=1&mine=1' },
+      { id: 'tile-dnd', ic: 'stop', cls: dashTone(myDnd.length, 's-dnd'), val: myDnd.length, title: 'Do not drive', sub: myDnd.length ? myDnd.map(function (u) { return u.unit_number; }).join(', ') + ' — major defect' : 'None of your units are flagged', href: myDnd.length === 1 ? '#/repairs?unit=' + myDnd[0].id : '#/units?dnd=1&mine=1' },
       { id: 'tile-recent', ic: 'clipboard', cls: 's-inspect', val: recentMonth.length, title: 'Recent inspections', sub: insp ? ('Last ' + (KIND_LABEL[insp.kind] || insp.kind) + ' ' + (isToday(insp.inspected_at) ? 'today ' + hhmm(insp.inspected_at) : fmtDT(insp.inspected_at))) : 'None yet', href: '#/inspections' }
     ];
     // last post-trip sub-line can get messy; simplify if needed after tests
@@ -1068,23 +1094,30 @@
 
   // ---------- inspections list / detail / print ----------
   function filteredInspections(q) {
+    var mineIds = q.mine === '1' ? myUnitList().map(function (u) { return u.id; }) : null;
     return inspections().filter(function (i) {
       var day = localDay(i.inspected_at);
-      return (!q.unit || i.unit_id === q.unit || (i.trailer_ids || []).indexOf(q.unit) >= 0) && (!q.driver || i.driver_id === q.driver) &&
+      return (!mineIds || mineIds.indexOf(i.unit_id) >= 0) && (!q.unit || i.unit_id === q.unit || (i.trailer_ids || []).indexOf(q.unit) >= 0) && (!q.driver || i.driver_id === q.driver) &&
         (!q.from || day >= q.from) && (!q.to || day <= q.to) && (q.defects !== '1' || i.result !== 'ok') && (!q.kind || i.kind === q.kind);
     });
   }
   pages.inspections = function (q) {
     var list = filteredInspections(q), units = DB.units.slice().sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); });
     var nopt = q.pretrip === 'missing' ? noPretripToday() : [];
+    var mineIds = q.mine === '1' ? myUnitList().map(function (u) { return u.id; }) : null;
+    var defsOpen = q.defects === '1' ? openDefects().filter(function (d) { return !mineIds || mineIds.indexOf(d.unit_id) >= 0; }) : [];
+    var defMajor = defsOpen.filter(function (d) { return d.severity === 'major'; }).length;
+    var defsPre = defsOpen.filter(function (d) { return d.inspection_id; });
+    var defCard = q.defects === '1' ? tileWhy(esc(defsOpen.length + (defsOpen.length === 1 ? ' open defect' : ' open defects') + (mineIds ? ' on your units' : '') + (defMajor ? ' — ' + defMajor + ' major (do not drive)' : '') + '.'), '#/inspections', 'Show all inspections') +
+      (defsPre.length ? '<div class="card" id="open-defects-list"><h2 style="margin-top:0">Pre-trip defects (' + defsPre.length + ')</h2>' + defectList(defsPre, { unit: true }) + '</div>' : '') : '';
     var missing = q.pretrip === 'missing' ? '<div class="card" id="no-pretrip-list"><h2 style="margin-top:0">No pre-trip today (' + nopt.length + ')</h2>' +
       (nopt.length ? '<div class="chips">' + nopt.map(function (u) { return '<a class="chip" href="#/unit/' + u.id + '">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span></a>'; }).join('') + '</div><p class="muted">' +
         (nopt.basis === 'picked' ? 'Units drivers picked today' : 'Active units (no driver has picked equipment today yet)') + ' with no pre-trip recorded today (' + today() + ').</p>' :
         '<p class="muted">' + (nopt.basis === 'picked' ? 'Every unit drivers picked today has a pre-trip. 🎉' : 'Every active unit has a pre-trip today. 🎉') + '</p>') + '</div>' : '';
-    var sheetOpen = q.defects === '1' ? openDefects().filter(function (d) { return !d.inspection_id; }) : [];
+    var sheetOpen = q.defects === '1' ? defsOpen.filter(function (d) { return !d.inspection_id; }) : [];
     if (sheetOpen.length) missing += '<div class="card" id="sheet-defects"><h2 style="margin-top:0">Repair sheet items (' + sheetOpen.length + ')</h2>' + defectList(sheetOpen, { unit: true }) + '<p class="muted"><a href="#/repairs">Open Repairs needed</a> to see every unit and add more.</p></div>';
     layout(q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Inspections'),
-      '<h1>' + (q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Trip inspections')) + '</h1>' + missing +
+      '<h1>' + (q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Trip inspections')) + '</h1>' + defCard + missing +
       '<form data-form="insp-filter" class="filters card">' +
       select('Unit', 'unit', [['', 'All units']].concat(units.map(function (u) { return [u.id, u.unit_number]; })), q.unit) +
       select('Driver', 'driver', [['', 'All drivers']].concat(DB.users.map(function (u) { return [u.id, u.name]; })), q.driver) +
@@ -1161,7 +1194,7 @@
     var us = repairUnits().filter(function (u) { return openDefects(u.id).length; }), n = openDefects().filter(function (d) { var u = S.get('units', d.unit_id); return u && u.status !== 'sold'; }).length;
     var dnd = us.filter(function (u) { return doNotDrive(u.id); }).length;
     return { id: 'tile-repairs', ic: 'wrench', cls: dashTone(us.length, dnd ? 's-expired' : 's-window1'), val: us.length, title: 'Repairs needed',
-      sub: us.length ? (us.length === 1 ? '1 unit' : us.length + ' units') + ' with open repairs · ' + n + (n === 1 ? ' item' : ' items') + (dnd ? ' · ' + dnd + ' do not drive' : '') : 'Every unit is all good', href: '#/repairs' };
+      sub: us.length ? (us.length === 1 ? '1 unit' : us.length + ' units') + ' with open repairs · ' + n + (n === 1 ? ' item' : ' items') + (dnd ? ' · ' + dnd + ' do not drive' : '') : 'Every unit is all good', href: us.length === 1 ? '#/repairs?unit=' + us[0].id : '#/repairs' };
   }
   function repairLine(i) {
     return '<div class="rp-line" data-line="' + i + '"><input type="text" name="desc_' + i + '" maxlength="300" placeholder="What is wrong? e.g. tire worn" aria-label="Problem ' + (i + 1) + '">' +
@@ -2224,7 +2257,7 @@
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
     parseHash: parseHash, setDirty: function (v) { dirty = v; }, isDirty: function () { return dirty; }, formDirty: formDirty, clearDraft: clearDraft, goBack: goBack, isTopScreen: isTopScreen, parentHash: parentHash, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
-    icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
+    tileWhy: tileWhy, icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
   if (window.FleetBinder) BD = window.FleetBinder(CTX);

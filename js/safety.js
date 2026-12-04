@@ -143,7 +143,7 @@
         var current = held.filter(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; })[0];
         if (!current) {
           var expired = held.filter(function (x) { return sameTicketType(x.ticket_type, type); })[0];
-          items.push({ area: 'Ticket', label: type + ' — ' + (expired ? 'expired' : 'none on file'), ok: false, level: 'expired', href: '#/tickets?worker=' + wid });
+          items.push({ area: 'Ticket', label: type + ' — ' + (expired ? 'expired' : 'none on file'), ok: false, level: 'expired', href: requiredTicketInfo(wid, type).href });
         } else {
           items.push({ area: 'Ticket', label: ticketTypeLabel(current) + (current.expires_on ? ' — expires ' + current.expires_on : ''), ok: true, level: ticketLevel(current), due: current.expires_on, href: '#/ticket/' + current.id });
         }
@@ -179,13 +179,42 @@
     function pctBar(p) { return '<span class="pct ' + (p >= 100 ? 'p-ok' : p >= 75 ? 'p-mid' : 'p-low') + '"><span style="width:' + Math.max(4, p) + '%"></span><b>' + p + '%</b></span>'; }
 
     // ---------- home tiles + nav counts ----------
+    // The worker's own ticket to-dos: licence / medical expiring, and required tickets that are missing, expired or expiring (each links to that ticket)
+    function ticketTodo(wid) {
+      var rec = recordOf(wid), out = [];
+      if (rec) [['Licence', rec.licence_expiry], ['Medical', rec.medical_expiry]].forEach(function (x) {
+        var l = x[1] && level(x[1]);
+        if (l === 'expired' || l === 'window1') out.push({ label: x[0] + (l === 'expired' ? ' expired' : ' expiring'), href: '#/worker/' + wid, level: l });
+      });
+      requiredTickets().forEach(function (type) {
+        var i = requiredTicketInfo(wid, type), sh = ticketTypeShort(type);
+        if (i.status === 'Missing') out.push({ label: sh + ' missing', href: i.href, level: 'expired', type: type });
+        else if (i.status === 'Expired') out.push({ label: sh + ' expired', href: i.href, level: 'expired', type: type });
+        else if (i.status === 'Expiring') out.push({ label: sh + ' expiring', href: i.href, level: 'window1', type: type });
+      });
+      return out;
+    }
     function todo(wid) {
-      var rec = recordOf(wid), lic = rec ? [rec.licence_expiry, rec.medical_expiry].filter(function (d) { var l = d && level(d); return l === 'expired' || l === 'window1'; }) : [];
-      var missingReq = requiredTickets().filter(function (type) { return !ticketsOf(wid).some(function (x) { return sameTicketType(x.ticket_type, type) && ticketLevel(x) !== 'expired'; }); });
-      var wallet = list('wallet_cards').filter(function (c) { return c.worker_id === wid && c.status !== 'fully_signed'; }).length;
-      return { docs: docsToSign(wid), tickets: lic.length + missingReq.length, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
+      var tix = ticketTodo(wid);
+      var cards = list('wallet_cards').filter(function (c) { return c.worker_id === wid && c.status !== 'fully_signed'; });
+      return { docs: docsToSign(wid), tickets: tix.length, ticketItems: tix, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
         flha: list('hazard_assessments').filter(function (h) { return h.worker_id === wid && h.status === 'open'; }),
-        wallet: wallet };
+        wallet: cards.length, walletCards: cards };
+    }
+    // Where a to-do tile goes: the one thing waiting, or the list filtered to what is waiting
+    function todoHref(key, t) {
+      t = t || todo(me().id);
+      var one = function (arr, f) { return arr.length === 1 ? f(arr[0]) : null; };
+      switch (key) {
+        case 'docs': return one(t.docs, function (d) { return '#/doc/' + d.id; }) || (t.docs.length ? '#/library?need=1' : '#/library?cat=policy');
+        case 'bulletins': return one(t.bulletins, function (b) { return '#/bulletin/' + b.id; }) || (t.bulletins.length ? '#/bulletins?need=1' : '#/bulletins');
+        case 'training': return one(t.training, function (c) { return '#/course/' + c.id; }) || (t.training.length ? '#/training?need=1' : '#/training');
+        case 'tickets': return one(t.ticketItems || [], function (x) { return x.href; }) || (t.tickets ? '#/tickets?mine=1&need=1' : '#/tickets');
+        case 'wallet': return one(t.walletCards || [], function (c) { return '#/wallet-cards/' + c.id; }) || '#/wallet-cards';
+        case 'actions': return one(t.actions, function (a) { return '#/action/' + a.id; }) || (t.actions.length ? '#/actions?status=open' : '#/actions');
+        case 'flha': return one(t.flha, function (h) { return '#/flha/' + h.id; }) || (t.flha.length ? '#/flha' : '#/flha');
+      }
+      return '#/portal';
     }
     function navCounts() {
       if (!me() || !S()) return {};
@@ -224,6 +253,12 @@
       });
       return out.sort(function (a, b) { return C.RANK[a.i.level] - C.RANK[b.i.level] || String(a.i.due).localeCompare(String(b.i.due)); });
     }
+    // Tickets / licences tile: dated items that are expired or due within the first window, plus required tickets that are missing or expired with no replacement
+    function peopleProblems() {
+      var out = peopleExpiries().filter(function (x) { return x.i.level === 'expired' || x.i.level === 'window1'; });
+      workers().forEach(function (w) { compliance(w.id).items.forEach(function (i) { if (i.area === 'Ticket' && !i.ok && !i.due) out.push({ w: w, i: i }); }); });
+      return out;
+    }
     function dashStats() {
       var ws = workers(), comp = ws.map(function (w) { return compliance(w.id); });
       var avg = comp.length ? Math.round(comp.reduce(function (s, c) { return s + c.pct; }, 0) / comp.length) : 100;
@@ -231,11 +266,19 @@
       var inc = list('incidents').filter(function (i) { return i.status !== 'closed'; });
       var cas = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; });
       var od = cas.filter(overdue);
-      var exp = peopleExpiries();
-      var expNow = exp.filter(function (x) { return x.i.level === 'expired' || x.i.level === 'window1'; });
-      var expiredN = exp.filter(function (x) { return x.i.level === 'expired'; }).length;
-      var soonN = exp.filter(function (x) { return x.i.level === 'window1'; }).length;
       var t = todo(me().id);
+      var expNow = peopleProblems();
+      var expiredN = expNow.filter(function (x) { return x.i.level === 'expired'; }).length;
+      var soonN = expNow.filter(function (x) { return x.i.level === 'window1'; }).length;
+      var unver = list('tickets').filter(function (x) { return !x.verified; }).length;
+      var pplIds = expNow.map(function (x) { return x.w.id; }).filter(function (x, n, a) { return a.indexOf(x) === n; });
+      var pplHref = expNow.length === 1 ? expNow[0].i.href : pplIds.length === 1 ? '#/worker/' + pplIds[0] : expNow.length ? '#/tickets?attn=1' : unver ? '#/tickets?verified=0' : '#/compliance';
+      var needW = ws.filter(function (w, n) { return comp[n].pct < 100; });
+      var compHref = needW.length === 1 ? '#/worker/' + needW[0].id : needW.length ? '#/compliance?need=1' : '#/compliance';
+      var incHref = inc.length === 1 ? '#/incident/' + inc[0].id : '#/incidents?status=open';
+      var actHref = cas.length === 1 ? '#/action/' + cas[0].id : '#/actions?status=open';
+      var mineKeys = [['docs', t.docs.length], ['bulletins', t.bulletins.length], ['training', t.training.length], ['tickets', t.tickets], ['actions', t.actions.length], ['flha', t.flha.length], ['wallet', t.wallet || 0]].filter(function (k) { return k[1]; });
+      var mineHref = mineKeys.length === 1 ? todoHref(mineKeys[0][0], t) : '#/portal';
       var mine = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + t.flha.length + (t.wallet || 0);
       var bits = [];
       if (t.docs.length) bits.push('Policy to sign');
@@ -249,9 +292,9 @@
         var last = inc.slice().sort(function (a, b) { return String(b.occurred_on || b.created_at || '').localeCompare(String(a.occurred_on || a.created_at || '')); })[0];
         incSub = last && (last.occurred_on || last.title) ? ((last.title ? last.title + (last.occurred_on ? ' · ' + last.occurred_on : '') : last.occurred_on) + ', still open') : inc.length + ' open';
       }
-      var ticketSub = !expNow.length ? 'All current' : ((expiredN ? expiredN + ' expired' : '') + (expiredN && soonN ? ', ' : '') + (soonN ? soonN + ' due ≤ 30 days' : ''));
+      var ticketSub = (!expNow.length ? 'All current' : ((expiredN ? expiredN + ' expired or missing' : '') + (expiredN && soonN ? ', ' : '') + (soonN ? soonN + ' due ≤ 30 days' : ''))) + (unver ? ' · ' + unver + ' to verify' : '');
       var wAtt = workerAttention();
-      return { wkNeed: wAtt.length, wkHref: workersTileHref(), wkNames: wAtt.map(function (w) { return w.name; }), avg: avg, workers: ws.length, need: need, inc: inc.length, incSub: incSub, cas: cas.length, overdue: od.length, tickets: expNow.length, ticketsExp: expiredN, ticketSub: ticketSub, mine: mine, mineSub: bits.length ? bits.join(', ') : 'You’re caught up' };
+      return { wkNeed: wAtt.length, wkHref: workersTileHref(), wkNames: wAtt.map(function (w) { return w.name; }), avg: avg, workers: ws.length, need: need, inc: inc.length, incSub: incSub, cas: cas.length, overdue: od.length, tickets: expNow.length, ticketsExp: expiredN, unverified: unver, ticketSub: ticketSub, mine: mine, mineSub: bits.length ? bits.join(', ') : 'You’re caught up', compHref: compHref, incHref: incHref, actHref: actHref, peopleHref: pplHref, mineHref: mineHref };
     }
     function adminDash() {
       var ws = workers(), comp = ws.map(function (w) { return compliance(w.id); }), avg = comp.length ? Math.round(comp.reduce(function (s, c) { return s + c.pct; }, 0) / comp.length) : 100;
@@ -414,8 +457,10 @@
     }
     pages.library = function (q) {
       var cat = DOC_CATS[q.cat] && q.cat !== 'sds' ? q.cat : 'policy', all = docs(cat), A = admin();
+      var need = q.need === '1' ? docsToSign(me().id) : null;
+      if (need) all = need;
       var tabs = ['policy', 'procedure', 'form', 'other'].map(function (c) { return '<a class="btn sm ' + (c === cat ? '' : 'sec') + '" href="#/library?cat=' + c + '">' + DOC_CATS[c] + '</a>'; }).join('') + '<a class="btn sm sec" href="#/sds">SDS</a>';
-      C.layout(DOC_CATS[cat], '<h1>' + DOC_CATS[cat] + '</h1><div class="actions">' + tabs + (A ? '<a class="btn sm" href="#/doc/new?cat=' + cat + '" id="new-doc">+ New ' + DOC_ONE[cat] + '</a>' : '') + '</div>' +
+      C.layout(DOC_CATS[cat], '<h1>' + (need ? 'To read &amp; sign' : DOC_CATS[cat]) + '</h1>' + (need ? C.tileWhy(plural(need.length, 'document') + ' waiting for your signature.', '#/library?cat=policy', 'Show all policies') : '') + '<div class="actions">' + tabs + (A ? '<a class="btn sm" href="#/doc/new?cat=' + cat + '" id="new-doc">+ New ' + DOC_ONE[cat] + '</a>' : '') + '</div>' +
         (cat === 'policy' ? '<p class="muted">Company safety policies. When a policy changes, a new version is published and everyone it applies to signs again.</p>' : cat === 'procedure' ? '<p class="muted">Safe job procedures (how to do a task safely, step by step).</p>' : '') +
         (all.length ? '<div class="doc-list">' + all.map(function (d) {
           var sc = A && d.requires_signoff ? signCount(d) : null;
@@ -552,9 +597,10 @@
     // =====================================================================
     var PRIO = { info: ['Info', 'b-unknown'], important: ['Important', 'b-window1'], urgent: ['URGENT', 'b-expired'] };
     function prio(p) { var x = PRIO[p] || PRIO.info; return '<span class="badge ' + x[1] + '">' + x[0] + '</span>'; }
-    pages.bulletins = function () {
+    pages.bulletins = function (q) {
       var A = admin(), all = A ? list('bulletins').sort(function (a, b) { return String(b.published_at || b.created_at).localeCompare(String(a.published_at || a.created_at)); }) : liveBulletins();
-      C.layout('Bulletins', '<h1>Bulletins</h1>' + (A ? '<div class="actions"><a class="btn" href="#/bulletin/new" id="new-bulletin">+ New bulletin</a></div>' : '') +
+      var need = q && q.need === '1'; if (need) all = bulletinsToAck(me().id);
+      C.layout('Bulletins', '<h1>Bulletins</h1>' + (need ? C.tileWhy(plural(all.length, 'bulletin') + ' waiting for you to acknowledge.', '#/bulletins', 'Show all bulletins') : '') + (A ? '<div class="actions"><a class="btn" href="#/bulletin/new" id="new-bulletin">+ New bulletin</a></div>' : '') +
         (all.length ? all.map(function (b) {
           var need = b.requires_ack && inAudience(b, me().id) && !ackOf('bulletin', b, me().id), rc = A ? workers().filter(function (w) { return inAudience(b, w.id); }) : [];
           return '<a class="card doc-row' + (need ? ' needs' : '') + '" href="#/bulletin/' + b.id + '" data-bulletin="' + b.id + '"><div>' + prio(b.priority) + ' <b>' + esc(b.title) + '</b>' + (b.published ? '' : ' <span class="badge b-window2">Draft</span>') +
@@ -759,6 +805,7 @@
       var A = admin(), st = q.status || '', all = list('incidents').filter(function (i) { return (A || i.reported_by === me().id) && (!st || (st === 'open' ? i.status !== 'closed' : i.status === st)); }).sort(function (a, b) { return String(b.occurred_at).localeCompare(String(a.occurred_at)); });
       var b = function (v, l) { return '<a class="btn sm ' + (st === v ? '' : 'sec') + '" href="#/incidents' + (v ? '?status=' + v : '') + '">' + l + '</a>'; };
       C.layout('Incidents', '<h1>Incidents &amp; near misses</h1><div class="actions"><a class="btn big report-btn" href="#/incident/new" id="new-incident">🚨 Report incident / near miss</a></div>' +
+        (st === 'open' ? C.tileWhy(plural(all.length, 'incident') + ' still open (not closed out).', '#/incidents', 'Show all incidents') : '') +
         '<div class="actions">' + b('', 'All') + b('open', 'Open') + b('reported', 'New') + b('investigating', 'Investigating') + b('closed', 'Closed') + (A ? '<button class="btn sm sec" data-act="sf-csv-incidents">⬇ CSV</button>' : '') + '</div>' +
         (all.length ? '<div class="card table-wrap"><table><thead><tr><th>When</th><th>What</th>' + (A ? '<th class="hide-sm">Reported by</th>' : '') + '<th>Status</th></tr></thead><tbody>' + all.map(function (i) {
           return '<tr class="' + (i.status === 'closed' ? '' : 'r-window1') + '" data-incident="' + i.id + '"><td>' + esc(C.fmtDT(i.occurred_at)) + '</td><td><a href="#/incident/' + i.id + '"><b>' + esc(INC_TYPES[i.incident_type] || i.incident_type) + '</b></a>' + (i.injury ? ' <span class="badge b-expired">Injury</span>' : '') +
@@ -851,7 +898,7 @@
     pages.actions = function (q) {
       var A = admin(), st = q.status || 'open', all = list('corrective_actions').filter(function (a) { return (A || a.owner_id === me().id) && (st === 'all' || (st === 'open' ? a.status !== 'closed' : st === 'overdue' ? overdue(a) : a.status === st)); });
       var b = function (v, l) { return '<a class="btn sm ' + (st === v ? '' : 'sec') + '" href="#/actions?status=' + v + '">' + l + '</a>'; };
-      C.layout('Corrective actions', '<h1>Corrective actions</h1>' + (A ? '<div class="actions"><a class="btn" href="#/action/new" id="new-action">+ New corrective action</a></div>' : '<p class="muted">Actions assigned to you. Mark them done when finished; an admin then signs them off.</p>') +
+      C.layout('Corrective actions', '<h1>Corrective actions</h1>' + (q.status === 'open' ? C.tileWhy(plural(all.length, 'corrective action') + ' open' + (all.filter(overdue).length ? ', ' + all.filter(overdue).length + ' overdue' : '') + '.', '#/actions?status=all', 'Show all') : '') + (A ? '<div class="actions"><a class="btn" href="#/action/new" id="new-action">+ New corrective action</a></div>' : '<p class="muted">Actions assigned to you. Mark them done when finished; an admin then signs them off.</p>') +
         '<div class="actions">' + b('open', 'Open') + b('overdue', 'Overdue') + b('done', 'Waiting sign-off') + b('closed', 'Closed') + b('all', 'All') + '</div><div class="card">' + actionTable(all) + '</div>');
     };
     pages.actionNew = function (q) {
@@ -899,10 +946,11 @@
       if (l === 'missing') return c.required && inAudience(c, wid) ? '<span class="badge b-expired">Assigned — not done</span>' : '<span class="badge b-unknown">Not taken</span>';
       return l === 'ok' ? '<span class="badge b-ok">✓ Completed ' + esc(r.completed_on) + (r.expires_on ? ' · renew by ' + esc(r.expires_on) : '') + '</span>' : C.badge(l, w).replace('</span>', ' · renew by ' + esc(r.expires_on) + '</span>');
     }
-    pages.training = function () {
+    pages.training = function (q) {
       var A = admin(), cs = list('courses').filter(function (c) { return c.published || A; }).sort(function (a, b) { return (b.required - a.required) || a.title.localeCompare(b.title); });
       var mineRecs = records(me().id);
-      C.layout('Training', '<h1>Training</h1>' + (A ? '<div class="actions"><a class="btn" href="#/course/new" id="new-course">+ New course</a><a class="btn sec" href="#/training/record/new">+ Record outside training</a></div>' : '') +
+      var need = q && q.need === '1'; if (need) { var due = coursesDue(me().id).map(function (c) { return c.id; }); cs = cs.filter(function (c) { return due.indexOf(c.id) >= 0; }); }
+      C.layout('Training', '<h1>Training</h1>' + (need ? C.tileWhy(plural(cs.length, 'course') + ' assigned to you that ' + (cs.length === 1 ? 'is' : 'are') + ' not completed, expired or due soon.', '#/training', 'Show all training') : '') + (A ? '<div class="actions"><a class="btn" href="#/course/new" id="new-course">+ New course</a><a class="btn sec" href="#/training/record/new">+ Record outside training</a></div>' : '') +
         (cs.length ? '<div class="doc-list">' + cs.map(function (c) {
           var due = coursesDue(me().id).indexOf(c) >= 0, n = A ? workers().filter(function (w) { return c.required && inAudience(c, w.id); }) : [];
           return '<a class="card doc-row' + (due ? ' needs' : '') + '" href="#/course/' + c.id + '" data-course="' + c.id + '"><div><b>' + esc(c.title) + '</b>' + (c.published ? '' : ' <span class="badge b-window2">Draft</span>') +
@@ -1068,7 +1116,7 @@
       var otherHref = '#/ticket/new?other=1' + (A && !self ? '&worker=' + wid : '');
       var reqBlock = '<h2>Required tickets</h2>' +
         (reqT.length
-          ? '<div class="dash-grid" id="required-tickets">' + reqT.map(function (type) { return requiredTicketTile(wid, type); }).join('') + '</div>'
+          ? '<div class="dash-grid" id="required-tickets">' + reqT.filter(function (type) { return !opts.onlyNeed || requiredTicketInfo(wid, type).status !== 'Valid'; }).map(function (type) { return requiredTicketTile(wid, type); }).join('') + '</div>'
           : '<div class="card" id="required-tickets"><p class="muted">The office has not set required tickets yet.</p></div>') +
         (opts.hideAdd ? '' : '<div class="actions"><a class="btn sm" href="#/ticket/new' + (A && !self ? '?worker=' + wid : '') + '" id="new-ticket">+ Add a required ticket</a></div>');
       var otherTitle = self ? 'My other tickets' : 'Other tickets';
@@ -1082,16 +1130,25 @@
     pages.tickets = function (q) {
       var A = admin();
       if (!A || q.mine) {
-        var sec = ticketsSections(me().id);
+        var needOnly = q.need === '1', todoList = needOnly ? ticketTodo(me().id) : [];
+        var sec = ticketsSections(me().id, { onlyNeed: needOnly });
         return C.layout('My tickets', '<h1>My tickets &amp; certificates</h1>' +
+          (needOnly ? C.tileWhy('<b>Needs attention:</b> ' + (todoList.length ? todoList.map(function (x) { return '<a href="' + x.href + '">' + esc(x.label) + '</a>'; }).join(', ') : 'nothing — all your tickets are current') + '.', '#/tickets?mine=1', 'Show all my tickets') : '') +
           (sec.miss.length ? '<div class="flash err">Required and missing / expired: <b>' + sec.miss.map(esc).join(', ') + '</b></div>' : '') +
           sec.html +
           '<p class="muted">Take a photo or attach a PDF of the card. An admin checks it and marks it verified.</p>');
       }
-      var lvF = q.level || '', wF = q.worker || '', all = list('tickets').filter(function (t) { var l = ticketLevel(t); return (!wF || t.worker_id === wF) && (!lvF || (lvF === 'due' ? l === 'expired' || l === 'window1' || l === 'window2' : l === lvF)); })
+      var lvF = q.level || '', wF = q.worker || '', unverOnly = q.verified === '0', all = list('tickets').filter(function (t) { var l = ticketLevel(t); return (!wF || t.worker_id === wF) && (!unverOnly || !t.verified) && (!lvF || (lvF === 'due' ? l === 'expired' || l === 'window1' || l === 'window2' : l === lvF)); })
         .sort(function (a, b) { return C.RANK[ticketLevel(a)] - C.RANK[ticketLevel(b)] || String(a.expires_on || '9').localeCompare(String(b.expires_on || '9')); });
       var req = requiredTickets();
-      C.layout('Tickets', '<h1>Tickets &amp; certificates</h1><form class="filters card" data-form="sf-ticket-filter">' + select('Worker', 'worker', workerOptions('All workers'), wF) +
+      var attn = q.attn === '1' ? peopleProblems() : null, wk = C.windows();
+      C.layout('Tickets', '<h1>Tickets &amp; certificates</h1>' +
+        (attn ? C.tileWhy(plural(attn.length, 'ticket / licence item') + ' expired, missing or due within ' + wk.w1 + ' days.', '#/tickets', 'Show all tickets') +
+          '<div class="card table-wrap" id="tickets-attention"><table><thead><tr><th>Worker</th><th>Item</th><th>Status</th></tr></thead><tbody>' + attn.map(function (x) {
+            return '<tr class="r-' + x.i.level + '" data-attn="' + x.w.id + '"><td><a href="#/worker/' + x.w.id + '"><b>' + esc(x.w.name) + '</b></a></td><td><a href="' + x.i.href + '">' + esc(x.i.label) + '</a><div class="muted">' + esc(x.i.area) + (x.i.due ? ' · ' + esc(x.i.due) : '') + '</div></td><td>' + C.badge(x.i.level, wk) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '') +
+        (unverOnly ? C.tileWhy(plural(all.length, 'ticket') + ' waiting for an admin to check the original card and mark it verified.', '#/tickets', 'Show all tickets') : '') +
+        '<form class="filters card" data-form="sf-ticket-filter">' + select('Worker', 'worker', workerOptions('All workers'), wF) +
         select('Show', 'level', [['', 'All'], ['due', 'Expired or expiring'], ['expired', 'Expired'], ['window1', 'Due soon']], lvF) + '<button class="sm">Filter</button><a class="btn sm" href="#/ticket/new' + (wF ? '?worker=' + wF : '') + '" id="new-ticket">+ Add ticket</a>' +
         '<button type="button" class="btn sm sec" data-act="sf-csv-tickets">⬇ CSV</button></form><div class="card">' + ticketRows(all, true) + '</div>' +
         (adminUI() ? ('<h2>Tickets every worker must hold</h2><div id="required-tickets-form"><div class="dash-grid">' + TICKET_TYPES.filter(function (t) { return t !== 'Other'; }).map(function (t) {
@@ -1339,15 +1396,17 @@
         hire_date: dt(d.hire_date), licence_class: str(d.licence_class), licence_province: d.licence_province || 'AB', licence_number: str(d.licence_number), licence_expiry: dt(d.licence_expiry), medical_expiry: dt(d.medical_expiry),
         abstract_date: dt(d.abstract_date), air_brake: !!d.air_brake, notes: str(d.notes) })).then(function () { C.flash('ok', 'Details saved.' + offlineNote()); C.go('#/worker/' + wid); });
     };
-    pages.compliance = function () {
+    pages.compliance = function (q) {
       if (!admin()) return C.denied();
       var ws = workers(), rows = ws.map(function (w) { return { w: w, c: compliance(w.id) }; }).sort(function (a, b) { return a.c.pct - b.c.pct; });
+      var needOnly = q && q.need === '1';
       var avg = rows.length ? Math.round(rows.reduce(function (s, r) { return s + r.c.pct; }, 0) / rows.length) : 100;
       var cas = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; }), od = cas.filter(overdue), exp = peopleExpiries();
       var unsigned = rows.reduce(function (s, r) { return s + r.c.problems.filter(function (i) { return i.area === 'Sign-off'; }).length; }, 0), train = rows.reduce(function (s, r) { return s + r.c.problems.filter(function (i) { return i.area === 'Training'; }).length; }, 0);
       var tix = rows.reduce(function (s, r) { return s + r.c.problems.filter(function (i) { return i.area === 'Ticket' || i.area === 'Licence'; }).length; }, 0);
       var overdueItems = []; rows.forEach(function (r) { r.c.problems.forEach(function (i) { overdueItems.push({ w: r.w, i: i }); }); });
-      C.layout('Compliance', '<h1>Compliance dashboard</h1><div class="stats"><div class="stat s-comp"><b id="team-pct">' + avg + '%</b>Team compliance</div><div class="stat s-expired"><b>' + rows.filter(function (r) { return r.c.pct < 100; }).length + '</b>Workers not at 100%</div>' +
+      var allRows = rows; if (needOnly) rows = rows.filter(function (r) { return r.c.pct < 100; });
+      C.layout('Compliance', '<h1>Compliance dashboard</h1>' + (needOnly ? C.tileWhy(rows.length + ' of ' + allRows.length + ' workers are below 100% — open a name to see what is missing.', '#/compliance', 'Show all workers') : '') + '<div class="stats"><div class="stat s-comp"><b id="team-pct">' + avg + '%</b>Team compliance</div><div class="stat s-expired"><b>' + rows.filter(function (r) { return r.c.pct < 100; }).length + '</b>Workers not at 100%</div>' +
         '<div class="stat s-window1"><b>' + unsigned + '</b>Missing sign-offs</div><div class="stat s-window2"><b>' + train + '</b>Training due</div><div class="stat s-dnd"><b>' + tix + '</b>Tickets / licences expired or missing</div>' +
         '<a class="stat s-ca" href="#/actions?status=overdue"><b>' + od.length + '</b>Overdue corrective actions (' + cas.length + ' open)</a></div>' +
         '<div class="actions"><button class="btn sm sec" data-act="sf-csv-compliance">⬇ Export CSV</button><button class="btn sm sec" onclick="window.print()">🖨 Print</button></div>' +
@@ -1408,7 +1467,7 @@
     }
 
     return {
-      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, ticketGaps: ticketGaps, workerAttention: workerAttention, workersTileHref: workersTileHref, todo: todo,
+      route: route, navCounts: navCounts, todoTiles: todoTiles, adminDash: adminDash, dashStats: dashStats, compliance: compliance, ticketGaps: ticketGaps, workerAttention: workerAttention, workersTileHref: workersTileHref, todo: todo, todoHref: todoHref, ticketTodo: ticketTodo, peopleProblems: peopleProblems,
       tableNames: { worker_records: 'Worker details', tickets: 'Ticket', documents: 'Document', bulletins: 'Bulletin', acknowledgements: 'Signature / acknowledgement', meetings: 'Safety meeting',
         hazard_assessments: 'Hazard assessment', incidents: 'Incident report', corrective_actions: 'Corrective action', courses: 'Course', course_keys: 'Quiz answers', course_attempts: 'Quiz answers', training_records: 'Training record', wallet_cards: 'Wallet card' }
     };

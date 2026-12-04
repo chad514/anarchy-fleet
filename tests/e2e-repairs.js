@@ -69,7 +69,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await A.p.fill('[name=desc_1]', 'Passenger mirror loose');
   await A.p.click('[data-act=rs-add-line]'); await A.p.fill('[name=desc_3]', 'Wipers streak');
   await shot(A.p, 'repairs-02-sheet-filled-desktop', true);
-  await A.p.click('#rs-submit'); await A.p.waitForSelector('#rp-unit');
+  await A.p.click('#rs-submit'); await A.p.waitForFunction(() => /3 repairs added to T-102/.test(document.body.innerText)); // (the tile now opens the unit panel directly, so #rp-unit is already on screen)
   ok(await A.p.evaluate(() => /3 repairs added to T-102/.test(document.body.innerText)), 'sheet saved: 3 repairs added to T-102');
   await synced(A.p);
   let rows = await q("select item_label, severity, status, inspection_id, item_key, photo_paths, reported_by from defects where unit_id=$1 order by item_label", [U['T-102']]);

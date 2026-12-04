@@ -138,7 +138,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(await E.p.evaluate(() => document.getElementById('todo-docs').classList.contains('t-done')), 'the policy tile turns green once signed');
 
   // bulletin acknowledgement
-  await E.p.click('#todo-bulletins'); await E.p.waitForSelector('.doc-row.needs'); await E.p.click('.doc-row.needs'); await E.p.click('#ack-bulletin'); await E.p.waitForSelector('text=bulletin acknowledged'); await synced(E.p);
+  await E.p.click('#todo-bulletins'); await E.p.waitForSelector('#ack-bulletin'); ok(/^#\/bulletin\/[0-9a-f-]{36}$/.test(await E.p.evaluate(() => location.hash)), 'the one waiting bulletin opens straight from its tile'); await E.p.click('#ack-bulletin'); await E.p.waitForSelector('text=bulletin acknowledged'); await synced(E.p);
   ok((await q("select count(*)::int n from acknowledgements where kind='bulletin' and worker_id=$1", [wes]))[0].n === 1, 'worker acknowledges the bulletin (read receipt on the server)');
 
   // training quiz: fail, then pass -> completion issued by the server
@@ -175,7 +175,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(await A.p.evaluate(() => /Close the 1 open corrective action first/.test(document.querySelector('.sf-errors').textContent)), 'an incident cannot be closed while a corrective action is open');
   // worker completes it
   await syncNow(E.p); await go(E.p, '#/', '#todo-actions');
-  await E.p.click('#todo-actions'); await E.p.click('[data-action] a'); await E.p.waitForSelector('form[data-form=sf-action-update]');
+  await E.p.click('#todo-actions'); await E.p.waitForSelector('form[data-form=sf-action-update]'); ok(/^#\/action\/[0-9a-f-]{36}$/.test(await E.p.evaluate(() => location.hash)), 'the one corrective action opens straight from its tile');
   ok(await E.p.evaluate(() => ![...document.querySelectorAll('[name=status] option')].some(o => o.value === 'closed')), 'the worker cannot close it themselves (only mark it done)');
   await E.p.selectOption('[name=status]', 'done'); await E.p.fill('[name=completion_note]', 'Talked with dispatch: spotter for all yard backing.'); await E.p.click('form[data-form=sf-action-update] button'); await E.p.waitForSelector('text=Saved'); await synced(E.p);
   ok((await q('select status from corrective_actions where id=$1', [ca.id]))[0].status === 'done', 'worker marks the corrective action done');
