@@ -43,7 +43,7 @@ create table if not exists public.invites (
 create table if not exists public.units (
   id                    uuid primary key default gen_random_uuid(),
   unit_number           text not null,
-  type                  text not null default 'truck' check (type in ('truck', 'trailer')),
+  type                  text not null default 'truck' check (type in ('truck', 'trailer', 'light')),
   make                  text,
   model                 text,
   year                  integer,
@@ -3639,3 +3639,25 @@ drop policy if exists courses_read on public.courses;
 create policy courses_read on public.courses for select to authenticated using (
   public.is_admin() or (public.is_member() and published and (
     audience in ('all', 'employee') or (audience = 'selected' and (select auth.uid()) = any (assigned_to)))));
+
+-- ---- fleet_36_light_duty ----
+-- Adds type = 'light' (Light duty) alongside truck and trailer. The three
+-- live unit updates are only in supabase/fleet_36_light_duty.sql, so re-running
+-- schema.sql never changes existing unit rows.
+do $$
+declare r record;
+begin
+  for r in
+    select c.conname
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public' and t.relname = 'units' and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ~* '\mtype\M'
+      and pg_get_constraintdef(c.oid) ~* 'truck'
+  loop
+    execute format('alter table public.units drop constraint if exists %I', r.conname);
+  end loop;
+  alter table public.units add constraint units_type_check
+    check (type in ('truck', 'trailer', 'light'));
+end $$;

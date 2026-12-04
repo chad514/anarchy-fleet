@@ -9,6 +9,15 @@
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
+  var UNIT_TYPE = { truck: 'Truck', light: 'Light duty', trailer: 'Trailer' };
+  var UNIT_TYPE_RANK = { truck: 0, light: 1, trailer: 2 };
+  function typeLabel(typ) { return UNIT_TYPE[typ] || typ || ''; }
+  function isPowerUnit(u) { return !!u && u.type !== 'trailer'; }
+  function byUnitType(a, b) {
+    var ra = UNIT_TYPE_RANK[a.type], rb = UNIT_TYPE_RANK[b.type];
+    if (ra == null) ra = 9; if (rb == null) rb = 9;
+    return ra !== rb ? ra - rb : a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true });
+  }
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
   var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
@@ -459,7 +468,7 @@
   function myUnitList() {
     var picked = equipUnits(myEquip()).map(function (id) { return S.get('units', id); }).filter(Boolean);
     return picked.concat(DB.units.filter(function (u) { return u.driver_id === user.id && u.status !== 'sold' && picked.indexOf(u) < 0; })
-      .sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; }));
+      .sort(byUnitType));
   }
   function moneyShort(v) {
     return '$' + (Math.round((+v || 0) * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -491,6 +500,7 @@
     var docs = ofCat('document'), maint = ofCat('maintenance');
     var inService = units.filter(function (u) { return u.status !== 'sold'; });
     var trucks = inService.filter(function (u) { return u.type === 'truck'; }).length;
+    var light = inService.filter(function (u) { return u.type === 'light'; }).length;
     var trailers = inService.filter(function (u) { return u.type === 'trailer'; }).length;
     var defs = openDefects(), major = defs.filter(function (d) { return d.severity === 'major'; });
     var dnd = units.filter(function (u) { return u.status !== 'sold' && doNotDrive(u.id); });
@@ -508,7 +518,7 @@
       { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: '#/?cat=maintenance' }
     ];
     var equip = [
-      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + trailers + ' trailers', href: '#/units' },
+      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' },
       { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: '#/units?dnd=1' },
       { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: '#/inspections?defects=1' },
       { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
@@ -542,6 +552,18 @@
     return dashReminders(q || {});
   };
 
+  function unitListRows(list, w, worst) {
+    if (!list.length) return '<tr><td colspan="10" class="muted">No units found.</td></tr>';
+    var html = '', last = null, titles = { truck: 'Trucks', light: 'Light duty', trailer: 'Trailers' };
+    list.forEach(function (u) {
+      if (u.type !== last) {
+        html += '<tr class="unit-sec"><th colspan="10">' + esc(titles[u.type] || typeLabel(u.type)) + '</th></tr>';
+        last = u.type;
+      }
+      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + '</td><td>' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
+    });
+    return html;
+  }
   pages.units = function (q) {
     var w = windows(), items = reminders(), worst = {};
     items.forEach(function (i) { var c = worst[i.unit.id]; if (!c || RANK[i.level] < RANK[c]) worst[i.unit.id] = i.level; });
@@ -550,25 +572,23 @@
       return (!q.type || u.type === q.type) && (!q.status || u.status === q.status) && (q.mine !== '1' || u.driver_id === user.id || equipUnits(myEquip()).indexOf(u.id) >= 0) &&
         (q.dnd !== '1' || (u.status !== 'sold' && doNotDrive(u.id))) &&
         (!s || [u.unit_number, u.vin, u.plate, u.make, u.model].some(function (x) { return x && x.toLowerCase().indexOf(s) >= 0; }));
-    }).sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; });
-    layout(q.dnd === '1' ? 'Do not drive' : 'Units', '<h1>' + (q.dnd === '1' ? 'Do not drive' : 'Trucks &amp; trailers') + '</h1>' +
+    }).sort(byUnitType);
+    layout(q.dnd === '1' ? 'Do not drive' : 'Units', '<h1>' + (q.dnd === '1' ? 'Do not drive' : 'Trucks, light duty &amp; trailers') + '</h1>' +
       (q.dnd === '1' ? '<p class="page-lead">Units with an open major defect. They must not be driven until repaired.</p>' : '') +
       '<form data-form="unit-filter" class="filters card">' + field('Search', 'q', q.q, { placeholder: 'Unit #, VIN, plate…' }) +
-      select('Type', 'type', [['', 'All'], ['truck', 'Trucks'], ['trailer', 'Trailers']], q.type) + select('Status', 'status', [['', 'All'], ['active', 'Active'], ['out_of_service', 'Out of service'], ['sold', 'Sold']], q.status) +
+      select('Type', 'type', [['', 'All'], ['truck', 'Trucks'], ['light', 'Light duty'], ['trailer', 'Trailers']], q.type) + select('Status', 'status', [['', 'All'], ['active', 'Active'], ['out_of_service', 'Out of service'], ['sold', 'Sold']], q.status) +
       select('Show', 'mine', [['', 'All units'], ['1', 'Mine (assigned or picked)']], q.mine) +
       '<label class="confirm" style="align-self:center"><input type="checkbox" name="dnd" value="1"' + (q.dnd === '1' ? ' checked' : '') + '> Do not drive only</label>' +
       '<button>Filter</button></form>' +
       '<div class="actions">' + (adminView() ? '<a class="btn" href="#/units/new">+ Add unit</a>' : '') + '<button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div>' +
       '<div class="card table-wrap"><table><thead><tr><th>Unit</th><th>Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th>Current equipment</th><th class="hide-sm">Odometer</th><th>Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
-      (list.map(function (u) {
-        return '<tr><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + '</td><td>' + esc(u.type) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
-      }).join('') || '<tr><td colspan="8" class="muted">No units found.</td></tr>') + '</tbody></table></div>');
+      unitListRows(list, w, worst) + '</tbody></table></div>');
   };
   function unitForm(u) {
     var isNew = !u; u = u || { province: 'AB', status: 'active', type: 'truck' };
     var drivers = DB.users.filter(function (x) { return x.active; }).map(function (x) { return [x.id, x.name]; });
     layout(isNew ? 'Add unit' : 'Edit unit', '<h1>' + (isNew ? 'Add unit' : 'Edit unit ' + esc(u.unit_number)) + '</h1><form data-form="unit" data-id="' + (u.id || '') + '" class="card"><h2 style="margin-top:0">Unit</h2><div class="grid">' +
-      field('Unit number *', 'unit_number', u.unit_number, { required: true }) + select('Type', 'type', [['truck', 'Truck / tractor'], ['trailer', 'Trailer']], u.type) +
+      field('Unit number *', 'unit_number', u.unit_number, { required: true }) + select('Type', 'type', [['truck', 'Truck / tractor'], ['light', 'Light duty'], ['trailer', 'Trailer']], u.type) +
       field('Year', 'year', u.year, { type: 'number', extra: 'min="1950" max="2100"' }) + field('Make', 'make', u.make) + field('Model', 'model', u.model) +
       field('VIN', 'vin', u.vin, { extra: 'maxlength="17" style="text-transform:uppercase"' }) + field('Plate', 'plate', u.plate, { extra: 'style="text-transform:uppercase"' }) +
       select('Province', 'province', PROVINCES.map(function (p) { return [p, p]; }), u.province) + select('Status', 'status', Object.keys(STATUS).map(function (k) { return [k, STATUS[k]]; }), u.status) +
@@ -598,7 +618,7 @@
     };
     var udefs = openDefects(u.id);
     if (q && q.log === '1') setTimeout(function () { var el = document.querySelector('form[data-form=log]'); if (el) { el.scrollIntoView(); var t = el.querySelector('[name=work_done]'); if (t) t.focus(); } }, 50);
-    layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(u.type) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + '</h1>' +
+    layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + '</h1>' +
       (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
       '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
@@ -946,9 +966,9 @@
     var kind = q.kind === 'post_trip' ? 'post_trip' : 'pre_trip';
     PT = rerender && PT ? { photos: PT.photos, sig: false } : { photos: {}, sig: false };
     var units = DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); });
-    var trucks = units.filter(function (u) { return u.type === 'truck'; }), trailers = units.filter(function (u) { return u.type === 'trailer'; });
+    var trucks = units.filter(isPowerUnit), trailers = units.filter(function (u) { return u.type === 'trailer'; });
     var eq = myEquipToday(), eqTruck = eq && eq.truck_id && S.get('units', eq.truck_id), eqTr = eq ? (eq.trailer_ids || []).filter(function (id) { return S.get('units', id); }) : [];
-    var pick = q.unit && S.get('units', q.unit), myTruck = (pick && pick.type === 'truck' ? pick : null) || eqTruck || trucks.filter(function (u) { return u.driver_id === user.id; })[0];
+    var pick = q.unit && S.get('units', q.unit), myTruck = (pick && isPowerUnit(pick) ? pick : null) || eqTruck || trucks.filter(function (u) { return u.driver_id === user.id; })[0];
     var myTrailer = (pick && pick.type === 'trailer' ? pick : null) || (eq ? S.get('units', eqTr[0]) : trailers.filter(function (u) { return u.driver_id === user.id; })[0]);
     var myTrailer2 = eq && !(pick && pick.type === 'trailer') ? eqTr[1] : '';
     var opt = function (u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (doNotDrive(u.id) ? ' (DO NOT DRIVE)' : '')]; };
@@ -968,7 +988,7 @@
     layout(KIND_LABEL[kind] + ' inspection', '<h1>' + KIND_LABEL[kind] + ' inspection</h1>' +
       '<div class="flash warn">Minor and major defects follow <b>Schedule 1 of NSC Standard 13</b> (Alberta trip inspection). <b>A unit with a major defect must not be driven.</b> Record and report minor defects too. Works offline — it uploads when you have service.</div>' +
       '<form data-form="pretrip" data-kind="' + kind + '" id="pt-form"><div class="card">' + (eq ? '<p class="muted" id="pt-eq-note">Filled in from your equipment for today. If you change the truck or trailers here, your equipment for today is updated too.</p>' : '<p class="muted" id="pt-eq-note">The units you inspect here become your equipment for today.</p>') + '<div class="grid">' +
-      select('Truck / tractor *', 'unit_id', [['', '— choose —']].concat(trucks.map(opt)), myTruck ? myTruck.id : '') +
+      select('Truck or light duty *', 'unit_id', [['', '— choose —']].concat(trucks.map(opt)), myTruck ? myTruck.id : '') +
       select('Trailer 1 (optional)', 'trailer1', [['', '— none —']].concat(trailers.map(opt)), myTrailer ? myTrailer.id : '') +
       select('Trailer 2 (optional)', 'trailer2', [['', '— none —']].concat(trailers.map(opt)), myTrailer2 || '') +
       field('Odometer (km) *', 'odometer', myTruck ? myTruck.odometer : '', { type: 'number', required: true, extra: 'min="0" inputmode="numeric"' }) +
@@ -1052,7 +1072,7 @@
     var list = filteredInspections(q), units = DB.units.slice().sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); });
     var nopt = q.pretrip === 'missing' ? noPretripToday() : [];
     var missing = q.pretrip === 'missing' ? '<div class="card" id="no-pretrip-list"><h2 style="margin-top:0">No pre-trip today (' + nopt.length + ')</h2>' +
-      (nopt.length ? '<div class="chips">' + nopt.map(function (u) { return '<a class="chip" href="#/unit/' + u.id + '">' + esc(u.unit_number) + ' <span class="muted">' + esc(u.type) + '</span></a>'; }).join('') + '</div><p class="muted">' +
+      (nopt.length ? '<div class="chips">' + nopt.map(function (u) { return '<a class="chip" href="#/unit/' + u.id + '">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span></a>'; }).join('') + '</div><p class="muted">' +
         (nopt.basis === 'picked' ? 'Units drivers picked today' : 'Active units (no driver has picked equipment today yet)') + ' with no pre-trip recorded today (' + today() + ').</p>' :
         '<p class="muted">' + (nopt.basis === 'picked' ? 'Every unit drivers picked today has a pre-trip. 🎉' : 'Every active unit has a pre-trip today. 🎉') + '</p>') + '</div>' : '';
     layout(q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Inspections'),
@@ -1134,13 +1154,19 @@
   function runners(unitId, exceptDriver) { return equipRows().filter(function (e) { return e.driver_id !== exceptDriver && equipUnits(e).indexOf(unitId) >= 0; }); }
   function whenPicked(iso) { return isToday(iso) ? 'today ' + hhmm(iso) : fmtDT(iso) + ' (not today)'; }
   function unitPickLabel(u) { return u.unit_number + (u.make || u.model ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.plate ? ' · ' + u.plate : '') + (doNotDrive(u.id) ? ' ⛔ DO NOT DRIVE' : ''); }
-  function pickable(type) { return DB.units.filter(function (u) { return u.type === type && u.status === 'active'; }).sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); }); }
+  function pickable(type) { return DB.units.filter(function (u) { return (type === 'truck' ? isPowerUnit(u) : u.type === type) && u.status === 'active'; }).sort(byUnitType); }
   function eqOptions(type, current, empty, qtext) {
     var s = String(qtext || '').toLowerCase().trim(), list = pickable(type);
     var cur = current && S.get('units', current);
     if (cur && list.indexOf(cur) < 0) list.unshift(cur); // keep an old pick visible even if it is no longer active
     var shown = list.filter(function (u) { return !s || u.id === current || [u.unit_number, u.make, u.model, u.plate, u.vin, String(u.year || '')].some(function (x) { return x && String(x).toLowerCase().indexOf(s) >= 0; }); });
-    return '<option value="">' + esc(empty) + '</option>' + shown.map(function (u) { return '<option value="' + u.id + '"' + (u.id === current ? ' selected' : '') + '>' + esc(unitPickLabel(u)) + '</option>'; }).join('');
+    var opt = function (u) { return '<option value="' + u.id + '"' + (u.id === current ? ' selected' : '') + '>' + esc(unitPickLabel(u)) + '</option>'; };
+    if (type === 'truck' && shown.some(function (u) { return u.type === 'light'; }) && shown.some(function (u) { return u.type === 'truck'; })) {
+      return '<option value="">' + esc(empty) + '</option>' +
+        '<optgroup label="Trucks">' + shown.filter(function (u) { return u.type === 'truck'; }).map(opt).join('') + '</optgroup>' +
+        '<optgroup label="Light duty">' + shown.filter(function (u) { return u.type === 'light'; }).map(opt).join('') + '</optgroup>';
+    }
+    return '<option value="">' + esc(empty) + '</option>' + shown.map(opt).join('');
   }
   function eqPicker(label, name, type, current, empty) {
     return '<div class="eq-pick"><label for="' + name + '">' + esc(label) + '</label><input type="search" class="eq-search" data-for="' + name + '" data-type="' + type + '" data-empty="' + esc(empty) + '" placeholder="🔎 Search unit #, make, model, plate" autocomplete="off">' +
@@ -1174,7 +1200,7 @@
       e && equipUnits(e).length ? '<div class="eq-now old" id="eq-now">Last picked: <b>' + esc(names(e)) + '</b> <span class="muted">(' + esc(fmtDT(e.selected_at)) + ')</span> — confirm or change it for today.</div>' :
       '<div class="eq-now old" id="eq-now">Pick the truck and trailer(s) you are running today.</div>';
     return '<div class="card eq-card" id="eq-card"><h2 style="margin-top:0">' + icon('truck') + ' My equipment today</h2>' + summary +
-      '<form data-form="equip" id="eq-form">' + eqPicker('Truck / tractor *', 'eq_truck', 'truck', truck, '— choose your truck —') +
+      '<form data-form="equip" id="eq-form">' + eqPicker('Truck or light duty *', 'eq_truck', 'truck', truck, '— choose your truck —') +
       '<div class="grid">' + eqPicker('Trailer 1', 'eq_trailer1', 'trailer', trs[0], '— no trailer —') + eqPicker('Trailer 2', 'eq_trailer2', 'trailer', trs[1], '— no 2nd trailer —') + '</div>' +
       '<div id="eq-warn"></div><div id="eq-err" class="flash err" hidden></div>' +
       '<div class="actions"><button class="eq-save">' + (t ? 'Update my equipment' : 'Save — I’m running this today') + '</button></div></form></div>';
@@ -1534,7 +1560,7 @@
     var id = f.dataset.id || null, num_ = str(d.unit_number);
     if (!num_) { flash('err', 'Unit number is required.'); return render(); }
     if (DB.units.some(function (u) { return u.unit_number.toLowerCase() === num_.toLowerCase() && u.id !== id; })) { flash('err', 'That unit number already exists.'); return render(); }
-    var o = { unit_number: num_, type: d.type === 'trailer' ? 'trailer' : 'truck', year: int(d.year), make: str(d.make), model: str(d.model),
+    var o = { unit_number: num_, type: d.type === 'trailer' ? 'trailer' : d.type === 'light' ? 'light' : 'truck', year: int(d.year), make: str(d.make), model: str(d.model),
       vin: str(d.vin) && d.vin.trim().toUpperCase(), plate: str(d.plate) && d.plate.trim().toUpperCase(), province: PROVINCES.indexOf(d.province) >= 0 ? d.province : 'AB',
       status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), axles: (function () { var n = int(d.axles); return (n != null && n >= 1 && n <= 20) ? n : null; })(), notes: str(d.notes),
       insurance_expiry: dt(d.insurance_expiry), insurance_policy: str(d.insurance_policy), insurer: str(d.insurer), registration_expiry: dt(d.registration_expiry),
@@ -1800,7 +1826,7 @@
   acts['remove-logo'] = function () { var s = DB.settings; s.logo = 'none'; saveSettings(s, 'Logo hidden.'); };
   acts['default-logo'] = function () { var s = DB.settings; s.logo = ''; saveSettings(s, 'Built-in logo restored.'); };
   acts['csv-units'] = function () {
-    download('units-' + today() + '.csv', csv(DB.units, [['Unit', function (u) { return u.unit_number; }], ['Type', function (u) { return u.type; }], ['Year', function (u) { return u.year; }], ['Make', function (u) { return u.make; }], ['Model', function (u) { return u.model; }],
+    download('units-' + today() + '.csv', csv(DB.units, [['Unit', function (u) { return u.unit_number; }], ['Type', function (u) { return typeLabel(u.type); }], ['Year', function (u) { return u.year; }], ['Make', function (u) { return u.make; }], ['Model', function (u) { return u.model; }],
       ['VIN', function (u) { return u.vin; }], ['Plate', function (u) { return u.plate; }], ['Province', function (u) { return u.province; }], ['Status', function (u) { return u.status; }], ['Driver', function (u) { return driverName(u.driver_id); }],
       ['Odometer (km)', function (u) { return u.odometer; }], ['Insurer', function (u) { return u.insurer; }], ['Policy #', function (u) { return u.insurance_policy; }], ['Insurance expiry', function (u) { return u.insurance_expiry; }],
       ['Registration expiry', function (u) { return u.registration_expiry; }], ['CVIP inspection date', function (u) { return u.cvip_inspection_date; }], ['CVIP expiry', function (u) { return u.cvip_expiry; }], ['Notes', function (u) { return u.notes; }]]), 'text/csv;charset=utf-8');

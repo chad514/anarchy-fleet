@@ -93,7 +93,23 @@
     function flag(u, f) {
       return u[f] === true || u[f] === false ? u[f] : !!defaults()[f];
     }
-    function itemsFor(u) { return ITEMS.filter(function (i) { return u.type === 'trailer' ? (i.sec === 'trailer' || (i.sec === 'tank' && flag(u, 'tank_trailer'))) : (i.sec !== 'trailer' && i.sec !== 'tank'); }).concat(u.type === 'trailer' ? hoseItems(u) : []); }
+    var TYPE_LABEL = { truck: 'Truck', light: 'Light duty', trailer: 'Trailer' };
+    function typeLabel(typ) { return TYPE_LABEL[typ] || typ || ''; }
+    function isPowerUnit(u) { return !!u && u.type !== 'trailer'; }
+    function byUnitType(a, b) {
+      var o = { truck: 0, light: 1, trailer: 2 }, ra = o[a.type], rb = o[b.type];
+      if (ra == null) ra = 9; if (rb == null) rb = 9;
+      return ra !== rb ? ra - rb : a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true });
+    }
+    function itemsFor(u) {
+      return ITEMS.filter(function (i) {
+        if (u.type === 'trailer') return i.sec === 'trailer' || (i.sec === 'tank' && flag(u, 'tank_trailer'));
+        // Light duty: truck basics (registration, insurance, CVIP) plus trip / driver items.
+        // Not the NSC 13 schedule or SFC copy: those are for heavier commercial vehicles.
+        if (u.type === 'light') return (i.sec === 'truck' && i.key !== 'nsc13' && i.key !== 'sfc') || i.sec === 'trip' || i.sec === 'driver';
+        return i.sec !== 'trailer' && i.sec !== 'tank';
+      }).concat(u.type === 'trailer' ? hoseItems(u) : []);
+    }
     // one binder row per hose: item_key hose_<random>; doc_number = hose ID / serial
     function hoseItem(key, row) {
       return { key: key, sec: 'hose', hose: true, title: 'Hose ' + (row && row.doc_number ? row.doc_number : '(new)'), tags: ['AB', 'EP', 'US'], req: 'always', numberLabel: 'Hose ID / serial number',
@@ -188,7 +204,7 @@
 
     // ---------- pages ----------
     function back(href, text) { return '<p class="no-print crumb"><a href="' + href + '">← ' + esc(text) + '</a></p>'; }
-    function unitTitle(u) { return esc(u.unit_number) + ' <span class="muted">' + esc(u.type) + (u.make || u.model ? ' · ' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) : '') + '</span>'; }
+    function unitTitle(u) { return esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + (u.make || u.model ? ' · ' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) : '') + '</span>'; }
     function summary(list) {
       var c = { ok: 0, soon: 0, bad: 0, na: 0 };
       list.forEach(function (s) { if (s.item.sec === 'trip' || s.item.sec === 'driver') return; if (s.st === 'ok') c.ok++; else if (s.st === 'soon') c.soon++; else if (s.st === 'na') c.na++; else if (s.item.req !== 'rec') c.bad++; });
@@ -206,7 +222,7 @@
         '<p class="muted">Paperwork only. Tap an item to add a photo or PDF, its expiry and number. Files you open here are kept on this phone for roadside inspections with no service.</p>' +
         secs.map(function (sec) {
           var rows = list.filter(function (s) { return s.item.sec === sec; });
-          return '<h2>' + esc(SEC[sec]) + (sec === 'tank' ? ' <span class="muted">' + esc(u.tank_spec ? 'Spec ' + u.tank_spec : 'Tank spec not set') + '</span>' : '') + '</h2>' +
+          return '<h2>' + esc(sec === 'truck' && u.type === 'light' ? 'Light duty binder' : SEC[sec]) + (sec === 'tank' ? ' <span class="muted">' + esc(u.tank_spec ? 'Spec ' + u.tank_spec : 'Tank spec not set') + '</span>' : '') + '</h2>' +
             (sec === 'tank' ? '<p class="muted">Periodic tests marked on the tank (date, letters, facility no.). Next due = date done + interval for this trailer.</p>' : '') +
             '<div class="card list-card" id="bd-sec-' + sec + '">' + rows.map(function (s) { return itemRow(u, s, q && q.focus); }).join('') +
             (sec === 'hose' && !rows.length ? '<div class="bd-row st-missing"><div class="bd-main"><div class="bd-title">No hoses recorded yet</div><div class="muted">Add each product / transfer hose carried on this trailer with its test or cert date.</div></div></div>' : '') +
@@ -343,7 +359,7 @@
     };
     C.acts['bd-cache'] = function (el) {
       if (!C.online()) return C.toast('No service right now — files you opened before are already on this phone.');
-      var u = S().get('units', el.dataset.unit), units = [u].concat(u && u.type === 'truck' ? pairedTrailers(u) : []);
+      var u = S().get('units', el.dataset.unit), units = [u].concat(isPowerUnit(u) ? pairedTrailers(u) : []);
       cacheUnits(units.filter(Boolean)).then(function (n) { C.toast(n ? n + ' file(s) saved on this phone for use with no service.' : 'All binder files are already on this phone.'); C.render(); });
     };
     function pairedTrailers(u) {
@@ -353,13 +369,13 @@
     // ---- binders overview ----
     function pageBinders(q) {
       var units = (admin() ? liveUnits() : liveUnits().filter(function (u) { return mineIds().indexOf(u.id) >= 0; }))
-        .sort(function (a, b) { return a.type === b.type ? a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }) : a.type === 'truck' ? -1 : 1; });
-      var d = defaults();
+        .sort(byUnitType);
+      var d = defaults(), lastType = null;
       if (q && q.gaps) {
         units = units.filter(function (u) { return gaps(u).length || (!admin() && soon(u).length); });
         var rows = units.map(function (u) {
           var c = summary(binder(u)), g = gaps(u).length, sn = soon(u).length;
-          return '<tr data-unit="' + u.id + '"><td><a href="#/binder/' + u.id + '?focus=1"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(u.type) + '</span></td><td>' + c.ok + '</td><td>' + (g ? '<span class="pill p-red">' + g + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (sn ? '<span class="pill p-amber">' + sn + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '?focus=1">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>';
+          return '<tr data-unit="' + u.id + '"><td><a href="#/binder/' + u.id + '?focus=1"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(typeLabel(u.type)) + '</span></td><td>' + c.ok + '</td><td>' + (g ? '<span class="pill p-red">' + g + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (sn ? '<span class="pill p-amber">' + sn + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '?focus=1">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>';
         }).join('');
         C.layout('Binder papers', back('#/', 'Home') +
           '<div class="page-head"><h1>' + icon('binder') + ' Units with binder papers due</h1>' +
@@ -369,10 +385,10 @@
           (rows || '<tr><td colspan="5" class="muted">Nothing is missing or overdue.</td></tr>') + '</tbody></table></div>');
         return;
       }
-      C.layout('Binders', '<div class="page-head"><h1>' + icon('binder') + ' Truck &amp; trailer binders</h1>' + (units.length ? '<div class="actions"><a class="btn" href="#/inspector">' + icon('eye') + ' Show inspector</a></div>' : '') + '</div>' +
+      C.layout('Binders', '<div class="page-head"><h1>' + icon('binder') + ' Unit binders</h1>' + (units.length ? '<div class="actions"><a class="btn" href="#/inspector">' + icon('eye') + ' Show inspector</a></div>' : '') + '</div>' +
         '<p class="muted">What Alberta and CVSA roadside inspectors expect in each unit — paperwork only.</p>' +
         '<div class="card table-wrap"><table class="tbl" id="binders-table"><thead><tr><th>Unit</th><th>On file</th><th>Missing / expired</th><th>Due ≤ 30 days</th><th></th></tr></thead><tbody>' +
-        (units.map(function (u) { var c = summary(binder(u)); return '<tr data-unit="' + u.id + '"><td><a href="#/binder/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(u.type) + '</span></td><td>' + c.ok + '</td><td>' + (c.bad ? '<span class="pill p-red">' + c.bad + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (c.soon ? '<span class="pill p-amber">' + c.soon + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>'; }).join('') ||
+        (units.map(function (u) { var c = summary(binder(u)), head = ''; if (u.type !== lastType) { head = '<tr class="unit-sec"><th colspan="5">' + esc(({ truck: 'Trucks', light: 'Light duty', trailer: 'Trailers' })[u.type] || typeLabel(u.type)) + '</th></tr>'; lastType = u.type; } return head + '<tr data-unit="' + u.id + '" data-type="' + esc(u.type) + '"><td><a href="#/binder/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(typeLabel(u.type)) + '</span></td><td>' + c.ok + '</td><td>' + (c.bad ? '<span class="pill p-red">' + c.bad + '</span>' : '<span class="pill p-green">0</span>') + '</td><td>' + (c.soon ? '<span class="pill p-amber">' + c.soon + '</span>' : '0') + '</td><td><a class="btn sm sec" href="#/binder/' + u.id + '">' + icon('binder', 'ic-xs') + ' Binder</a></td></tr>'; }).join('') ||
           '<tr><td colspan="5" class="muted">' + (admin() ? 'No units yet.' : 'Pick your truck and trailer on your home screen to see their binders.') + '</td></tr>') + '</tbody></table></div>' +
         (admin() ? '<h2>Company defaults</h2><form class="card" data-form="bd-defaults" id="bd-defaults"><p class="muted">Applies to every unit unless the unit\'s binder says otherwise. Please confirm these for Anarchy Logistics.</p>' +
           FLAGS.filter(function (f) { return !f[3]; }).map(function (f) { return '<label class="confirm"><input type="checkbox" name="' + f[0] + '"' + (d[f[0]] ? ' checked' : '') + '><span>' + esc(f[1]) + ' <span class="hint">— ' + esc(f[2]) + '</span></span></label>'; }).join('') +
@@ -389,7 +405,7 @@
     }
     function pageInspector(q) {
       var units;
-      if (q.unit) { var u0 = S().get('units', q.unit); units = u0 ? [u0].concat(u0.type === 'truck' ? pairedTrailers(u0) : []) : []; }
+      if (q.unit) { var u0 = S().get('units', q.unit); units = u0 ? [u0].concat(isPowerUnit(u0) ? pairedTrailers(u0) : []) : []; }
       else units = mineIds().map(function (id) { return S().get('units', id); }).filter(Boolean);
       units = units.filter(canSee);
       if (!units.length) return C.layout('Show inspector', '<div class="card"><h1>Show inspector</h1><p>Pick your truck and trailer on your home screen first.</p><a class="btn" href="#/portal">My equipment</a></div>');
@@ -444,7 +460,7 @@
       return '<div class="card table-wrap" id="binder-gaps"><div class="card-h"><b>' + icon('binder') + ' Binder paperwork</b><a href="#/binders">All binders →</a></div>' +
         (rows.length ? '<table class="tbl"><thead><tr><th>Unit</th><th>Missing / expired</th><th class="hide-sm">Due / expiring ≤ 30 days</th><th></th></tr></thead><tbody>' + rows.slice(0, 12).map(function (x) {
           var names = function (l) { return l.map(function (g) { return '<a href="#/binder/' + x.u.id + '/item/' + g.item.key + '">' + esc(g.item.title.replace(/ \(.*\)$/, '')) + '</a>'; }).join(', '); };
-          return '<tr data-unit="' + x.u.id + '"><td><a href="#/binder/' + x.u.id + '"><b>' + esc(x.u.unit_number) + '</b></a><div class="muted">' + esc(x.u.type) + '</div></td>' +
+          return '<tr data-unit="' + x.u.id + '"><td><a href="#/binder/' + x.u.id + '"><b>' + esc(x.u.unit_number) + '</b></a><div class="muted">' + esc(typeLabel(x.u.type)) + '</div></td>' +
             '<td>' + (x.g.length ? '<span class="pill p-red">' + x.g.length + '</span> <span class="gap-names">' + names(x.g) + '</span>' : '<span class="pill p-green">0</span>') + '</td>' +
             '<td class="hide-sm">' + (x.s.length ? '<span class="pill p-amber">' + x.s.length + '</span> <span class="gap-names">' + names(x.s) + '</span>' : '—') + '</td>' +
             '<td>' + button(x.u, true) + '</td></tr>';

@@ -116,7 +116,7 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   await A.p.goto(APP + '#/'); await A.p.waitForSelector('#tile-binder');
   await shot(A.p, 'bd-05-admin-dashboard-binder-desktop');
   await go(A.p, '#/binders', '#binders-table'); await shot(A.p, 'bd-06-binders-and-requirements-desktop');
-  ok(await A.p.evaluate(() => document.querySelectorAll('#binders-table tbody tr').length === 3 && /alberta\.ca|ecfr\.gov/.test(document.body.innerHTML)), 'Binders page lists every unit and the requirement list with sources');
+  ok(await A.p.evaluate(() => document.querySelectorAll('#binders-table tbody tr[data-unit]').length === 3 && document.querySelectorAll('#binders-table tr.unit-sec').length === 2 && /alberta\.ca|ecfr\.gov/.test(document.body.innerHTML)), 'Binders page lists every unit in Truck / Trailer sections and the requirement list with sources');
 
   // ---------- driver on a phone ----------
   const E = await mk(phone);
@@ -204,6 +204,55 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   // mobile menu still opens
   await go(E.p, '#/', '#todo'); await E.p.click('.topbar [data-act=menu]'); await E.p.waitForSelector('nav#nav.open');
   ok(await E.p.evaluate(() => getComputedStyle(document.getElementById('nav')).position === 'fixed' && !!document.querySelector('nav#nav a[href="#/binders"]')), 'phone menu opens as a drawer with My binders');
+
+  // ---------- light duty group ----------
+  const savana = '8fbb0c5a-35fd-4653-91ba-2ce5c74f478d', silv = 'c924ddd9-eedd-4651-bcd3-9a75cfc98bbc', k20 = '4579311d-560e-4f01-b8bf-092bbd1aa106';
+  await db.query(`insert into units (id,unit_number,type,make,model,year,vin,plate,insurance_expiry,registration_expiry,cvip_expiry) values
+    ($1,'2016 Savana','light','GMC','Savana',2016,'1GJZ27PFL5G1334499',null,$4,null,null),
+    ($2,'2024 Silv 3500','light','Chevrolet','Silverado 3500',2024,'2GC4YUEY5R1102038',null,$4,null,null),
+    ($3,'CKJ6257','light','Chevrolet','K20',1979,'CKL2491169963','CKJ6257',$4,$5,null)`,
+    [savana, silv, k20, addDays(200), addDays(400)]);
+  await syncNow(A.p);
+  await go(A.p, '#/units', '.unit-sec');
+  ok(await A.p.evaluate(() => {
+    const secs = [...document.querySelectorAll('tr.unit-sec th')].map(th => th.textContent.trim());
+    const lights = [...document.querySelectorAll('tr[data-type="light"] td:first-child')].map(td => td.textContent.trim());
+    const trucks = [...document.querySelectorAll('tr[data-type="truck"] td:first-child')].map(td => td.textContent.trim());
+    return secs.includes('Trucks') && secs.includes('Light duty') && secs.includes('Trailers')
+      && lights.includes('2016 Savana') && lights.includes('2024 Silv 3500') && lights.includes('CKJ6257')
+      && trucks.includes('301') && !lights.includes('301') && !!document.querySelector('tr[data-type="light"] b.nw');
+  }), 'Units list shows a Light duty section with the three light units, separate from Trucks (unit names keep the no-wrap class)');
+  await go(A.p, '#/', '#tile-units');
+  ok(await A.p.evaluate(() => /light duty/.test(document.querySelector('#tile-units .tile-sub').textContent)), 'dashboard unit tile counts light duty separately');
+  await go(A.p, '#/unit/' + savana + '/edit', 'form[data-form=unit]');
+  ok(await A.p.evaluate(() => {
+    const sel = document.querySelector('form[data-form=unit] [name=type]');
+    const opts = [...sel.options].map(o => o.value + ':' + o.text);
+    return sel.value === 'light' && opts.includes('light:Light duty') && opts.includes('truck:Truck / tractor') && opts.includes('trailer:Trailer');
+  }), 'unit edit form has a Light duty group and it is selected for the Savana');
+  await go(A.p, '#/binder/' + savana, '#binder-summary');
+  const lightKeys = await A.p.evaluate(() => [...document.querySelectorAll('.bd-row')].map(r => r.dataset.item));
+  ok(lightKeys.includes('registration') && lightKeys.includes('insurance') && lightKeys.includes('cvip')
+    && !lightKeys.includes('nsc13') && !lightKeys.includes('sfc')
+    && /Light duty binder/.test(await A.p.evaluate(() => document.body.innerText)),
+    'light duty binder has registration, insurance and CVIP, and not the NSC 13 schedule or SFC');
+  await go(A.p, '#/binders', '#binders-table');
+  ok(await A.p.evaluate(() => /Light duty/.test(document.querySelector('#binders-table').innerText)
+    && document.querySelectorAll('#binders-table tr[data-type="light"]').length === 3), 'binders overview has a Light duty section for the three units');
+  await go(A.p, '#/pretrip?kind=pre_trip&unit=' + savana, '#pt-form');
+  ok(await A.p.evaluate(id => {
+    const sel = document.querySelector('#pt-form [name=unit_id]');
+    return sel && sel.value === id && [...sel.options].some(o => o.value === id);
+  }, savana), 'pre-trip truck picker includes light duty units and pre-fills the Savana');
+  await go(A.p, '#/unit/' + u302 + '/edit', 'form[data-form=unit]');
+  await A.p.selectOption('form[data-form=unit] [name=type]', 'light');
+  await A.p.click('form[data-form=unit] button');
+  await A.p.waitForSelector('h1'); await synced(A.p);
+  ok((await q('select type from units where id=$1', [u302]))[0].type === 'light', 'admin can change a unit group to Light duty');
+  await go(A.p, '#/unit/' + u302 + '/edit', 'form[data-form=unit]');
+  await A.p.selectOption('form[data-form=unit] [name=type]', 'truck');
+  await A.p.click('form[data-form=unit] button');
+  await A.p.waitForSelector('h1'); await synced(A.p);
 
   ok(await E.p.evaluate(() => __fleet.store.rejected().length === 0) && await A.p.evaluate(() => { const re = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/; for (let i = 0; i < 5000; i++) { if (!re.test(__fleet.binder.rowId(crypto.randomUUID(), 'k' + (i % 40)))) return false; } return __fleet.store.rejected().length === 0; }), 'binder row ids are always valid UUIDs; nothing rejected by the server');
   ok(errors.length === 0, 'no page JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

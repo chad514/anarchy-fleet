@@ -24,6 +24,7 @@ for i in $(seq 1 50); do grep -q READY "$TOOLS/fake.log" && break; sleep 0.2; do
 node "$HERE/e2e-test.js"
 node "$HERE/e2e-safety.js"
 node "$HERE/e2e-binder.js"
+node "$HERE/light-duty-shots.js"
 node "$HERE/e2e-tank.js"
 node "$HERE/e2e-keep.js"
 node "$HERE/e2e-tickets.js"

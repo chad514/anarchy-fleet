@@ -47,7 +47,11 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(admin, () => q("insert into public.units(id, unit_number, type, odometer, driver_id, insurance_expiry, updated_at) values ($1,'101','truck',500000,$2,'2027-01-01', now() - interval '1 hour')", [uid1, driver]));
   await as(admin, () => q("insert into public.maintenance_schedules(id, unit_id, name, interval_km, interval_days, last_done_date, last_done_km) values ($1,$2,'Oil change',25000,120,'2026-06-01',480000)", [sid1, uid1]));
   ok(true, 'admin inserts unit and schedule with client-generated UUIDs');
-  ok((await as(driver, () => q('select * from public.units'))).rowCount === 1, 'employee can read units');
+  const lightId = '31313131-3131-4313-8313-313131313131';
+  await as(admin, () => q("insert into public.units(id, unit_number, type) values ($1,'2016 Savana','light')", [lightId]));
+  ok((await q("select type from public.units where id=$1", [lightId])).rows[0].type === 'light', 'admin can insert a light duty unit');
+  ok(await fails(admin, "insert into public.units(unit_number, type) values ('X-BAD','boat')") === '23514', 'units.type rejects values other than truck, trailer or light');
+  ok((await as(driver, () => q('select * from public.units'))).rowCount === 2, 'employee can read units (including light duty)');
   ok((await as(driver, () => q('select * from public.profiles'))).rowCount === 1, 'employee reads only their own profile (fleet_35: no co-worker emails or roles)');
   ok((await as(admin, () => q('select * from public.profiles'))).rowCount === 3, 'admin still reads every profile');
   const wn = (await as(driver, () => q('select * from public.worker_names'))).rows;
