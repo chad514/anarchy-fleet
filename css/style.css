@@ -531,6 +531,17 @@ nav#nav .view-as-btn.on{background:var(--primary);color:#fff;border-color:var(--
   .dash-grid .stat b{font-size:1.6rem}
   .topbar .view-as{order:5;flex:1 0 100%;justify-content:flex-end;margin:.2rem 0 0;padding-left:0}
 }
+/* tidy: phone header. The top bar is one fixed-height row, so the Admin/Employee switch (also in the menu) is dropped from it on narrow phones; this keeps the company name and avatar on screen */
+@media (max-width:560px){
+  .topbar .view-as{display:none}
+  .topbar{gap:.4rem;padding:0 .6rem}
+  .brand{gap:.45rem;font-size:.98rem}
+}
+/* tidy: dates and unit numbers stay on one line inside narrow tables */
+.nw{white-space:nowrap}
+/* tidy: Workers list summary strip (worker count + team compliance) */
+.workers-sum{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.6rem 0 .8rem;padding:.6rem .9rem}
+.workers-sum .ws-n b{font-size:1.25rem}.workers-sum .ws-bar{flex:1 1 120px;min-width:110px}.workers-sum .ws-l{color:var(--muted);font-size:.85rem}
 
 /* Other (non-required) safety tickets: quiet expiry, no red row */
 .r-quiet td:first-child{border-left:0}

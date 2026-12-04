@@ -246,7 +246,7 @@
     function expTable(rows) {
       var w = C.windows();
       return '<table><thead><tr><th>Worker</th><th>Item</th><th>Due</th><th>Status</th></tr></thead><tbody>' + rows.map(function (x) {
-        return '<tr class="r-' + x.i.level + '"><td><a href="#/worker/' + x.w.id + '"><b>' + esc(x.w.name) + '</b></a></td><td><a href="' + x.i.href + '">' + esc(x.i.label) + '</a><div class="muted">' + esc(x.i.area) + '</div></td><td>' + esc(x.i.due || '') +
+        return '<tr class="r-' + x.i.level + '"><td><a href="#/worker/' + x.w.id + '"><b>' + esc(x.w.name) + '</b></a></td><td><a href="' + x.i.href + '">' + esc(x.i.label) + '</a><div class="muted">' + esc(x.i.area) + '</div></td><td class="nw">' + esc(x.i.due || '') +
           '<div class="muted">' + C.ago(C.daysBetween(today(), x.i.due)) + '</div></td><td>' + C.badge(x.i.level, w) + '</td></tr>';
       }).join('') + '</tbody></table>';
     }
@@ -822,7 +822,7 @@
     function actionTable(rows) {
       if (!rows.length) return '<p class="muted">No corrective actions.</p>';
       return '<div class="table-wrap"><table><thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th></tr></thead><tbody>' + rows.sort(function (a, b) { return (a.status === 'closed') - (b.status === 'closed') || String(a.due_date || '9').localeCompare(String(b.due_date || '9')); }).map(function (a) {
-        return '<tr class="' + (overdue(a) ? 'r-expired' : a.status === 'closed' ? '' : 'r-window2') + '" data-action="' + a.id + '"><td><a href="#/action/' + a.id + '"><b>' + esc(a.title) + '</b></a><div class="muted">' + srcLink(a) + '</div>' + stamp(a.id, 'corrective_actions') + '</td><td>' + esc(name(a.owner_id)) + '</td><td>' + esc(a.due_date || '') + '</td><td>' + caBadge(a) + '</td></tr>';
+        return '<tr class="' + (overdue(a) ? 'r-expired' : a.status === 'closed' ? '' : 'r-window2') + '" data-action="' + a.id + '"><td><a href="#/action/' + a.id + '"><b>' + esc(a.title) + '</b></a><div class="muted">' + srcLink(a) + '</div>' + stamp(a.id, 'corrective_actions') + '</td><td>' + esc(name(a.owner_id)) + '</td><td class="nw">' + esc(a.due_date || '') + '</td><td>' + caBadge(a) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     }
     pages.actions = function (q) {
@@ -893,7 +893,7 @@
       var w = C.windows();
       return '<table><thead><tr>' + (showWorker ? '<th>Worker</th>' : '') + '<th>Training</th><th>Completed</th><th>Renew by</th></tr></thead><tbody>' + rs.map(function (r) {
         var l = r.expires_on ? level(r.expires_on) : 'ok';
-        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + signoffBlock(r, true) + ((r.file_paths || []).length ? '<div class="muted">' + fileLinks(r.file_paths) + '</div>' : '') + '</td><td>' + esc(r.completed_on) + '</td><td>' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
+        return '<tr class="r-' + l + '" data-record="' + r.id + '">' + (showWorker ? '<td><a href="#/worker/' + r.worker_id + '">' + esc(name(r.worker_id)) + '</a></td>' : '') + '<td>' + esc(r.title) + (r.score != null ? ' <span class="muted">(' + r.score + '%)</span>' : '') + (r.source === 'manual' ? ' <span class="muted">outside training</span>' : '') + stamp(r.id, 'training_records') + signoffBlock(r, true) + ((r.file_paths || []).length ? '<div class="muted">' + fileLinks(r.file_paths) + '</div>' : '') + '</td><td class="nw">' + esc(r.completed_on) + '</td><td class="nw">' + (r.expires_on ? esc(r.expires_on) + ' ' + C.badge(l, w) : '—') + '</td></tr>';
       }).join('') + '</tbody></table>';
     }
     pages.course = function (q, id) {
@@ -1012,7 +1012,7 @@
           : (t.expires_on ? C.badge(l, w) : '<span class="badge b-ok">OK</span>');
         return '<tr class="' + (quiet ? 'r-quiet' : 'r-' + l) + '" data-ticket="' + t.id + '">' + (showWorker ? '<td><a href="#/worker/' + t.worker_id + '">' + esc(name(t.worker_id)) + '</a></td>' : '') + '<td><a href="#/ticket/' + t.id + '"><b>' + esc(ticketTypeLabel(t)) + '</b></a>' +
           '<div class="muted">' + esc([t.issuer, t.ticket_number].filter(Boolean).join(' · ')) + '</div>' + (t.verified ? ' <span class="badge b-ok">verified</span>' : ' <span class="badge b-unknown">not verified</span>') + stamp(t.id, 'tickets') + signoffBlock(t, true) + '</td>' +
-          '<td>' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
+          '<td class="nw">' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     }
     function requiredTicketInfo(wid, type) {
@@ -1265,11 +1265,13 @@
     // =====================================================================
     pages.workers = function () {
       if (!admin()) return C.denied();
-      var ws = workers();
-      C.layout('Workers', '<h1>Workers</h1><p class="muted">Each worker’s safety file: licence, medical, abstract, tickets, training and sign-offs. Add or approve people under <a href="#/users">Users</a>.</p><div class="card table-wrap"><table><thead><tr><th>Worker</th><th>Compliance</th><th class="hide-sm">Licence</th><th>Needs attention</th></tr></thead><tbody>' +
+      var ws = workers(), pcts = ws.map(function (w) { return compliance(w.id).pct; }), teamPct = pcts.length ? Math.round(pcts.reduce(function (s, n) { return s + n; }, 0) / pcts.length) : 100;
+      C.layout('Workers', '<h1>Workers</h1><p class="muted">Each worker’s safety file: licence, medical, abstract, tickets, training and sign-offs. Add or approve people under <a href="#/users">Users</a>.</p>' +
+        '<div class="card workers-sum" id="workers-summary"><div class="ws-n"><b>' + ws.length + '</b> ' + (ws.length === 1 ? 'worker' : 'workers') + '</div><div class="ws-bar">' + pctBar(teamPct) + '</div><div class="ws-l">team compliance</div></div>' +
+        '<div class="card table-wrap"><table><thead><tr><th>Worker</th><th>Compliance</th><th class="hide-sm">Licence</th><th>Needs attention</th></tr></thead><tbody>' +
         ws.map(function (w) {
           var c = compliance(w.id), r = recordOf(w.id);
-          return '<tr data-worker="' + w.id + '"><td><a href="#/worker/' + w.id + '"><b>' + esc(w.name) + '</b></a><div class="muted">' + esc((r && r.position) || w.role) + '</div></td><td>' + pctBar(c.pct) + '</td><td class="hide-sm">' + esc(r && r.licence_class ? 'Class ' + r.licence_class : '—') + (r && r.licence_expiry ? '<div class="muted">exp ' + esc(r.licence_expiry) + '</div>' : '') + '</td><td>' +
+          return '<tr data-worker="' + w.id + '"><td><a href="#/worker/' + w.id + '"><b>' + esc(w.name) + '</b></a><div class="muted">' + esc((r && r.position) || w.role) + '</div></td><td>' + pctBar(c.pct) + '</td><td class="hide-sm">' + esc(r && r.licence_class ? 'Class ' + r.licence_class : '—') + (r && r.licence_expiry ? '<div class="muted nw">exp ' + esc(r.licence_expiry) + '</div>' : '') + '</td><td>' +
             (c.problems.length ? '<span class="badge b-expired">' + c.problems.length + '</span> ' + esc(c.problems.slice(0, 2).map(function (i) { return i.label; }).join('; ')) + (c.problems.length > 2 ? '…' : '') : c.soon.length ? '<span class="badge b-window1">' + c.soon.length + ' expiring soon</span>' : '<span class="badge b-ok">All good</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div>');
     };

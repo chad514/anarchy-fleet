@@ -780,6 +780,30 @@
     C.acts['lt-file-remove'] = function (el) { if (DRAFT) { DRAFT.files.splice(+el.dataset.n, 1); thumbs(); ocrPaint(); } };
     C.acts['lt-ocr'] = function () { var f = DRAFT && DRAFT.files[DRAFT.files.length - 1]; if (f) ocrRun(f, true); };
     C.acts['lt-ocr-undo'] = function () { ocrUndo(); };
+    // other-charges editor (customer rate card and per-ticket special rate): "Add a charge" and the remove (✕) button
+    function ocRows(list) { return list ? [].slice.call(list.querySelectorAll('.lt-oc-row')) : []; }
+    function ocRenumber(list, prefix) {
+      ocRows(list).forEach(function (row, i) {
+        row.setAttribute('data-oc', i);
+        [].slice.call(row.querySelectorAll('[name]')).forEach(function (el) { el.name = el.name.replace(/_\d+$/, '_' + i); });
+        var rm = row.querySelector('[data-act="lt-oc-remove"]'); if (rm) rm.setAttribute('data-n', i);
+      });
+    }
+    C.acts['lt-oc-add'] = function (el) {
+      var prefix = el.dataset.prefix, list = document.getElementById(prefix + 'list'), rows = ocRows(list); if (!list || !rows.length) return;
+      var row = rows[rows.length - 1].cloneNode(true);
+      [].slice.call(row.querySelectorAll('input')).forEach(function (i) { if (i.type === 'checkbox') i.checked = false; else i.value = ''; });
+      [].slice.call(row.querySelectorAll('select')).forEach(function (sel) { sel.selectedIndex = 0; });
+      list.appendChild(row); ocRenumber(list, prefix);
+      var first = row.querySelector('input'); if (first) first.focus();
+      C.setDirty(true);
+    };
+    C.acts['lt-oc-remove'] = function (el) {
+      var prefix = el.dataset.prefix, list = document.getElementById(prefix + 'list'), row = el.closest('.lt-oc-row'); if (!list || !row) return;
+      if (ocRows(list).length > 1) row.remove();
+      else [].slice.call(row.querySelectorAll('input')).forEach(function (i) { if (i.type === 'checkbox') i.checked = false; else i.value = ''; });   // keep one empty row
+      ocRenumber(list, prefix); C.setDirty(true);
+    };
     C.acts['lt-save-again'] = function () { var f = document.getElementById('lt-form'); if (!f) return; f.elements.again.value = '1'; if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); };
     C.acts['lt-discard'] = function () {
       var f = document.getElementById('lt-form'); if (!f) return;
