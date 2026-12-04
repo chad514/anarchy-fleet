@@ -154,7 +154,8 @@
     if (p === '/units/new' || p === '/units') return p === '/units' ? '#/' : '#/units';
     if ((m = p.match(new RegExp('^/inspection/' + U + '/print$')))) return '#/inspection/' + m[1];
     if ((m = p.match(new RegExp('^/inspection/' + U + '$'))) || p === '/inspections') return p === '/inspections' ? '#/' : last('/inspections');
-    if ((m = p.match(new RegExp('^/defect/' + U + '$')))) return '#/inspections?defects=1';
+    if ((m = p.match(new RegExp('^/defect/' + U + '$')))) return /[?&]from=repairs/.test(h) ? '#/repairs' : '#/inspections?defects=1';
+    if (p === '/repairs') return /[?&]unit=/.test(h) ? '#/repairs' : (adminView() ? '#/?cat=maintenance' : '#/');
     if ((m = p.match(new RegExp('^/binder/' + U + '/item/')))) return '#/binder/' + m[1];
     if ((m = p.match(new RegExp('^/binder/' + U + '$'))) || p === '/binders') return p === '/binders' ? '#/' : '#/binders';
     if ((m = p.match(new RegExp('^/doc/' + U + '/edit$')))) return '#/doc/' + m[1];
@@ -371,9 +372,9 @@
     return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
-      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
+      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
@@ -489,6 +490,7 @@
     layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' +
       '<div class="actions">' + b('#/dashboard?upcoming=1', 'All upcoming', !cat && show.length > 1) + b('#/?cat=document', 'Insurance / Reg / CVIP', cat === 'document') + b('#/?cat=maintenance', 'Maintenance', cat === 'maintenance') +
       b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button></div>' +
+      (cat === 'maintenance' ? '<div class="dash-grid" id="maint-tiles">' + dashTile(repairsTile()) + '</div>' : '') +
       '<div class="card">' + reminderTable(list, w, true) + '</div><p class="muted">Maintenance is flagged by date (' + w.w1 + '/' + w.w2 + ' days) or distance (' + km(w.k1) + ' / ' + km(w.k2) + ' remaining), whichever comes first. Sold units are excluded.</p>');
   }
 
@@ -891,7 +893,7 @@
           '<td><b>' + esc(d.item_label) + '</b> <span class="badge ' + (d.severity === 'major' ? 'b-dnd' : 'b-window1') + '">' + (d.severity === 'major' ? 'Major' : 'Minor') + '</span>' + (d.note ? '<div>' + esc(d.note) + '</div>' : '') +
           ((d.photo_paths || []).length ? '<div>' + d.photo_paths.map(function (p) { return photoTag(p); }).join('') + '</div>' : '') + pending('defects', d.id) + '</td>' +
           '<td>' + esc(fmtDT(d.reported_at)) + '<div class="muted">' + esc(driverName(d.reported_by, d.reported_by_name)) + '</div>' + (d.inspection_id ? '<a class="muted" href="#/inspection/' + d.inspection_id + '">inspection</a>' : '') + '</td>' +
-          '<td>' + (d.status === 'open' ? '<b>Open</b>' : 'Repaired ' + esc(d.repaired_at || '') + '<div class="muted">' + esc(d.repair_note || '') + (adminView() && defectRepairCost(d.id) != null ? ' · ' + cad(defectRepairCost(d.id)) : '') + '</div>') + '</td>' +
+          '<td>' + (d.status === 'open' ? '<b>Open</b>' : 'Repaired ' + esc(d.repaired_at || '') + (driverName(d.repaired_by, d.repaired_by_name) ? ' <span class="muted">by ' + esc(driverName(d.repaired_by, d.repaired_by_name)) + '</span>' : '') + '<div class="muted">' + esc(d.repair_note || '') + (adminView() && defectRepairCost(d.id) != null ? ' · ' + cad(defectRepairCost(d.id)) : '') + '</div>') + '</td>' +
           (isAdmin() && !opts.noAction ? '<td>' + (d.status === 'open' ? '<a class="btn sm" href="#/defect/' + d.id + '">Mark repaired</a>' : '') + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -1079,6 +1081,8 @@
       (nopt.length ? '<div class="chips">' + nopt.map(function (u) { return '<a class="chip" href="#/unit/' + u.id + '">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span></a>'; }).join('') + '</div><p class="muted">' +
         (nopt.basis === 'picked' ? 'Units drivers picked today' : 'Active units (no driver has picked equipment today yet)') + ' with no pre-trip recorded today (' + today() + ').</p>' :
         '<p class="muted">' + (nopt.basis === 'picked' ? 'Every unit drivers picked today has a pre-trip. 🎉' : 'Every active unit has a pre-trip today. 🎉') + '</p>') + '</div>' : '';
+    var sheetOpen = q.defects === '1' ? openDefects().filter(function (d) { return !d.inspection_id; }) : [];
+    if (sheetOpen.length) missing += '<div class="card" id="sheet-defects"><h2 style="margin-top:0">Repair sheet items (' + sheetOpen.length + ')</h2>' + defectList(sheetOpen, { unit: true }) + '<p class="muted"><a href="#/repairs">Open Repairs needed</a> to see every unit and add more.</p></div>';
     layout(q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Inspections'),
       '<h1>' + (q.pretrip === 'missing' ? 'No pre-trip today' : (q.defects === '1' ? 'Open defects' : 'Trip inspections')) + '</h1>' + missing +
       '<form data-form="insp-filter" class="filters card">' +
@@ -1138,14 +1142,79 @@
   };
   function unitLine(id) { var u = (S.data.units || {})[id]; return u ? u.unit_number + ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') + (u.plate ? ' · plate ' + u.plate + ' (' + u.province + ')' : '') + (u.vin ? ' · VIN ' + u.vin : '') : '(deleted unit)'; }
   pages.defect = function (q, id) {
-    if (!isAdmin()) return denied();
     var d = S.get('defects', id); if (!d) return go('#/');
     layout('Repair defect', '<h1>Mark defect repaired</h1><div class="card">' + defectList([d], { unit: true, noAction: true }) + '</div>' +
       (d.status === 'repaired' ? '<div class="flash ok">Already repaired.</div>' :
-        '<form data-form="defect-repair" data-id="' + d.id + '" class="card"><div class="grid">' + field('Repair date *', 'repaired_at', today(), { type: 'date', required: true }) + field('Cost (CAD)', 'repair_cost', '', { type: 'number', step: '0.01' }) + field('Shop / done by', 'shop', '') + '</div>' +
+        '<form data-form="defect-repair" data-id="' + d.id + '"' + (q.from === 'repairs' ? ' data-from="repairs"' : '') + ' class="card"><div class="grid">' + field('Repair date *', 'repaired_at', today(), { type: 'date', required: true }) + (isAdmin() ? field('Cost (CAD)', 'repair_cost', '', { type: 'number', step: '0.01' }) : '') + field('Shop / done by', 'shop', '') + '</div>' +
         field('What was done *', 'repair_note', '', { type: 'textarea', required: true }) +
         '<label class="confirm"><input type="checkbox" name="add_log" checked> Also add this repair to the unit’s maintenance history</label>' +
-        '<div class="actions"><button>Mark repaired</button><a class="btn sec" href="#/">Cancel</a></div></form>'));
+        '<div class="actions"><button>Mark repaired</button><a class="btn sec" href="' + (q.from === 'repairs' ? '#/repairs?unit=' + d.unit_id : '#/') + '">Cancel</a></div></form>'));
+  };
+  // =====================================================================
+  // Repairs needed: a repair sheet on top, then one tile for every unit. It uses the same open
+  // "defects" as the pre-trip (sheet items just have no inspection), and a repair is closed with the
+  // existing "Mark defect repaired" form, which also adds the maintenance-history entry.
+  // =====================================================================
+  var RS = null; // photos picked for the repair sheet on screen
+  function repairUnits() { return DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(byUnitType); }
+  function repairsTile() {
+    var us = repairUnits().filter(function (u) { return openDefects(u.id).length; }), n = openDefects().filter(function (d) { var u = S.get('units', d.unit_id); return u && u.status !== 'sold'; }).length;
+    var dnd = us.filter(function (u) { return doNotDrive(u.id); }).length;
+    return { id: 'tile-repairs', ic: 'wrench', cls: dashTone(us.length, dnd ? 's-expired' : 's-window1'), val: us.length, title: 'Repairs needed',
+      sub: us.length ? (us.length === 1 ? '1 unit' : us.length + ' units') + ' with open repairs · ' + n + (n === 1 ? ' item' : ' items') + (dnd ? ' · ' + dnd + ' do not drive' : '') : 'Every unit is all good', href: '#/repairs' };
+  }
+  function repairLine(i) {
+    return '<div class="rp-line" data-line="' + i + '"><input type="text" name="desc_' + i + '" maxlength="300" placeholder="What is wrong? e.g. tire worn" aria-label="Problem ' + (i + 1) + '">' +
+      '<select name="sev_' + i + '" aria-label="Priority ' + (i + 1) + '"><option value="minor">Needs repair</option><option value="major">⛔ Do not drive</option></select>' +
+      '<label class="btn sm sec photo-btn">📷<input type="file" accept="image/*" capture="environment" data-rs-photo="' + i + '" hidden></label><span class="thumbs" id="rsph-' + i + '"></span></div>';
+  }
+  function rsThumbs(i) {
+    var el = document.getElementById('rsph-' + i); if (!el) return;
+    el.innerHTML = (RS.photos[i] || []).map(function (p, n) { return '<span class="thumb-wrap"><img class="thumb" src="' + p.url + '" alt="photo ' + (n + 1) + '"><button type="button" class="thumb-x" data-act="rs-photo-remove" data-line="' + i + '" data-n="' + n + '">✕</button></span>'; }).join('');
+  }
+  function repairTile(u, sel) {
+    var open = openDefects(u.id), major = open.some(function (d) { return d.severity === 'major'; });
+    var st = !open.length ? '<span class="rp-st">✓ All good</span>' : '<span class="rp-st">' + open.length + (open.length === 1 ? ' open repair' : ' open repairs') + (major ? ' · DO NOT DRIVE' : '') + '</span>';
+    return '<a class="rp-tile ' + (!open.length ? 'rp-ok' : major ? 'rp-bad' : 'rp-warn') + (sel ? ' rp-sel' : '') + '" id="rp-' + u.id + '" data-unit="' + u.id + '" href="#/repairs?unit=' + u.id + '">' +
+      '<b>' + esc(u.unit_number) + '</b><span class="rp-sub">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || typeLabel(u.type)) + '</span>' + st + '</a>';
+  }
+  function repairUnitPanel(u) {
+    var all = S.list('defects').filter(function (d) { return d.unit_id === u.id; });
+    var open = all.filter(function (d) { return d.status === 'open'; }).sort(function (a, b) { return (a.severity === 'major' ? 0 : 1) - (b.severity === 'major' ? 0 : 1) || String(a.reported_at).localeCompare(String(b.reported_at)); });
+    var done = all.filter(function (d) { return d.status === 'repaired'; }).sort(function (a, b) { return String(b.repaired_at || '').localeCompare(String(a.repaired_at || '')); }).slice(0, 5);
+    var row = function (d) {
+      var inner = '<span class="rp-i-main"><b>' + esc(d.item_label) + '</b> <span class="badge ' + (d.severity === 'major' ? 'b-dnd' : 'b-window1') + '">' + (d.severity === 'major' ? 'Do not drive' : 'Needs repair') + '</span>' + pending('defects', d.id) +
+        (d.note ? '<span class="muted rp-i-note">' + esc(d.note) + '</span>' : '') +
+        '<span class="muted rp-i-note">' + (d.inspection_id ? 'From pre-trip' : 'Repair sheet') + ' · ' + esc(fmtDT(d.reported_at)) + (driverName(d.reported_by, d.reported_by_name) ? ' · ' + esc(driverName(d.reported_by, d.reported_by_name)) : '') + '</span>' +
+        ((d.photo_paths || []).length ? '<span class="rp-i-photos">' + d.photo_paths.map(function (p) { return photoTag(p); }).join('') + '</span>' : '') + '</span>';
+      return '<a class="rp-item" data-defect="' + d.id + '" href="#/defect/' + d.id + '?from=repairs">' + inner + '<span class="btn sm rp-go">Mark repaired</span></a>';
+    };
+    return '<div class="card rp-panel" id="rp-unit"><div class="rp-panel-head"><h2 style="margin:0">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span> ' + dndBadge(u.id) + '</h2><a class="btn sm sec" href="#/repairs">Close</a></div>' +
+      (open.length ? '<p class="muted" style="margin:.2rem 0 .6rem">' + 'Tap a repair to open the maintenance repair form. Saving it files the repair as done.' + '</p><div class="rp-items">' + open.map(row).join('') + '</div>' :
+        '<p class="rp-allgood">✓ All good — nothing open on this unit.</p>') +
+      (done.length ? '<details class="rp-done"><summary>Recently repaired (' + done.length + ')</summary>' + done.map(function (d) {
+        return '<div class="rp-item rp-closed"><span class="rp-i-main"><b>' + esc(d.item_label) + '</b><span class="muted rp-i-note">Repaired ' + esc(d.repaired_at || '') + (driverName(d.repaired_by, d.repaired_by_name) ? ' by ' + esc(driverName(d.repaired_by, d.repaired_by_name)) : '') + (d.repair_note ? ' — ' + esc(d.repair_note) : '') + '</span></span>' + (d.log_id ? '<a class="btn sm sec" href="#/unit/' + u.id + '">Maintenance history</a>' : '') + '</div>'; }).join('') + '</details>' : '') + '</div>';
+  }
+  pages.repairs = function (q) {
+    RS = rerender && RS ? { photos: RS.photos } : { photos: {} };
+    var units = repairUnits(), sel = q.unit && units.filter(function (u) { return u.id === q.unit; })[0];
+    var withRep = units.filter(function (u) { return openDefects(u.id).length; });
+    var opt = function (u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.type !== 'truck' ? ' (' + typeLabel(u.type) + ')' : '')]; };
+    var groups = [['truck', 'Trucks'], ['light', 'Light duty'], ['trailer', 'Trailers']];
+    layout('Repairs needed', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Repairs needed</h1></div></div>' +
+      '<form data-form="repair-sheet" id="repair-sheet" class="card rp-sheet"><h2 style="margin-top:0">Repair sheet</h2><p class="muted" style="margin-top:0">Pick the unit, then list what is wrong. Each line becomes an open repair on that unit.</p>' +
+      select('Unit *', 'unit_id', [['', '— choose a unit —']].concat(units.map(opt)), sel ? sel.id : '') +
+      '<div class="rp-lines" id="rp-lines">' + repairLine(0) + repairLine(1) + repairLine(2) + '</div>' +
+      '<div class="actions"><button type="button" class="btn sm sec" data-act="rs-add-line">+ Add another line</button><button id="rs-submit">Add to unit</button></div></form>' +
+      (sel ? repairUnitPanel(sel) : '') +
+      '<h2 class="dash-h">All units <span class="muted">' + (withRep.length ? withRep.length + ' with open repairs' : 'all good') + '</span></h2>' +
+      groups.map(function (g) {
+        var l = units.filter(function (u) { return u.type === g[0]; });
+        return l.length ? '<h3 class="rp-grp">' + g[1] + '</h3><div class="rp-grid">' + l.map(function (u) { return repairTile(u, sel && sel.id === u.id); }).join('') + '</div>' : '';
+      }).join('') + (units.length ? '' : '<div class="card"><p class="muted">No units yet.</p></div>') +
+      '<p class="muted">Open repairs include defects drivers flagged on a pre-trip. Closing a repair adds it to the unit’s maintenance history.</p>');
+    Object.keys(RS.photos).forEach(rsThumbs);
+    if (sel && !rerender) setTimeout(function () { var el = document.getElementById('rp-unit'); if (el) el.scrollIntoView({ block: 'start' }); }, 80);
   };
   // =====================================================================
   // Driver equipment: the truck + trailers a driver picked for today (one row per driver, id = driver id)
@@ -1277,6 +1346,7 @@
     if ((m = p.match(new RegExp('^/inspection/' + UUID + '/print$')))) return pages.inspectionPrint(r.q, m[1]);
     if ((m = p.match(new RegExp('^/inspection/' + UUID + '$')))) return pages.inspection(r.q, m[1]);
     if ((m = p.match(new RegExp('^/defect/' + UUID + '$')))) return pages.defect(r.q, m[1]);
+    if (p === '/repairs') return pages.repairs(r.q);
     if (p === '/units') return pages.units(r.q);
     if (p === '/units/new') return pages.unitNew();
     if ((m = p.match(new RegExp('^/unit/' + UUID + '/edit$')))) return pages.unitEdit(r.q, m[1]);
@@ -1712,6 +1782,37 @@
 
   // ---------- actions ----------
   var acts = {};
+  forms['repair-sheet'] = function (f, d) {
+    var u = S.get('units', d.unit_id), lines = [];
+    if (!u) { flash('err', 'Pick the unit first.'); return render(); }
+    Object.keys(d).forEach(function (k) { var m = k.match(/^desc_(\d+)$/); if (m && str(d[k])) lines.push({ i: +m[1], text: str(d[k]), sev: d['sev_' + m[1]] === 'major' ? 'major' : 'minor' }); });
+    if (!lines.length) { flash('err', 'Write at least one problem on the sheet.'); return render(); }
+    lines.sort(function (a, b) { return a.i - b.i; });
+    var btn = document.getElementById('rs-submit'); if (btn) btn.disabled = true;
+    lines.reduce(function (p, ln) {
+      return p.then(function () {
+        var id = window.FleetSync.uuid(), paths = [], files = [];
+        ((RS && RS.photos[ln.i]) || []).forEach(function (ph, n) { var path = 'repairs/' + id + '/' + (n + 1) + '.jpg'; paths.push(path); files.push([path, ph.blob]); });
+        return files.reduce(function (q, fl) { return q.then(function () { return S.putFile(fl[0], fl[1]); }); }, Promise.resolve())
+          .then(function () { return S.save('defects', { id: id, inspection_id: null, unit_id: u.id, item_key: 'repair_sheet', item_label: ln.text, severity: ln.sev, note: null, photo_paths: paths, status: 'open', reported_by: user.id, reported_at: new Date().toISOString() }, 'insert'); });
+      });
+    }, Promise.resolve()).then(function () {
+      RS = null; flash('ok', lines.length + (lines.length === 1 ? ' repair' : ' repairs') + ' added to ' + u.unit_number + '.' + (lines.some(function (l) { return l.sev === 'major'; }) ? ' It is now flagged DO NOT DRIVE.' : '') + (online() ? '' : ' It is on this phone and will upload when you have service.'));
+      go('#/repairs?unit=' + u.id);
+    }).catch(function (e) { if (btn) btn.disabled = false; flash('err', 'Could not save: ' + errText(e)); render(); });
+  };
+
+  acts['rs-add-line'] = function () {
+    var box = document.getElementById('rp-lines'); if (!box) return;
+    var n = box.querySelectorAll('.rp-line').length; box.insertAdjacentHTML('beforeend', repairLine(n));
+    var inp = box.querySelector('[name="desc_' + n + '"]'); if (inp) inp.focus();
+  };
+  acts['rs-photo-remove'] = function (el) { var i = el.dataset.line, n = +el.dataset.n; if (RS && RS.photos[i]) { RS.photos[i].splice(n, 1); rsThumbs(i); } };
+  document.addEventListener('change', function (e) {
+    var t = e.target; if (!t.hasAttribute || !t.hasAttribute('data-rs-photo') || !RS) return;
+    var i = t.getAttribute('data-rs-photo'), file = t.files[0]; t.value = ''; if (!file) return;
+    compressImage(file).then(function (blob) { var l = RS.photos[i] = RS.photos[i] || []; l.push({ blob: blob, url: URL.createObjectURL(blob) }); dirty = true; rsThumbs(i); }).catch(function (er) { toast(er.message); });
+  });
   acts['signin-link-tap'] = function (el) {
     if (needOnline()) return;
     var th = (el && el.getAttribute('data-th')) || '', typ = ((el && el.getAttribute('data-type')) || 'magiclink').toLowerCase();
@@ -1957,15 +2058,17 @@
     S.save('inspections', Object.assign({}, i, { repair_note: str(d.repair_note) })).then(function () { flash('ok', 'Repair note saved.'); render(); });
   };
   forms['defect-repair'] = function (f, d) {
-    if (!isAdmin()) return; var df = S.get('defects', f.dataset.id); if (!df) return;
-    var when = dt(d.repaired_at), note = str(d.repair_note), cost = num(d.repair_cost);
+    var df = S.get('defects', f.dataset.id); if (!df) return;
+    var admin = isAdmin(), when = dt(d.repaired_at), note = str(d.repair_note), cost = admin ? num(d.repair_cost) : null;
+    if (df.status !== 'open') { flash('err', 'That repair is already filed.'); return go(f.dataset.from === 'repairs' ? '#/repairs?unit=' + df.unit_id : '#/'); }
     if (!when || !note) { flash('err', 'Repair date and what was done are required.'); return render(); }
     var o = Object.assign({}, df, { status: 'repaired', repaired_at: when, repair_note: note, repaired_by: user.id });
     var p = Promise.resolve();
-    if (d.add_log) p = S.save('maintenance_logs', { unit_id: df.unit_id, schedule_id: null, entry_type: 'maintenance', date: when, odometer: null, work_done: 'Defect repaired — ' + df.item_label + ': ' + note + (df.note ? ' (reported: ' + df.note + ')' : ''), shop: str(d.shop), created_by: user.id })
-      .then(function (l) { o.log_id = l.id; return saveLogCost(l.id, cost); });
-    p.then(function () { return S.save('defects', o); }).then(function () { return saveDefectRepairCost(df.id, cost); }).then(function () {
-      flash('ok', 'Defect marked repaired' + (doNotDrive(df.unit_id) ? '.' : ' — ' + unitNo(df.unit_id) + ' has no open major defects.')); go('#/');
+    if (d.add_log) p = S.save('maintenance_logs', { unit_id: df.unit_id, schedule_id: null, entry_type: 'maintenance', date: when, odometer: null, work_done: 'Defect repaired — ' + df.item_label + ': ' + note + (df.note ? ' (reported: ' + df.note + ')' : ''), shop: str(d.shop), created_by: user.id, created_by_name: user.name }, admin ? 'upsert' : 'insert')
+      .then(function (l) { o.log_id = l.id; return admin ? saveLogCost(l.id, cost) : null; });
+    // an employee may only close an open repair: sent as an update of that one row (the database checks it too)
+    p.then(function () { return S.save('defects', o, admin ? 'upsert' : 'update'); }).then(function () { return admin ? saveDefectRepairCost(df.id, cost) : null; }).then(function () {
+      flash('ok', 'Defect marked repaired' + (doNotDrive(df.unit_id) ? '.' : ' — ' + unitNo(df.unit_id) + ' has no open major defects.')); go(f.dataset.from === 'repairs' ? '#/repairs?unit=' + df.unit_id : '#/');
     });
   };
   acts['all-ok'] = function () {

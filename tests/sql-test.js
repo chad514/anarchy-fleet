@@ -132,7 +132,24 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(await fails(driver, "update public.inspections set result='ok', items='[]' where id=$1", [insp]) === 'nochange', 'driver cannot edit a submitted inspection (RLS)');
   const ups = await fails(driver, "insert into public.inspections(id, unit_id, driver_id, driver_name, items, result, certified, updated_at) values ($1,$2,$3,'Dan','[]','ok',true, now()) on conflict (id) do update set result=excluded.result, items=excluded.items, updated_at=excluded.updated_at", [insp, uid2, driver]);
   ok(ups === '42501', 'driver upsert over a submitted inspection is refused (' + ups + ')');
-  ok(await fails(driver, "update public.defects set status='repaired' where id=$1", [def1]) === 'nochange', 'driver cannot mark a defect repaired');
+  ok(await fails(driver, "update public.defects set status='repaired' where id=$1", [def1]) === '42501', 'driver cannot mark a defect repaired without the date, a note and their own name (fleet_38)');
+  ok(await fails(driver, "update public.defects set status='repaired', repaired_at=current_date, repair_note='x', repaired_by=$2 where id=$1", [def1, admin]) === '42501', 'driver cannot file a repair in someone else\'s name (fleet_38)');
+  // fleet_38: an employee may close one open defect, and nothing else
+  const def2 = (await as(driver, () => q("insert into public.defects(unit_id, item_key, item_label, severity, reported_by) values ($1,'repair_sheet','Wipers streak','minor',$2) returning id", [uid2, driver]))).rows[0].id;
+  const logOther = (await as(admin, () => q("insert into public.maintenance_logs(unit_id, entry_type, date, work_done, created_by) values ($1,'maintenance',current_date,'admin job',$2) returning id", [uid2, admin]))).rows[0].id;
+  const logMine = (await as(driver, () => q("insert into public.maintenance_logs(unit_id, entry_type, date, work_done, created_by) values ($1,'maintenance',current_date,'Defect repaired',$2) returning id", [uid2, driver]))).rows[0].id;
+  await as(driver, () => q("update public.defects set status='repaired', repaired_at=current_date, repair_note='New blades', repaired_by=$2, log_id=$3, severity='major', item_label='changed', note='changed', photo_paths=array['x'], deleted=true, reported_by=$2 where id=$1", [def2, driver, logOther]));
+  const c2 = (await q('select * from public.defects where id=$1', [def2])).rows[0];
+  ok(c2.status === 'repaired' && c2.repaired_by === driver && c2.repair_note === 'New blades' && String(c2.repaired_at).length > 0, 'employee files an open repair as repaired, recorded under their own name (fleet_38)');
+  ok(c2.severity === 'minor' && c2.item_label === 'Wipers streak' && c2.note === null && c2.photo_paths.length === 0 && c2.deleted === false && c2.reported_by === driver && c2.unit_id === uid2, 'nothing else on the defect changed when the employee closed it (fleet_38)');
+  ok(c2.log_id === null, 'employee cannot link someone else\'s maintenance entry (fleet_38)');
+  ok(await fails(driver, "update public.defects set status='open' where id=$1", [def2]) === 'nochange', 'employee cannot reopen a repaired defect (fleet_38)');
+  ok(await fails(driver, "update public.defects set repair_note='edited' where id=$1", [def2]) === 'nochange', 'employee cannot edit a repaired defect (fleet_38)');
+  ok(await fails(driver, "delete from public.defects where id=$1", [def2]) === 'nochange', 'employee cannot delete a defect (fleet_38)');
+  const def3 = (await as(driver, () => q("insert into public.defects(unit_id, item_key, item_label, severity, reported_by) values ($1,'repair_sheet','Mirror loose','minor',$2) returning id", [uid2, driver]))).rows[0].id;
+  await as(driver, () => q("update public.defects set status='repaired', repaired_at=current_date, repair_note='Tightened', repaired_by=$2, log_id=$3 where id=$1", [def3, driver, logMine]));
+  ok((await q('select log_id from public.defects where id=$1', [def3])).rows[0].log_id === logMine, 'employee links their own maintenance entry to the repair (fleet_38)');
+  ok((await as(driver, () => q('select * from public.defect_repair_costs'))).rowCount === 0 && await fails(driver, "insert into public.defect_repair_costs(id, cost) values ($1, 5)", [def3]) === '42501', 'repair costs stay admin-only after fleet_38');
   ok(await fails(driver, "delete from public.inspections where id=$1", [insp]) === 'nochange', 'driver cannot delete an inspection');
   await as(admin, () => q("update public.inspections set result='ok', items='[]', driver_name='Changed', repair_note='Tire replaced at Kal Tire', updated_at=now() where id=$1", [insp]));
   const li = (await q('select result, driver_name, repair_note, jsonb_array_length(items) n from public.inspections where id=$1', [insp])).rows[0];
@@ -147,8 +164,8 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(await fails(driver, 'select repair_cost from public.defects') === '42703', 'employee cannot select defects.repair_cost (column removed)');
   ok(await fails(driver, "insert into public.defect_repair_costs(id, cost) values ($1, 99.99)", [def1]) === '42501', 'employee cannot insert a defect repair cost');
   ok(await fails(driver, "update public.defect_repair_costs set cost=1 where id=$1", [def1]) === 'nochange', 'employee cannot update a defect repair cost');
-  ok((await as(driver, () => q('select count(*)::int n from public.inspections'))).rows[0].n === 1 && (await as(driver, () => q('select count(*)::int n from public.defects'))).rows[0].n === 1, 'drivers can read inspections and defects');
-  ok((await as(stranger, () => q('select count(*)::int n from public.defects'))).rows[0].n === 1, '(approved earlier) member can read defects');
+  ok((await as(driver, () => q('select count(*)::int n from public.inspections'))).rows[0].n === 1 && (await as(driver, () => q('select count(*)::int n from public.defects'))).rows[0].n === 3, 'drivers can read inspections and defects');
+  ok((await as(stranger, () => q('select count(*)::int n from public.defects'))).rows[0].n === 3, '(approved earlier) member can read defects');
   // storage bucket + policies
   const b = (await q("select public, file_size_limit, allowed_mime_types from storage.buckets where id='inspection-photos'")).rows[0];
   ok(b && b.public === false && b.allowed_mime_types.includes('image/jpeg'), 'private inspection-photos bucket created (JPEG/PNG, 5 MB limit)');
