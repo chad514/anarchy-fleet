@@ -30,7 +30,18 @@
     get units() { return S.list('units'); },
     get schedules() { return S.list('maintenance_schedules'); },
     get logs() { return S.list('maintenance_logs'); },
-    get users() { return S.list('profiles').map(function (p) { return { id: p.id, name: p.full_name || p.email, email: p.email, role: p.role, active: p.active, profile: p }; }); },
+    get users() {
+      var mine = user && user.id, admin = isAdmin(), by = {};
+      (S.list('worker_names') || []).forEach(function (p) {
+        by[p.id] = { id: p.id, name: p.full_name || '', email: '', role: 'employee', active: p.active, profile: { id: p.id, full_name: p.full_name, active: p.active, deleted: !!p.deleted } };
+      });
+      (S.list('profiles') || []).forEach(function (p) {
+        var full = admin || (mine && p.id === mine);
+        var prev = by[p.id] || {};
+        by[p.id] = { id: p.id, name: p.full_name || p.email || prev.name || '', email: full ? p.email : '', role: full ? p.role : 'employee', active: p.active, profile: full ? p : { id: p.id, full_name: p.full_name, active: p.active, deleted: !!p.deleted } };
+      });
+      return Object.keys(by).map(function (k) { return by[k]; });
+    },
     get settings() { return Object.assign({}, DEFAULT_SETTINGS, S ? S.get('settings', 'company') || {} : {}); }
   };
   function logoSrc() { var l = DB.settings.logo; return l === 'none' ? '' : (l || DEFAULT_LOGO); }
@@ -254,7 +265,7 @@
     items.sort(function (a, b) { return (RANK[a.level] - RANK[b.level]) || ((a.days_left == null ? 1e9 : a.days_left) - (b.days_left == null ? 1e9 : b.days_left)) || ((a.km_left == null ? 1e12 : a.km_left) - (b.km_left == null ? 1e12 : b.km_left)); });
     return items;
   }
-  function driverName(id, snapshot) { if (snapshot && String(snapshot).trim()) return String(snapshot).trim(); if (!id) return ''; var p = S.get('profiles', id); return p ? (p.full_name || p.email) : ''; }
+  function driverName(id, snapshot) { if (snapshot && String(snapshot).trim()) return String(snapshot).trim(); if (!id) return ''; var p = S.get('profiles', id) || S.get('worker_names', id); return p ? (p.full_name || p.email || '') : ''; }
 
   // ---------- view helpers ----------
   function field(label, name, value, o) {

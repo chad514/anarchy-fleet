@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_line_haul_lanes', 'driver_customer_pay_rates'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', // parents before children; lane_location_hints, driver_line_haul_lanes and driver_customer_pay_rates are pull-only
+  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_line_haul_lanes', 'driver_customer_pay_rates'].concat(SAFETY);
+  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates and worker_names are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -29,6 +29,7 @@
     driver_pay_settings: ['id', 'driver_id', 'pay_percent', 'updated_by', 'deleted', 'created_at', 'updated_at'],
     driver_line_haul_lanes: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'rate_hour', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'deleted', 'created_at', 'updated_at'],
+    worker_names: ['id', 'full_name', 'active', 'deleted', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
@@ -88,6 +89,14 @@
     wallet_cards: { source: 'workhub', status: 'awaiting_driver', driver_attested: false, deleted: false }
   };
   var OVERLAP_MS = 60000, PAGE = 1000, CHUNK = 200;
+  // Employees only pull (and keep) their own rows of these personal tables. The database already refuses the rest
+  // (fleet_35 row level security); this keeps the phone honest even if a policy is ever loosened, and clears
+  // other people's full profile rows (email, role) an older version left on the device. Admins pull everything.
+  // Inspections, driver_equipment and meetings are shared (Chad, pt131u) and are not listed here.
+  var OWN_COLUMN = { profiles: 'id', load_tickets: 'driver_id', driver_pay_settings: 'driver_id',
+    tickets: 'worker_id', worker_records: 'worker_id', training_records: 'worker_id', wallet_cards: 'worker_id', acknowledgements: 'worker_id',
+    course_attempts: 'worker_id', hazard_assessments: 'worker_id', incidents: 'reported_by', corrective_actions: 'owner_id' };
+  var OWN_SCOPE_KEY = 'scope:own-data-2';
 
   function uuid() {
     if (root.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -103,7 +112,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 13; // v43: driver_customer_pay_rates (hourly / wait / chain-up, no FSC)
+  var IDB_VERSION = 14; // v47: worker_names (id + full name only; no email or role)
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }
@@ -495,19 +504,38 @@
     if (!gone.length) return Promise.resolve(0);
     return this.merge(table, gone.map(function (id) { return { id: id, deleted: true, _gone: true }; }));
   };
+  SyncStore.prototype.ownScopeId = function () {
+    var idn = this.meta.identity;
+    return idn && idn.id && idn.role && idn.role !== 'admin' ? idn.id : null;
+  };
+  SyncStore.prototype.purgeNotMine = function (table, col, me) {
+    var local = this.data[table] || {}, self = this;
+    var gone = Object.keys(local).filter(function (id) { return local[id] && local[id][col] !== me && !self.outbox[table + ':' + id]; });
+    return gone.length ? this.merge(table, gone.map(function (id) { return { id: id, deleted: true, _gone: true }; })) : Promise.resolve(0);
+  };
   SyncStore.prototype.pull = function (full) {
-    var self = this, changed = 0;
+    var self = this, changed = 0, me = this.ownScopeId();
+    var scopeVer = 2, prev = this.meta[OWN_SCOPE_KEY], firstScoped = !!me && prev !== scopeVer, widened = !me && !!prev;
+    if (firstScoped || widened) full = true; // pick up newly shared rows (or everything, if they became an admin)
     return TABLES.reduce(function (p, table) {
       return p.then(function () {
         if (!hasStore(self.db, table)) return;
-        // Profiles are few, and a hard-deleted user never appears in an incremental
+        var ownCol = me ? OWN_COLUMN[table] : null;
+        if (ownCol) { return self.purgeNotMine(table, ownCol, me).then(function (n) { changed += n; return pullTable(table, ownCol); }); }
+        return pullTable(table, null);
+      });
+    }, Promise.resolve()).then(function () { return firstScoped ? self.setMeta(OWN_SCOPE_KEY, scopeVer) : (widened ? self.setMeta(OWN_SCOPE_KEY, false) : null); }).then(function () { return changed; });
+    function pullTable(table, ownCol) {
+      return Promise.resolve().then(function () {
+        // Profiles and worker_names are few, and a hard-deleted user never appears in an incremental
         // cursor, so a stale local "ghost" would otherwise stay on the device until
-        // someone taps Re-download everything. Reconcile profiles on every pull.
-        var fullThis = !!full || table === 'profiles';
+        // someone taps Re-download everything. Reconcile both on every pull.
+        var fullThis = !!full || table === 'profiles' || table === 'worker_names';
         var cur = fullThis ? null : self.meta['cursor:' + table], since = cur ? new Date(Date.parse(cur) - OVERLAP_MS).toISOString() : null, max = cur;
         var seen = fullThis ? {} : null;
         var page = function (off) {
           var q = self.client.from(table).select('*');
+          if (ownCol) q = q.eq(ownCol, me);
           if (since) q = q.gt('synced_at', since);
           return q.order('synced_at', { ascending: true }).order('id', { ascending: true }).range(off, off + PAGE - 1).then(function (res) {
             var c = classify(res); if (c) throw SyncError(c);
@@ -521,7 +549,7 @@
           return next.then(function () { if (max && max !== cur) return self.setMeta('cursor:' + table, max); });
         });
       });
-    }, Promise.resolve()).then(function () { return changed; });
+    }
   };
 
   root.FleetSync = { SyncStore: SyncStore, uuid: uuid, COLUMNS: COLUMNS, TABLES: TABLES, IDB_VERSION: IDB_VERSION, BUCKET: BUCKET, SAFETY_BUCKET: SAFETY_BUCKET, bucketFor: bucketFor };

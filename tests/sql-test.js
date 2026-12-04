@@ -48,7 +48,11 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(admin, () => q("insert into public.maintenance_schedules(id, unit_id, name, interval_km, interval_days, last_done_date, last_done_km) values ($1,$2,'Oil change',25000,120,'2026-06-01',480000)", [sid1, uid1]));
   ok(true, 'admin inserts unit and schedule with client-generated UUIDs');
   ok((await as(driver, () => q('select * from public.units'))).rowCount === 1, 'employee can read units');
-  ok((await as(driver, () => q('select * from public.profiles'))).rowCount === 3, 'employee can read all profiles');
+  ok((await as(driver, () => q('select * from public.profiles'))).rowCount === 1, 'employee reads only their own profile (fleet_35: no co-worker emails or roles)');
+  ok((await as(admin, () => q('select * from public.profiles'))).rowCount === 3, 'admin still reads every profile');
+  const wn = (await as(driver, () => q('select * from public.worker_names'))).rows;
+  ok(wn.length === 3 && wn.every(r => r.full_name && !('email' in r) && !('role' in r)), 'employee reads a names-only directory (id + full name, no email or role)');
+  ok(wn.some(r => r.id === admin) && wn.some(r => r.id === driver) && wn.some(r => r.id === stranger), 'the names directory covers every worker');
   ok(await fails(driver, "insert into public.units(unit_number) values ('X2')") === '42501', 'employee cannot insert units');
   ok(await fails(driver, "update public.units set notes='hack' where id=$1", [uid1]) === 'nochange', 'employee update of a unit changes nothing (RLS)');
   ok(await fails(driver, "delete from public.units where id=$1", [uid1]) === 'nochange', 'employee cannot delete units');
@@ -184,6 +188,12 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const pol = 'a1111111-1111-4111-8111-111111111111', draft = 'a2222222-2222-4222-8222-222222222222';
   await as(admin, () => q("insert into public.documents(id, category, title, version, published, requires_signoff, audience, created_by) values ($1,'policy','Drug and alcohol policy',1,true,true,'all',$3), ($2,'policy','Draft policy',1,false,true,'all',$3)", [pol, draft, admin]));
   ok((await as(driver, () => q('select id from public.documents'))).rows.map(r => r.id).join() === pol, 'workers see published documents only (draft hidden)');
+  const polAdmin = 'd0000000-0000-4000-8000-0000000000ad', polSam = 'd0000000-0000-4000-8000-000000000051';
+  await as(admin, () => q("insert into public.documents(id, category, title, version, published, requires_signoff, audience, assigned_to, created_by) values ($1,'policy','Admins only memo',1,true,false,'admin','{}',$4), ($2,'policy','Sam only SOP',1,true,false,'selected',array[$3]::uuid[],$4)", [polAdmin, polSam, sam, admin]));
+  ok((await as(driver, () => q('select id from public.documents'))).rows.map(r => r.id).sort().join() === pol, 'employee does not see admin-only or another worker\'s selected documents (fleet_35)');
+  ok((await as(sam, () => q('select id from public.documents'))).rows.map(r => r.id).sort().join(',') === [pol, polSam].sort().join(','), 'a selected document is visible to the worker it names');
+  ok((await as(admin, () => q('select id from public.documents'))).rowCount === 4, 'admin still sees every document including drafts');
+  await as(admin, () => q('delete from public.documents where id in ($1,$2)', [polAdmin, polSam]));
   ok(await fails(driver, "insert into public.documents(title) values ('x')") === '42501', 'workers cannot add documents');
   ok(await fails(driver, "update public.documents set title='hack', updated_at=now() where id=$1", [pol]) === 'nochange', 'workers cannot change documents');
   const ack1 = 'a3333333-3333-4333-8333-333333333333';
