@@ -156,13 +156,14 @@
     }
     // Safety-ticket check for the Workers tile: required tickets missing / expired, tickets or licence expiring soon,
     // tickets with no picture or PDF on file, and ticket wallet cards still waiting for the worker's signature.
+    function wcSigned(c) { return window.FleetWalletUI ? window.FleetWalletUI.isSigned(c) : c.status === 'fully_signed'; }
     function ticketGaps(wid) {
       var c = compliance(wid), held = ticketsOf(wid), ids = {};
       held.forEach(function (t) { ids[t.id] = 1; });
       var missing = c.problems.filter(function (i) { return i.area === 'Ticket' || i.area === 'Licence'; });
       var soon = c.soon.filter(function (i) { return i.area === 'Ticket' || i.area === 'Licence'; });
       var noPic = held.filter(function (t) { return !(t.photo_paths || []).length && !(t.file_paths || []).length; });
-      var unsigned = list('wallet_cards').filter(function (k) { return k.worker_id === wid && k.ticket_id && ids[k.ticket_id] && k.status !== 'fully_signed'; });
+      var unsigned = list('wallet_cards').filter(function (k) { return k.worker_id === wid && k.ticket_id && ids[k.ticket_id] && !wcSigned(k); });
       var n = missing.length + soon.length + noPic.length + unsigned.length;
       var bits = [];
       if (missing.length) bits.push(plural(missing.length, 'missing / expired item'));
@@ -196,7 +197,7 @@
     }
     function todo(wid) {
       var tix = ticketTodo(wid);
-      var cards = list('wallet_cards').filter(function (c) { return c.worker_id === wid && c.status !== 'fully_signed'; });
+      var cards = list('wallet_cards').filter(function (c) { return c.worker_id === wid && !wcSigned(c); });
       return { docs: docsToSign(wid), tickets: tix.length, ticketItems: tix, training: coursesDue(wid), bulletins: bulletinsToAck(wid), actions: myActions(wid),
         flha: list('hazard_assessments').filter(function (h) { return h.worker_id === wid && h.status === 'open'; }),
         wallet: cards.length, walletCards: cards };
@@ -223,7 +224,7 @@
       if (admin()) {
         o.incidents = list('incidents').filter(function (i) { return i.status !== 'closed'; }).length;
         o.actions = list('corrective_actions').filter(function (a) { return a.status !== 'closed'; }).length;
-        o.wallet = list('wallet_cards').filter(function (c) { return c.status !== 'fully_signed'; }).length;
+        o.wallet = list('wallet_cards').filter(function (c) { return !wcSigned(c); }).length;
       }
       o.todo = t.docs.length + t.bulletins.length + t.training.length + t.tickets + t.actions.length + (t.wallet || 0);
       return o;
@@ -1315,6 +1316,7 @@
       if (TICKET_TYPES.indexOf(selectedType) < 0) selectedType = t.ticket_type;
       C.layout(isNew ? (otherMode ? 'Add other ticket' : 'Add ticket') : 'Ticket', back(backTo, backLabel) + '<h1>' + (isNew ? (otherMode ? 'Add a ticket you already hold' : 'Add a ticket / certificate') : esc(ticketTypeLabel(t))) + '</h1>' +
         (((t.photo_paths || []).length || (t.file_paths || []).length) ? '<div class="card">' + fileLinks((t.photo_paths || []).concat(t.file_paths || [])) + '</div>' : '') +
+        (!isNew && window.FleetWalletUI ? window.FleetWalletUI.ticketHtml(t.id) : '') +
         '<form class="card" data-form="sf-ticket" data-id="' + (isNew ? '' : t.id) + '" data-other="' + (otherMode ? '1' : '') + '"><div class="grid">' + (A ? select('Worker', 'worker_id', workerOptions(), t.worker_id) : '<input type="hidden" name="worker_id" value="' + me().id + '">') +
         (otherMode
           ? '<input type="hidden" name="ticket_type" value="Other">' + field('Name of ticket', 'title', t.title, { required: true, placeholder: 'e.g. First Aid from a previous employer' })
@@ -1325,6 +1327,7 @@
         (A ? chk('Verified — I checked the original card / certificate', 'verified', t.verified) : (t.verified ? '<p class="muted">Verified by an admin. Changing it sends it back for checking.</p>' : '')) +
         (t.signoff_path || t.signoff_label ? signoffBlock(t) : '') +
         '<div class="actions"><button>Save ticket</button>' + (!isNew && (A || t.worker_id === me().id) ? '<button type="button" class="btn sec danger" data-act="sf-del" data-t="tickets" data-id="' + t.id + '" data-name="' + esc(ticketTypeLabel(t) || 'ticket') + '" data-back="' + backTo + '" id="sf-ticket-delete">Delete</button>' : '') + '</div></form>');
+      if (!isNew && window.FleetWalletUI) window.FleetWalletUI.hydrate();
     };
     forms['sf-ticket'] = function (f, d) {
       var old = f.dataset.id ? get('tickets', f.dataset.id) : null, A = admin(), wid = A ? d.worker_id : me().id, errs = [];

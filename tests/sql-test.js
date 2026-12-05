@@ -645,6 +645,8 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(driver, () => q("update public.wallet_cards set status='fully_signed', driver_signed_by=$2, driver_signed_at=now(), driver_attested=true, signed_file_path=$3, sha256='deadbeef' where id=$1", [wcDriver, driver, 'wallet-cards/' + driver + '/' + wcDriver + '-signed.pdf']));
   const signed = (await q("select status, driver_signed_by, driver_attested, sha256 from public.wallet_cards where id=$1", [wcDriver])).rows[0];
   ok(signed.status === 'fully_signed' && signed.driver_signed_by === driver && signed.driver_attested && signed.sha256 === 'deadbeef', 'the worker can sign their own awaiting card');
+  // the app uploads the signed PDF before the card row; the guard only locks a signature whose file is really in storage
+  await as(driver, () => q("insert into storage.objects(bucket_id, name, owner) values ('safety-files',$1,$2)", ['wallet-cards/' + driver + '/' + wcDriver + '-signed.pdf', driver]));
   const ev = (await q("select event, actor_id, sha256 from public.wallet_card_events where wallet_card_id=$1 order by at", [wcDriver])).rows;
   ok(ev.length === 2 && ev[0].event === 'employer_stamped' && ev[0].actor_id === admin && ev[1].event === 'driver_signed' && ev[1].actor_id === driver && ev[1].sha256 === 'deadbeef', 'append-only events record employer stamp and driver signature');
   const attached = (await q("select file_paths from public.tickets where id=$1", [tkWallet])).rows[0].file_paths;
@@ -656,13 +658,38 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(admin, () => q("update public.wallet_cards set status='fully_signed', driver_signed_by=$1, driver_signed_at=now(), driver_attested=true, signed_file_path=$3, sha256='own' where id=$2", [admin, wcAdminOwn, 'wallet-cards/' + admin + '/' + wcAdminOwn + '-signed.pdf']));
   ok((await q("select status from public.wallet_cards where id=$1", [wcAdminOwn])).rows[0].status === 'fully_signed', 'an admin can sign the worker line on their own wallet card');
   ok(await fails(driver, "insert into storage.objects(bucket_id, name, owner) values ('safety-files',$1,$2)", ['wallet-cards/' + sam + '/x.pdf', driver]) === '42501', "a driver cannot upload under another worker's wallet-cards prefix");
-  await as(driver, () => q("insert into storage.objects(bucket_id, name, owner) values ('safety-files',$1,$2)", ['wallet-cards/' + driver + '/' + wcDriver + '-signed.pdf', driver]));
-  ok(true, 'a driver can upload a signed PDF under their own wallet-cards prefix');
+  ok(true, 'a driver can upload a signed PDF under their own wallet-cards prefix (done above, before the card was signed)');
   await as(admin, () => q("insert into storage.objects(bucket_id, name, owner) values ('safety-files',$1,$2)", ['wallet-cards/' + sam + '/employer.pdf', admin]));
   ok(true, 'an admin can upload an employer PDF under any worker prefix');
   ok((await as(sam, () => q("select name from storage.objects where name like 'wallet-cards/%'"))).rows.some(r => r.name.startsWith('wallet-cards/' + sam)), "a worker can read their own wallet-cards files");
   ok(!(await as(driver, () => q("select name from storage.objects where name like $1", ['wallet-cards/' + sam + '%']))).rowCount, "a driver cannot read another worker's wallet-cards files");
   ok((await as(admin, () => q("select count(*)::int n from storage.objects where name like 'wallet-cards/%'"))).rows[0].n >= 2, 'admin can read all wallet-cards files');
+
+  // ---------- fleet_42: signed-but-no-file cards can be signed again; admin reset ----------
+  const sp = n => 'wallet-cards/' + sam + '/' + wcSam + n;
+  const signSql = "update public.wallet_cards set status='fully_signed', driver_signed_by=$2, driver_signed_at=now(), driver_attested=true, signed_file_path=$3, sha256=$4 where id=$1";
+  ok((await q("select public.wallet_signed_file_exists($1) e", [sp('-signed.pdf')])).rows[0].e === false, 'wallet_signed_file_exists is false for a file that is not in storage');
+  await as(sam, () => q(signSql, [wcSam, sam, sp('-signed.pdf'), 'first']));   // status flipped but the file never arrived
+  ok((await q("select status, sha256 from public.wallet_cards where id=$1", [wcSam])).rows[0].sha256 === 'first', 'a card can be marked signed with its file missing (the live bug state)');
+  await as(sam, () => q(signSql, [wcSam, sam, sp('-signed-k2.pdf'), 'second']));   // signs again
+  const resigned = (await q("select status, sha256, signed_file_path from public.wallet_cards where id=$1", [wcSam])).rows[0];
+  ok(resigned.status === 'fully_signed' && resigned.sha256 === 'second' && resigned.signed_file_path === sp('-signed-k2.pdf'), 'a signed card whose signed file is missing can be signed again');
+  const ev2 = (await q("select event, notes from public.wallet_card_events where wallet_card_id=$1 and event='driver_signed' order by at", [wcSam])).rows;
+  ok(ev2.length === 2 && /again/.test(ev2[1].notes), 're-signing writes a second driver_signed audit event');
+  await as(sam, () => q("insert into storage.objects(bucket_id, name, owner) values ('safety-files',$1,$2)", [sp('-signed-k2.pdf'), sam]));
+  await as(sam, () => q(signSql, [wcSam, sam, sp('-signed-k3.pdf'), 'third']));
+  ok((await q("select sha256 from public.wallet_cards where id=$1", [wcSam])).rows[0].sha256 === 'second', 'once the signed file is in storage the signature is locked again');
+  ok(await fails(sam, "select public.wallet_card_reset($1, 'x')", [wcSam]), 'a driver cannot reset a wallet card');
+  ok(await fails(driver, "select public.wallet_card_reset($1, 'x')", [wcSam]), "another driver cannot reset someone's wallet card");
+  await as(admin, () => q("select public.wallet_card_reset($1, 'test reset')", [wcSam]));
+  const reset = (await q("select status, signed_file_path, sha256, driver_signed_at, driver_attested from public.wallet_cards where id=$1", [wcSam])).rows[0];
+  ok(reset.status === 'awaiting_driver' && !reset.signed_file_path && !reset.sha256 && !reset.driver_signed_at && !reset.driver_attested, 'an admin can reset a card back to awaiting the driver');
+  ok((await q("select count(*)::int n from storage.objects where name=$1", [sp('-signed-k2.pdf')])).rows[0].n === 1, 'a reset keeps the old signed file in storage');
+  const rev = (await q("select event, notes from public.wallet_card_events where wallet_card_id=$1 order by at, event", [wcSam])).rows.filter(r => r.event === 'signature_reset');
+  ok(rev.length === 1 && /test reset/.test(rev[0].notes), 'a reset is written to the audit trail');
+  await as(sam, () => q(signSql, [wcSam, sam, sp('-signed-k4.pdf'), 'fourth']));
+  ok((await q("select status, sha256 from public.wallet_cards where id=$1", [wcSam])).rows[0].sha256 === 'fourth', 'the driver can sign again after a reset');
+  ok(await fails(admin, signSql, [wcSam, admin, sp('-signed-k5.pdf'), 'admin']), "an admin still cannot sign the worker line for the driver (also after a reset)");
 
   await db.end();
   console.log(`\nALL ${passed} SQL CHECKS PASSED`);

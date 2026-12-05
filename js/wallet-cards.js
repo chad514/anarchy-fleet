@@ -28,8 +28,72 @@
     function back(href, text) { return '<p class="no-print"><a href="' + href + '">← ' + esc(text) + '</a></p>'; }
     function ic(n, cls) { return C.icon ? C.icon(n, cls) : ''; }
     function mine(wid) { return list().filter(function (c) { return c.worker_id === (wid || me().id); }); }
-    function awaiting(wid) { return mine(wid).filter(function (c) { return c.status !== 'fully_signed'; }); }
-    function awaitingCount(wid) { return awaiting(wid).length; }
+    function awaiting(wid) { return mine(wid).filter(function (c) { return !isSigned(c); }); }
+    function awaitingCount(wid) { autoCheck(); return awaiting(wid).length; }
+
+    // ---- is a "fully signed" card really signed? ----
+    // A card only counts as signed when its status says so AND its signed PDF is on file. If the PDF is
+    // missing from storage (checked online, once per card per visit) the card is treated as unsigned so the
+    // driver can sign it again. Nothing is deleted. Unknown (offline, no answer) = trust the status.
+    var CHECK = {};   // card id -> { path, signedOk, picOk }
+    var REBUILD = {}; // card id -> true while its signed picture is being rebuilt
+    var autoDone = false;
+    function baseName(p) { return String(p || '').split('/').pop(); }
+    function isSigned(card) {
+      if (!card || card.status !== 'fully_signed' || !card.signed_file_path) return false;
+      var k = CHECK[card.id];
+      return !(k && k.path === card.signed_file_path && k.signedOk === false);
+    }
+    // the signed picture sits beside its signed PDF: <id>-signed.pdf -> <id>-front-signed.png (a re-sign uses <id>-signed-<tag>.pdf -> <id>-front-signed-<tag>.png)
+    function signedPicFor(card, signedPath) {
+      var m = /-signed(-[a-z0-9]+)?\.pdf$/.exec(signedPath || '');
+      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed' + (m[1] || '') + '.png');
+      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed.png';
+    }
+    function signedPathFor(card) {
+      var dir = 'wallet-cards/' + card.worker_id + '/', plain = dir + card.id + '-signed.pdf', st = S(), FS = window.FleetSync;
+      var unique = dir + card.id + '-signed-' + Date.now().toString(36) + '.pdf';
+      if (card.signed_file_path || card.status === 'fully_signed' || CHECK[card.id] || st.files[plain]) return Promise.resolve(unique);
+      if (!st.client || !FS || !(C.online ? C.online() : true)) return Promise.resolve(unique);   // cannot tell: a unique name is always safe
+      return st.client.storage.from(FS.SAFETY_BUCKET).list('wallet-cards/' + card.worker_id, { limit: 1000 }).then(function (r) {
+        if (r.error || !r.data) return unique;
+        return r.data.some(function (o) { return o.name === baseName(plain); }) ? unique : plain;
+      }, function () { return unique; });
+    }
+    function checkCards(cards) {
+      var st = S(), FS = window.FleetSync;
+      if (!st || !st.client || !FS || !(C.online ? C.online() : true)) return Promise.resolve(false);
+      var by = {};
+      (cards || []).forEach(function (c) {
+        if (c.status !== 'fully_signed' || !c.signed_file_path) return;
+        var k = CHECK[c.id];
+        if (k && k.path === c.signed_file_path) return;
+        (by[c.worker_id] = by[c.worker_id] || []).push(c);
+      });
+      return Promise.all(Object.keys(by).map(function (wid) {
+        return st.client.storage.from(FS.SAFETY_BUCKET).list('wallet-cards/' + wid, { limit: 1000 }).then(function (r) {
+          if (r.error || !r.data || !r.data.length) return false;   // no answer: leave the status alone
+          var names = {}; r.data.forEach(function (o) { names[o.name] = 1; });
+          var changed = false;
+          by[wid].forEach(function (c) {
+            // the folder listing must be believable: the employer PDF has to be in it
+            if (c.employer_file_path && !names[baseName(c.employer_file_path)]) return;
+            var pic = signedPicFor(c, c.signed_file_path);
+            var ok = !!names[baseName(c.signed_file_path)] || !!st.files[c.signed_file_path];
+            CHECK[c.id] = { path: c.signed_file_path, signedOk: ok, picOk: !!names[baseName(pic)] || !!st.files[pic] };
+            if (!ok) changed = true;
+          });
+          return changed;
+        }, function () { return false; });
+      })).then(function (r) { return r.some(Boolean); });
+    }
+    function autoCheck() {
+      if (autoDone || !C.S || !C.user) return;
+      var all = admin() ? list() : mine();
+      if (!all.length) return;
+      autoDone = true;
+      setTimeout(function () { checkCards(all).then(function (changed) { if (changed && C.refresh) C.refresh(); }); }, 1500);
+    }
     function fmtDay(d) {
       if (!d) return '—';
       return C.fmtDay ? C.fmtDay(d) : String(d).slice(0, 10);
@@ -142,11 +206,9 @@
       return new Uint8Array(ab);
     }
 
-    function signedPreviewPath(card) {
-      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed.png';
-    }
+    function signedPreviewPath(card) { return signedPicFor(card, card.signed_file_path); }
     function displayPreviewPath(card) {
-      if (card.status === 'fully_signed') return signedPreviewPath(card);
+      if (isSigned(card)) return signedPreviewPath(card);
       return card.preview_path || '';
     }
     function fileNameSafe(s) {
@@ -240,18 +302,56 @@
         }, 'image/png');
       });
     }
-    function stampPreviewBestEffort(card, sigBytes, when) {
-      if (!card.preview_path) return Promise.resolve();
+    function stampPreviewBestEffort(card, sigBytes, when, toPath) {
+      if (!card.preview_path) return Promise.resolve(false);
       var who = name(card.worker_id);
       if (who === '—') who = 'Signed';
       var dateStr = fmtDay(when && when.iso);
       return readFileBytes(card.preview_path).then(function (previewBytes) {
         return compositeSignatureOnPreview(previewBytes, sigBytes, who, dateStr);
       }).then(function (blob) {
-        return S().putFile(signedPreviewPath(card), blob);
+        return S().putFile(toPath || signedPreviewPath(card), blob).then(function () { return true; });
       }).catch(function (e) {
         console.warn('wallet card signed preview', e);
+        return false;
       });
+    }
+    // Pull the drawn signature back out of an already-signed PDF (it is the last picture added to page 1).
+    async function signatureFromSignedPdf(pdfBytes) {
+      var lib = window.PDFLib;
+      if (!lib) throw new Error('pdf-lib failed to load');
+      var pdf = await lib.PDFDocument.load(pdfBytes);
+      var res = pdf.getPages()[0].node.Resources();
+      var xo = res && res.lookupMaybe(lib.PDFName.of('XObject'), lib.PDFDict);
+      var best = null;
+      if (xo) xo.entries().forEach(function (e) { if (e[1] instanceof lib.PDFRef && (!best || e[1].objectNumber > best.objectNumber)) best = e[1]; });
+      var st = best && pdf.context.lookup(best);
+      if (!st || !st.dict || !/Image/.test(String(st.dict.get(lib.PDFName.of('Subtype'))))) throw new Error('no signature picture in the signed PDF');
+      var w = st.dict.get(lib.PDFName.of('Width')).asNumber(), h = st.dict.get(lib.PDFName.of('Height')).asNumber();
+      if (!/DeviceRGB/.test(String(st.dict.get(lib.PDFName.of('ColorSpace')))) || st.dict.get(lib.PDFName.of('BitsPerComponent')).asNumber() !== 8) throw new Error('unsupported signature picture');
+      var rgb = lib.decodePDFRawStream(st).decode(), alpha = null;
+      var smRef = st.dict.get(lib.PDFName.of('SMask'));
+      if (smRef) alpha = lib.decodePDFRawStream(pdf.context.lookup(smRef)).decode();
+      if (rgb.length < w * h * 3) throw new Error('unreadable signature picture');
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      var cx = cv.getContext('2d'), id = cx.createImageData(w, h);
+      for (var i = 0, n = w * h; i < n; i++) {
+        id.data[i * 4] = rgb[i * 3]; id.data[i * 4 + 1] = rgb[i * 3 + 1]; id.data[i * 4 + 2] = rgb[i * 3 + 2];
+        id.data[i * 4 + 3] = alpha ? alpha[i] : 255;
+      }
+      cx.putImageData(id, 0, 0);
+      return padPngBytes(cv);
+    }
+    // A card signed before the signed picture existed (or whose picture upload never finished): rebuild the picture
+    // from the signed PDF's own signature. Adds a file; never changes the signed PDF or the card row.
+    function rebuildSignedPicture(card) {
+      if (!card || !card.signed_file_path || !card.preview_path || REBUILD[card.id]) return Promise.resolve(false);
+      REBUILD[card.id] = true;
+      return readFileBytes(card.signed_file_path).then(signatureFromSignedPdf).then(function (sig) {
+        return stampPreviewBestEffort(card, sig, { iso: card.driver_signed_at }, signedPreviewPath(card));
+      }).then(function (r) { return !!r; }, function (e) {
+        console.warn('wallet card picture rebuild', e); return false;
+      }).then(function (okRes) { delete REBUILD[card.id]; return okRes; });
     }
     function downloadBlob(blob, fname) {
       var a = document.createElement('a');
@@ -263,7 +363,7 @@
       setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} a.remove(); }, 1500);
     }
     function previewHtml(card) {
-      var signedSrc = card.status === 'fully_signed' ? signedPreviewPath(card) : '';
+      var signedSrc = isSigned(card) ? signedPreviewPath(card) : '';
       var orig = card.preview_path || '';
       var src = signedSrc || orig;
       var fallback = (signedSrc && orig && signedSrc !== orig) ? orig : '';
@@ -272,7 +372,7 @@
           (fallback ? ' data-fallback="' + esc(fallback) + '"' : '') + '>'
           : '<div class="muted" style="padding:1rem">No preview image on file. Open the PDF after you sign.</div>') +
         '</figure>' +
-        '<div class="wc-preview-legend"><span>Left line: <i class="k-worker">you sign here</i> (labelled with your name)</span>' +
+        '<div class="wc-preview-legend"><span>Left line: ' + (isSigned(card) ? '<i class="k-worker">signed by ' + esc(name(card.worker_id)) + '</i>' : '<i class="k-worker">you sign here</i> (labelled with your name)') + '</span>' +
         '<span>Right line: <i class="k-employer">employer representative' + (card.employer_signed_by ? ' · ' + esc(name(card.employer_signed_by)) : '') + '</i></span></div>' +
         (src ? '<div class="actions" id="wc-save-wrap"><button type="button" class="btn sec" id="wc-save-device" data-act="wc-save-device" data-id="' + esc(card.id) + '">Save to device</button></div>' : '');
     }
@@ -290,10 +390,10 @@
     function listPage() {
       var A = adminView(), cards = A ? list() : mine();
       if (A) return C.go('#/wallet-cards/admin');
-      var wait = cards.filter(function (c) { return c.status !== 'fully_signed'; });
-      var done = cards.filter(function (c) { return c.status === 'fully_signed'; });
+      var wait = cards.filter(function (c) { return !isSigned(c); });
+      var done = cards.filter(function (c) { return isSigned(c); });
       var row = function (c) {
-        var waiting = c.status !== 'fully_signed';
+        var waiting = !isSigned(c);
         var thumb = displayPreviewPath(c) || c.preview_path;
         var thumbHtml = thumb ? '<img class="wc-thumb" data-src="' + esc(thumb) + '"' +
           (c.preview_path && thumb !== c.preview_path ? ' data-fallback="' + esc(c.preview_path) + '"' : '') +
@@ -314,11 +414,20 @@
         (wait.length ? '<h2>Awaiting your signature <span class="nav-n">' + wait.length + '</span></h2><div class="wc-list" id="wc-waiting">' + wait.map(row).join('') + '</div>' : '<div class="flash ok" id="wc-caught-up">You’re caught up — every card is fully signed.</div>') +
         (done.length ? '<h2>Fully signed</h2><div class="wc-list" id="wc-done">' + done.map(row).join('') + '</div>' : ''));
       hydratePreviews();
+      // check the signed files once, then rebuild any missing signed pictures from the signed PDFs
+      var shown = list().filter(function (c) { return c.worker_id === me().id; });
+      checkCards(shown).then(function (changed) {
+        if (changed) return C.refresh && C.refresh();
+        var todo = shown.filter(function (c) { var k = CHECK[c.id]; return isSigned(c) && k && k.picOk === false; });
+        return todo.reduce(function (p, c) { return p.then(function () { return rebuildSignedPicture(c); }); }, Promise.resolve()).then(function () {
+          if (todo.length && document.getElementById('wc-done')) hydratePreviews();
+        });
+      });
     }
 
     function auditHtml(card) {
       return '<div class="card wc-audit" id="wc-audit"><h2 style="margin-top:0">Audit trail</h2><dl class="kv">' +
-        '<dt>Status</dt><dd>' + (card.status === 'fully_signed' ? '<span class="badge b-full">Fully signed</span>' : '<span class="badge b-wait">Awaiting driver</span>') + '</dd>' +
+        '<dt>Status</dt><dd>' + (isSigned(card) ? '<span class="badge b-full">Fully signed</span>' : '<span class="badge b-wait">Awaiting driver</span>') + '</dd>' +
         '<dt>Employer signer</dt><dd>' + esc(name(card.employer_signed_by)) + (card.employer_signed_by ? ' <code>' + esc(card.employer_signed_by) + '</code>' : '') + '</dd>' +
         '<dt>Employer signed at</dt><dd>' + esc(fmtDT(card.employer_signed_at)) + '</dd>' +
         '<dt>Driver signer</dt><dd>' + (card.driver_signed_by ? esc(name(card.driver_signed_by)) + ' <code>' + esc(card.driver_signed_by) + '</code>' : '—') + '</dd>' +
@@ -344,7 +453,8 @@
       var card = get(id);
       if (!card) return C.go('#/wallet-cards');
       if (!admin() && card.worker_id !== me().id) return C.denied();
-      var done = card.status === 'fully_signed';
+      var done = isSigned(card);
+      var lost = card.status === 'fully_signed' && !done;   // says signed, but the signed PDF is not on file
       var when = nowParts();
       var body = back(adminView() ? '#/wallet-cards/admin' : '#/wallet-cards', 'Wallet cards') +
         '<div class="page-head"><div><div class="eyebrow">' + esc(name(card.worker_id)) + ' · WorkHub wallet card</div>' +
@@ -354,11 +464,13 @@
           (card.expires_on ? ' · Expires ' + esc(fmtDay(card.expires_on)) : '') + '</div>' +
         previewHtml(card);
       if (done) {
-        body += '<div class="card signed-box" id="signed-box">✅ Fully signed ' + esc(fmtDT(card.driver_signed_at)) + '.</div>' + auditHtml(card);
+        body += '<div class="card signed-box" id="signed-box">✅ Fully signed ' + esc(fmtDT(card.driver_signed_at)) + '.' +
+          '<div class="actions"><a class="btn sm sec" id="wc-open-pdf" data-file-link="' + esc(card.signed_file_path) + '">📄 Open signed PDF</a>' +
+          (admin() ? ' <button type="button" class="btn sm sec" id="wc-reset" data-act="wc-reset" data-id="' + esc(card.id) + '">Reset so the driver can sign again</button>' : '') + '</div></div>' + auditHtml(card);
       } else if (adminView() && card.worker_id !== me().id) {
-        body += '<div class="flash warn" id="wc-admin-wait">Awaiting this driver’s own signature. You cannot sign the worker line for them.</div>' + auditHtml(card);
+        body += '<div class="flash warn" id="wc-admin-wait">' + (lost ? 'The signed copy of this card is not on file. ' : '') + 'Awaiting this driver’s own signature. You cannot sign the worker line for them.</div>' + auditHtml(card);
       } else {
-        body += '<form class="card sign-card" id="sign-form" data-form="wc-sign" data-id="' + card.id + '">' +
+        body += (lost ? '<div class="flash warn" id="wc-lost">The saved signed copy of this card could not be found, so it needs your signature again. Your earlier signing is kept in the audit trail.</div>' : '') + '<form class="card sign-card" id="sign-form" data-form="wc-sign" data-id="' + card.id + '">' +
           '<h2 style="margin-top:0">Sign the left line</h2>' +
           '<p class="muted">Sign with your finger or mouse. This is saved onto the wallet card (the line labelled with your name). The employer has already signed the right side.</p>' +
           '<div class="sig-label">Your signature</div>' +
@@ -377,6 +489,19 @@
       C.layout(card.title, body);
       hydratePreviews();
       try { window.scrollTo(0, 0); } catch (e) { }
+      // confirm the signed files are on file once; rebuild a missing signed picture from the signed PDF
+      if (card.status === 'fully_signed') {
+        checkCards([card]).then(function (changed) {
+          if (changed) return C.refresh && C.refresh();
+          if (!isSigned(card)) return;
+          return S().fileUrl(signedPreviewPath(card)).then(function (url) {
+            if (url) return;
+            return rebuildSignedPicture(card).then(function (okRes) {
+              if (okRes && document.getElementById('wc-preview')) hydratePreviews();
+            });
+          });
+        });
+      }
       if (!done && document.getElementById('sig-wallet')) {
         initPad(document.getElementById('sig-wallet'));
         document.getElementById('sig-clear').onclick = function () { clearPad(document.getElementById('sig-wallet')); };
@@ -403,11 +528,14 @@
         return readFileBytes(card.employer_file_path).then(function (pdfBytes) {
           return stampWorkerLine(pdfBytes, pngBytes);
         }).then(function (stamped) {
-          var path = 'wallet-cards/' + card.worker_id + '/' + card.id + '-signed.pdf';
-          var blob = new Blob([stamped.bytes], { type: 'application/pdf' });
-          return S().putFile(path, blob).then(function () {
-            return stampPreviewBestEffort(card, pngBytes, when).then(function () {
-              return { stamped: stamped, path: path };
+          // first signing keeps the usual name; signing again (earlier signed file missing, or admin reset) gets its own
+          // name so it never collides with an old file that is still in storage
+          return signedPathFor(card).then(function (path) {
+            var blob = new Blob([stamped.bytes], { type: 'application/pdf' });
+            return S().putFile(path, blob).then(function () {
+              return stampPreviewBestEffort(card, pngBytes, when, signedPicFor(card, path)).then(function () {
+                return { stamped: stamped, path: path };
+              });
             });
           });
         });
@@ -465,19 +593,38 @@
       });
     };
 
+    // Admin: put a card back to awaiting the driver's signature (fleet_42). The old signed files stay in storage.
+    acts['wc-reset'] = function (el) {
+      var id = el && el.getAttribute('data-id'), card = get(id);
+      if (!card || !admin()) return;
+      if (C.needOnline && C.needOnline()) return;
+      if (!confirm('Reset this card so ' + name(card.worker_id) + ' can sign it again? The old signed copy is kept on file.')) return;
+      S().client.rpc('wallet_card_reset', { p_id: id, p_reason: 'reset by ' + (me().name || 'admin') + ' from the card page' }).then(function (r) {
+        if (r.error) throw r.error;
+        delete CHECK[id];
+        return S().sync({ full: true });
+      }).then(function () {
+        C.flash('ok', 'Card reset. ' + name(card.worker_id) + ' can sign it again.');
+        C.go('#/wallet-cards/' + id);
+      }).catch(function (e) {
+        C.toast('Could not reset: ' + (e && e.message ? e.message : e));
+      });
+    };
+
     function adminPage(q) {
       if (!adminView()) return C.go('#/wallet-cards');
       q = q || {};
       var cards = list().slice();
-      var wait = cards.filter(function (c) { return c.status !== 'fully_signed'; });
-      var done = cards.filter(function (c) { return c.status === 'fully_signed'; });
+      var wait = cards.filter(function (c) { return !isSigned(c); });
+      var done = cards.filter(function (c) { return isSigned(c); });
       var filter = q.status || 'all';
+      checkCards(cards).then(function (changed) { if (changed && C.refresh) C.refresh(); });
       var shown = cards.filter(function (c) {
-        if (filter === 'awaiting_driver' && c.status === 'fully_signed') return false;
-        if (filter === 'fully_signed' && c.status !== 'fully_signed') return false;
+        if (filter === 'awaiting_driver' && isSigned(c)) return false;
+        if (filter === 'fully_signed' && !isSigned(c)) return false;
         return true;
       }).sort(function (a, b) {
-        var ad = a.status === 'fully_signed' ? 0 : 1, bd = b.status === 'fully_signed' ? 0 : 1;
+        var ad = isSigned(a) ? 0 : 1, bd = isSigned(b) ? 0 : 1;
         if (ad !== bd) return ad - bd;
         return (name(a.worker_id) + a.title).localeCompare(name(b.worker_id) + b.title);
       });
@@ -485,7 +632,7 @@
         return '<a class="chip' + (filter === id ? ' on' : '') + '" href="#/wallet-cards/admin' + (id === 'all' ? '' : '?status=' + id) + '">' + label + '</a>';
       };
       var rows = shown.map(function (c) {
-        var full = c.status === 'fully_signed';
+        var full = isSigned(c);
         return '<tr class="' + (full ? '' : 'r-expired') + '">' +
           '<td>' + esc(name(c.worker_id)) + '</td>' +
           '<td><a href="#/wallet-cards/' + c.id + '"><b>' + esc(c.title) + '</b></a><div class="muted">' + (c.certificate_number ? '#' + esc(c.certificate_number) : '') + '</div></td>' +
@@ -516,6 +663,28 @@
       if (p === '/wallet-cards') { listPage(); return true; }
       return false;
     }
+
+    // for the ticket / training pages: the signed card picture, or nothing
+    function cardsForTicket(ticketId) { return list().filter(function (c) { return c.ticket_id === ticketId && isSigned(c); }); }
+    function ticketHtml(ticketId) {
+      var cards = cardsForTicket(ticketId);
+      if (!cards.length) return '';
+      return cards.map(function (c) {
+        return '<div class="card wc-ticket-sig" data-wc-card="' + esc(c.id) + '"><b>Signed wallet card</b> <span class="muted">signed by ' + esc(name(c.driver_signed_by)) + ' · ' + esc(fmtDT(c.driver_signed_at)) + '</span>' +
+          '<a href="#/wallet-cards/' + esc(c.id) + '"><img class="wc-ticket-img" data-src="' + esc(signedPreviewPath(c)) + '"' + (c.preview_path ? ' data-fallback="' + esc(c.preview_path) + '"' : '') + ' alt="Signed wallet card"></a></div>';
+      }).join('');
+    }
+    window.FleetWalletUI = { isSigned: isSigned, ticketHtml: ticketHtml, hydrate: function () {
+      hydratePreviews();
+      cardsForTicket && Array.prototype.forEach.call(document.querySelectorAll('[data-wc-card]'), function (el) {
+        var c = get(el.getAttribute('data-wc-card'));
+        if (!c) return;
+        checkCards([c]).then(function () {
+          var k = CHECK[c.id];
+          if (k && k.signedOk && k.picOk === false) rebuildSignedPicture(c).then(function (okRes) { if (okRes) hydratePreviews(); });
+        });
+      });
+    } };
 
     return {
       route: route,
