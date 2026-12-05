@@ -18,7 +18,7 @@
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
-      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
+      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'report_separately', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
     binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'done_on', 'interval_months', 'facility_reg', 'created_by', 'deleted', 'created_at', 'updated_at'],
     load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'axles', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
       'start_time', 'end_time', 'hours', 'wait_hours', 'chain_ups', 'notes', 'photo_paths', 'status', 'approved_by', 'approved_at', 'created_by', 'deleted', 'created_at', 'updated_at'],
@@ -69,6 +69,7 @@
   // values used instead of "empty" for NOT NULL columns (so a row made on an older screen never breaks the upload)
   var DEFAULTS = {
     binder_docs: { file_paths: [], in_vehicle: false, na: false },
+    units: { report_separately: false },
     maintenance_logs: { file_paths: [] },
     load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
     customer_rates: { basis: 'both', is_default: false, fsc_type: 'none', other_charges: [], confidence: 'known' },

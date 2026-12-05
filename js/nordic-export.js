@@ -920,7 +920,9 @@
     });
     var sum = summarizeSheets(input);
     return logoDataUri().then(function (logo) {
-      var html = reportHtml(reportModel({ month: month, summary: sum, logo: logo, history: ctx.history }));
+      var model = reportModel({ month: month, summary: sum, logo: logo, history: ctx.history });
+      if (ctx.separate && ctx.separate.note) model.footnotes = (model.footnotes || []).concat([ctx.separate.note]);
+      var html = reportHtml(model);
       openHtml(html, 'report-' + month + '.html', ctx.download);
       if (ctx.toast) ctx.toast('Opened the ' + monthTitle(month) + ' billing report. Print it to save a PDF.');
     }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });

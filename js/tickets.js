@@ -344,6 +344,48 @@
     function driverLabel(id, snapshot) { return C.driverName(id, snapshot) || (id === me().id ? me().name : '(unknown driver)'); }
     // tickets this user may see (the server already limits drivers to their own; this also guards a shared phone)
     function all() { var A = admin(), uid = me().id; return S().list('load_tickets').filter(function (t) { return A || t.driver_id === uid; }); }
+    // ---------- units reported separately (fleet_43) ----------
+    // A unit with "Report this unit separately" switched on (Edit unit, admin only) is kept out of the admin revenue and ticket totals and
+    // shown in its own "<unit> – reported separately" section. A ticket belongs to it when its truck is that unit; a ticket with no truck
+    // belongs to it when its driver is that unit's assigned driver. Only the admin reports are split: a driver only ever sees their own
+    // loads, rates, pay and statements, exactly as before.
+    function sepUnits() { return (C.DB.units || []).filter(function (u) { return u.report_separately && u.status !== 'sold'; }); }
+    function sepUnitOf(t) {
+      var us = sepUnits(); if (!us.length || !t) return null;
+      if (t.unit_id) return us.filter(function (u) { return u.id === t.unit_id; })[0] || null;
+      return t.driver_id ? (us.filter(function (u) { return u.driver_id === t.driver_id; })[0] || null) : null;
+    }
+    function viewingSep(f) { return !!(f && f.unit && sepUnits().some(function (u) { return u.id === f.unit; })); }
+    // {main, sep}: admin only, and not while the admin has filtered to the separate unit itself (then the page just shows that unit)
+    function splitTickets(list, f) {
+      if (!admin() || !sepUnits().length || viewingSep(f)) return { main: list, sep: [] };
+      var o = { main: [], sep: [] };
+      list.forEach(function (t) { (sepUnitOf(t) ? o.sep : o.main).push(t); });
+      return o;
+    }
+    // grouped under the unit they are reported with, so a ticket with no truck shows under C855 rather than "(no truck)"
+    function bySepUnit(list) { return groupBy(list, function (t) { var u = sepUnitOf(t); return u && u.id; }, function (k) { return k ? unitLabel(k) : '(no truck)'; }); }
+    function sepNames(list) { var seen = {}, out = []; (list || []).forEach(function (t) { var u = sepUnitOf(t); if (u && !seen[u.id]) { seen[u.id] = 1; out.push(u.unit_number); } }); return out.join(', '); }
+    function sepTitle() { var us = sepUnits(); return us.length === 1 ? us[0].unit_number + ' – reported separately' : 'Reported separately (' + us.map(function (u) { return u.unit_number; }).join(', ') + ')'; }
+    function sepPill(t, f) { var u = admin() && !viewingSep(f) ? sepUnitOf(t) : null; return u ? '<div class="sep-pill"><span class="badge b-sep" title="Left out of the company totals">' + esc(u.unit_number) + ' – separate</span></div>' : ''; }
+    // A ticket on a unit reported separately (C855) is not paid by Anarchy: the driver still sees and pulls it, but it gets no % / hourly pay line.
+    function unpaidUnit(t, uid) { return !!t && !isHistory(t) && !!sepUnitOf({ unit_id: t.unit_id, driver_id: t.driver_id || uid }); }
+    function unpaidInfo(t, uid) {
+      return { matched: false, unpaid: true, unit: (sepUnitOf({ unit_id: t.unit_id, driver_id: t.driver_id || uid }) || {}).unit_number || '', lineHaul: null, parts: null, base: null, percent: payPercent(uid), pay: null, truck: null,
+        hours: 0, waitHours: 0, paidHours: 0, wage: hourlyWage(uid) };
+    }
+    function sepBanner(f) {
+      if (!admin() || !viewingSep(f)) return '';
+      var u = sepUnits().filter(function (x) { return x.id === f.unit; })[0];
+      return '<div class="card lt-sep-card" id="lt-sep-banner"><b>' + esc(u.unit_number) + ' – reported separately.</b> <span class="muted">These figures are for this unit only and are not part of the company totals.</span></div>';
+    }
+    function sepCard(f, sp) {
+      if (!admin() || !sepUnits().length || viewingSep(f)) return '';
+      var link = function (k) { return qs(f, { unit: k }); }, first = sepUnits()[0];
+      if (!sp.sep.length) return '<div class="card lt-sep-card" id="lt-sep"><div class="card-h"><b>' + esc(sepTitle()) + '</b></div><p class="muted lt-sep-line">No tickets for this filter. Not included in the totals above.</p></div>';
+      return totTable(sepTitle(), bySepUnit(sp.sep), 'lt-sep', link, 'Subtotal').replace('class="card table-wrap lt-tot"', 'class="card table-wrap lt-tot lt-sep-card"').replace('</table></div>',
+        '</table><p class="muted lt-sep-line">Not included in the tickets, m³, hours or Billed figures above. <a href="' + link(first.id) + '" id="lt-sep-open">Show these tickets</a></p></div>');
+    }
     function sortT(l) { return l.sort(function (a, b) { return String(b.ticket_date).localeCompare(String(a.ticket_date)) || String(b.created_at || b.updated_at).localeCompare(String(a.created_at || a.updated_at)); }); }
     function pending(t) { return !!S().outbox['load_tickets:' + t.id] || S().pendingFiles().some(function (p) { return (t.photo_paths || []).indexOf(p) >= 0; }); }
     function syncTag(t) { return pending(t) ? '<span class="pending-tag">waiting to upload</span>' : ''; }
@@ -361,7 +403,7 @@
     function applyFilter(f) {
       return sortT(all().filter(function (t) {
         if (f.month !== 'all' && String(t.ticket_date).slice(0, 7) !== f.month) return false;
-        if (f.unit && t.unit_id !== f.unit && t.trailer_id !== f.unit) return false;
+        if (f.unit && t.unit_id !== f.unit && t.trailer_id !== f.unit && !(!t.unit_id && sepUnitOf(t) && sepUnitOf(t).id === f.unit)) return false;
         if (f.driver && t.driver_id !== f.driver) return false;
         if (f.customer && (t.customer || '').toLowerCase() !== f.customer.toLowerCase()) return false;
         if (f.status && t.status !== f.status) return false;
@@ -421,12 +463,12 @@
       return '<div class="lt-views" id="lt-views" role="tablist"><a class="btn sm' + (f.view === 'all' ? '' : ' sec') + '" href="' + allH + '" id="lt-view-all" role="tab" aria-selected="' + (f.view === 'all' ? 'true' : 'false') + '">Overview</a>' +
         '<a class="btn sm' + (f.view === 'month' ? '' : ' sec') + '" href="' + monH + '" id="lt-view-month" role="tab" aria-selected="' + (f.view === 'month' ? 'true' : 'false') + '">By month / unit</a></div>';
     }
-    function totTable(title, rows, id, link) {
+    function totTable(title, rows, id, link, footLabel) {
       var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
       var cells = function (r, th) { var c = th ? 'th' : 'td'; return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.wait) + '</' + c + '><' + c + ' class="num">' + r.chain + '</' + c + '>' + (A ? '<' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.ao) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : ''); };
       return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr><th></th><th class="num">Tickets</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th>' + (A ? '<th class="num">FSC</th><th class="num">Other</th><th class="num">Amount</th>' : '') + '</tr></thead><tbody>' +
         (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 9 : 6) + '" class="muted">No tickets.</td></tr>') +
-        '</tbody>' + (rows.length > 1 ? '<tfoot><tr><th>Total</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
+        '</tbody>' + (rows.length > 1 || (footLabel && rows.length) ? '<tfoot><tr><th>' + (footLabel || 'Total') + '</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
     }
 
     // ---------- list page ----------
@@ -439,21 +481,22 @@
       });
       return groups;
     }
-    function monthListHtml(list, colCount, head, rowFn) {
+    function monthListHtml(list, colCount, head, rowFn, f) {
       if (!list.length) {
         return '<div class="card table-wrap" id="lt-list"><table class="tbl lt-list"><thead>' + head + '</thead><tbody><tr><td colspan="' + colCount + '" class="muted">No tickets for this filter. <a href="#/load/new">Add one</a>.</td></tr></tbody></table></div>';
       }
       var groups = listByMonth(list), A = admin();
       return '<div id="lt-list" class="lt-month-groups">' + groups.map(function (g) {
-        var s = sum(g.tickets);
+        var part = splitTickets(g.tickets, f), s = sum(part.main);
         var meta = s.n + ' ticket' + (s.n === 1 ? '' : 's') + ' · ' + n2(s.m3) + ' m³';
         if (A && s.amt) meta += ' · ' + money(s.amt);
+        if (part.sep.length) meta += ' · + ' + part.sep.length + ' on ' + sepNames(part.sep) + ' (separate)';
         return '<details class="lt-month-block" data-month="' + esc(g.key) + '" open><summary><span class="lt-month-title">' + esc(g.label) + '</span> <span class="muted">' + meta + '</span></summary>' +
           '<div class="card table-wrap"><table class="tbl lt-list"><thead>' + head + '</thead><tbody>' + g.tickets.map(rowFn).join('') + '</tbody></table></div></details>';
       }).join('') + '</div>';
     }
     function pageList(q) {
-      var f = readFilter(q), A = admin(), list = applyFilter(f), tot = sum(list), monthView = f.view === 'month';
+      var f = readFilter(q), A = admin(), list = applyFilter(f), sp = splitTickets(list, f), tot = sum(sp.main), monthView = f.view === 'month';
       var unitOpts = [['', 'All units']].concat(liveUnits().map(function (u) { return [u.id, u.unit_number + ' (' + u.type + ')']; }));
       var drivers = {}; all().forEach(function (t) { drivers[t.driver_id] = 1; });
       S().list('profiles').forEach(function (p) { if (p.active) drivers[p.id] = 1; });
@@ -490,8 +533,8 @@
         (monthView ? statTile('lt-stat-wait', 's-window2', 'stop', n2(tot.wait), 'Wait hours', ovFromTiles) + statTile('lt-stat-chain', 's-ca', 'wrench', tot.chain, 'Chain-ups', ovFromTiles) : '') +
         (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : '') + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
-      var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(list), 'lt-by-unit', unitLink) +
-        (A ? totTable('By driver', byDriver(list), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(list), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(list), 'lt-by-lane') + totTable('By axles', byAxles(list), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(list), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
+      var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(sp.main), 'lt-by-unit', unitLink) +
+        (A ? totTable('By driver', byDriver(sp.main), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(sp.main), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(sp.main), 'lt-by-lane') + totTable('By axles', byAxles(sp.main), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(sp.main), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
       var table;
       if (monthView) {
         var mHead = '<tr><th>Date</th><th>Ticket #</th>' + (A ? '<th>Driver</th>' : '') + '<th>Unit</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="hide-sm hide-md">Product</th><th class="num hide-sm">Axles</th><th class="num">m³</th><th class="num">Hours</th><th class="num hide-sm">Wait h</th><th class="num hide-sm">Chain-ups</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr>';
@@ -499,20 +542,20 @@
           monthListHtml(list, A ? 13 : 11, mHead, function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
               (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
-              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
+              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + sepPill(t, f) + '</td>' +
               '<td class="hide-sm">' + esc(t.customer || '') + (t.po_afe ? '<div class="muted">' + esc(t.po_afe) + '</div>' : '') + '</td>' +
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td><td class="hide-sm hide-md">' + esc(t.product || '') + '</td>' +
               '<td class="num hide-sm">' + (ticketAxles(t) != null ? ticketAxles(t) : '') + '</td>' +
               '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
               (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
-          }) +
+          }, f) +
           '<p class="muted">Tickets are grouped by month. Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? ' (with dollar amounts by month, unit, driver and customer).' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row so you can estimate pay. Blank rows at the bottom of each month are included. It does not include company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       } else {
         var aHead = '<tr><th>Date</th><th>Ticket #</th><th>Unit</th>' + (A ? '<th>Driver</th>' : '') + '<th>Customer</th><th class="hide-sm">From → To</th><th class="num hide-sm">Axles</th><th>m³ / hours</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr>';
         table = '<h2>All tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
           monthListHtml(list, A ? 10 : 8, aHead, function (t) {
             return '<tr data-lt="' + t.id + '" data-act="lt-open"><td><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_date) + '</b></a></td><td><a href="#/load/' + t.id + '">' + (esc(t.ticket_number) || '<span class="muted">—</span>') + '</a>' + ((t.photo_paths || []).length ? ' <span title="photo of the paper ticket">📷</span>' : '') + '</td>' +
-              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + '</td>' +
+              '<td>' + esc(unitLabel(t.unit_id)) + (t.trailer_id ? '<div class="muted">+ ' + esc(unitLabel(t.trailer_id)) + '</div>' : '') + sepPill(t, f) + '</td>' +
               (A ? '<td>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</td>' : '') +
               '<td>' + esc(t.customer || '') + '</td>' +
               '<td class="hide-sm">' + esc(t.from_location || '') + (t.to_location ? ' → ' + esc(t.to_location) : '') + '</td>' +
@@ -520,10 +563,10 @@
               '<td>' + esc(qtyText(t)) + '</td>' +
               (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
               '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
-          }) +
+          }, f) +
           '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
-      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + stats + historyMonthCard(f.month) + totals + table);
+      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + sepBanner(f) + stats + historyMonthCard(f.month) + totals + sepCard(f, sp) + table);
     }
 
     // ---------- add / edit form ----------
@@ -840,12 +883,12 @@
     document.addEventListener('input', function (e) {
       var t = e.target;
       if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
-      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups'].indexOf(t.name) >= 0) paintDriverPay();
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups', 'unit_id'].indexOf(t.name) >= 0) paintDriverPay();
     });
     document.addEventListener('change', function (e) {
       var t = e.target;
       if (!t || !t.name || !t.closest || !t.closest('#lt-form')) return;
-      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups'].indexOf(t.name) >= 0) paintDriverPay();
+      if (['customer', 'from_location', 'to_location', 'volume_m3', 'axles', 'hours', 'wait_hours', 'chain_ups', 'unit_id'].indexOf(t.name) >= 0) paintDriverPay();
     });
     C.forms.lt = function (f, d) {
       var A = admin(), uid = me().id, id = f.dataset.id || null, old = id ? S().get('load_tickets', id) : null, again = d.again === '1';
@@ -1402,7 +1445,7 @@
         insertAfter(c, 'Volume (m³)', [['m³ rate', empty, 10]]);
         insertAfter(c, 'Hours', [['Rate', empty, 10]]);
         insertAfter(c, 'Wait hours', [['Wait rate', empty, 10]]);
-        insertAfter(c, 'Chain-ups', [['Chain-up rate', empty, 12], ['Total', empty, 12], ['My %', empty, 8], ['My pay', empty, 12]]);
+        insertAfter(c, 'Chain-ups', [['Chain-up rate', empty, 12], ['Total', empty, 12], ['My %', function (t) { return unpaidUnit(t) ? 0 : ''; }, 8], ['My pay', empty, 12]]);
       }
       if (A) {
         c.splice(7, 0, ['Lane', function (t) { return laneCol(t) || '(customer card)'; }, 22]);
@@ -1474,7 +1517,7 @@
         set(r, waitRate, { t: 'n', z: MONEY });
         set(r, chainRate, { t: 'n', z: MONEY });
         set(r, tot, { t: 'n', f: rowTotalF(vol, volRate, hours, rate, wait, waitRate, chain, chainRate, row), z: MONEY });
-        set(r, myPct, { t: 'n', z: PCT });
+        set(r, myPct, ws[X.utils.encode_cell({ r: r, c: myPct })] && ws[X.utils.encode_cell({ r: r, c: myPct })].v === 0 ? { t: 'n', v: 0, z: PCT } : { t: 'n', z: PCT }); // 0% on a load not paid by Anarchy (C855) so it adds no pay
         set(r, myPay, { t: 'n', f: myPayF(tot, myPct, row), z: MONEY });
       }
       var totalRow0 = lastData + 1, first = 2, last = lastData + 1;
@@ -1637,7 +1680,8 @@
 
     function buildWorkbook(X, list, f) {
       var A = admin(), wb = X.utils.book_new(), COLS = cols();
-      var groups = ticketsByMonth(list), totalRows = {};
+      // admin: the ticket sheets list every ticket, the Summary leaves units reported separately out and shows them in their own block
+      var sp = splitTickets(list, f), mainList = sp.main, groups = ticketsByMonth(list), mGroups = ticketsByMonth(mainList), totalRows = {};
       groups.forEach(function (g) {
         var built = sheetAoa(X, COLS, g.tickets);
         totalRows[g.name] = built.totalRow;
@@ -1666,18 +1710,19 @@
         T.push([]);
       }
       var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.af), r2(x.ao), r2(x.amt)]); return l; };
-      var block = function (title, rows) {
+      var block = function (title, rows, tl, totalLabel) {
         T.push([title, 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : []));
         rows.forEach(function (x) { T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
-        T.push(line('Total', sum(list))); if (A) moneyRows.push(T.length - 1); T.push([]);
+        T.push(line(totalLabel || 'Total', sum(tl || mainList))); if (A) moneyRows.push(T.length - 1); T.push([]);
       };
       T.push(['Loads by month', 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : ['Est. total', 'Est. my pay']));
       var monthHeader = T.length - 1;
-      groups.forEach(function (g) { var x = sum(g.tickets); x.label = g.name; T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
-      T.push(line('Total', sum(list))); if (A) moneyRows.push(T.length - 1);
+      mGroups.forEach(function (g) { var x = sum(g.tickets); x.label = g.name; T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
+      T.push(line('Total', sum(mainList))); if (A) moneyRows.push(T.length - 1);
       var monthTotalRow = T.length - 1;
       T.push([]);
-      block('By unit (truck)', byUnit(list)); if (A) block('By driver', byDriver(list)); block('By customer', byCustomer(list)); if (A) { block('By lane', byLane(list)); block('By axles', byAxles(list)); }
+      block('By unit (truck)', byUnit(mainList)); if (A) block('By driver', byDriver(mainList)); block('By customer', byCustomer(mainList)); if (A) { block('By lane', byLane(mainList)); block('By axles', byAxles(mainList)); }
+      if (A && sp.sep.length) block(sepTitle() + ' (not in the totals above)', bySepUnit(sp.sep), sp.sep, 'Subtotal');
       var ws2 = X.utils.aoa_to_sheet(T);
       if (A) moneyRows.forEach(function (ri) { for (var ci = 6; ci <= 12; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
       if (!A) {
@@ -1699,7 +1744,7 @@
         ws2['!ref'] = X.utils.encode_range(range);
       }
       ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 13 }] : [{ wch: 16 }, { wch: 14 }]);
-      if (ws2['!ref']) ws2['!autofilter'] = { ref: 'A' + (monthHeader + 1) + ':' + (A ? 'B' : 'H') + (monthHeader + 1 + groups.length) };
+      if (ws2['!ref']) ws2['!autofilter'] = { ref: 'A' + (monthHeader + 1) + ':' + (A ? 'B' : 'H') + (monthHeader + 1 + mGroups.length) };
       X.utils.book_append_sheet(wb, ws2, 'Summary');
       return wb;
     }
@@ -1729,17 +1774,27 @@
       var h = isHistory(t) ? S().get('load_ticket_import', t.id) : null, m = h && h.flags ? /CUSTOMER_CELL_TEXT:"([^"]+)"/.exec(h.flags) : null;
       return m ? m[1] : null;
     }
+    // what the Billing report leaves out because the unit is reported separately (admin only): tickets of that month and any Nordic invoice on that unit
+    function separateForReport(month) {
+      var sepT = splitTickets(all()).sep.filter(function (t) { return month === 'all' || workMonth(t) === month; }), sepI = month === 'all' ? [] : sepInvoiceRows(month);
+      if (!sepT.length && !sepI.length) return null;
+      var x = sum(sepT), bits = [];
+      if (sepT.length) bits.push(sepT.length + ' ticket' + (sepT.length === 1 ? '' : 's') + (x.amt ? ', ' + money(x.amt) + ' as priced in the app' : ''));
+      if (sepI.length) bits.push('Nordic invoice' + (sepI.length === 1 ? ' ' : 's ') + invoiceRange(sepI) + ' (' + money(sumN(sepI, 'total_due_submitted') || 0) + ' total due)');
+      return { n: sepT.length, note: sepTitle() + ': ' + bits.join('; ') + '. This is not in any figure in this report.' };
+    }
     function nordicCtx() {
       var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
       return {
         month: f.month,
-        tickets: all(),
+        tickets: splitTickets(all()).main, // the Nordic invoice workbook and the Billing report leave a unit reported separately (C855) out
+        separate: separateForReport(f.month),
         customerOf: sheetCustomer,
         monthOf: workMonth, // imported tickets belong to the month of the Nordic invoice they were billed on
         ratesFor: ratesFor,
         unitNumber: function (id) { return nordicTab(C.unitNo(id)); },
         driverName: function (id, snap) { return driverLabel(id, snap); },
-        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck'; }).map(function (u) { return nordicTab(u.unit_number); }),
+        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck' && !u.report_separately; }).map(function (u) { return nordicTab(u.unit_number); }),
         history: hist,
         // a past month that was imported starts at its own invoice numbers and never moves the "next invoice number" for the live month
         invoice_start: hm && hm.firstInvoice ? +hm.firstInvoice : undefined,
@@ -1871,6 +1926,7 @@
     function payFor(t, uid) {
       uid = uid || (t && t.driver_id) || (me() && me().id);
       if (isHistory(t)) return historyPay(t, uid);
+      if (unpaidUnit(t, uid)) return unpaidInfo(t, uid);
       if (payType(uid) === 'hourly') return hourlyPayFor(t, uid);
       if (!ratesOn() && me() && uid === me().id) return hiddenRatePay(t, uid);
       var base = payBaseFor(t);
@@ -1916,7 +1972,7 @@
       var f = document.getElementById('lt-form');
       if (!f || !f.elements) return null;
       var el = function (n) { return f.elements[n] ? f.elements[n].value : ''; };
-      return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), hours: el('hours'), wait_hours: el('wait_hours'), chain_ups: el('chain_ups'), driver_id: el('driver_id') || (me() && me().id) };
+      return { customer: el('customer'), from_location: el('from_location'), to_location: el('to_location'), volume_m3: el('volume_m3'), axles: el('axles'), hours: el('hours'), wait_hours: el('wait_hours'), chain_ups: el('chain_ups'), driver_id: el('driver_id') || (me() && me().id), unit_id: el('unit_id') };
     }
     function hourlyRowsHtml(h, ids) {
       ids = ids || {};
@@ -1936,6 +1992,7 @@
     }
     function driverPayHtml(t) {
       if (isHistory(t)) return '<p class="muted" id="lt-pay-history">Imported history. Pay is not worked out for past months loaded from the Nordic invoices.</p>';
+      if (unpaidUnit(t, (t && t.driver_id) || (me() && me().id))) return '<p class="muted" id="lt-pay-unpaid"><b>' + esc(unpaidInfo(t, (t && t.driver_id) || (me() && me().id)).unit) + ' loads are not paid by Anarchy</b>, so there is no % pay on this ticket. It is still on your list and your reports.</p>';
       if (payType((t && t.driver_id) || (me() && me().id)) === 'hourly') return hourlyPayHtml(t);
       var info = payFor(t || {}, (t && t.driver_id) || (me() && me().id));
       var pct = info.percent;
@@ -2131,7 +2188,7 @@
         (rows.map(function (r) {
           var t = r.t, info = r.info;
           var lane = (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '';
-          var amt = info.history ? '<div class="lt-pay-item-amt"><span class="muted lt-pay-hist">' + esc(qtyText(t)) + ' · imported history, pay not worked out</span></div>' : s.type === 'hourly'
+          var amt = info.history ? '<div class="lt-pay-item-amt"><span class="muted lt-pay-hist">' + esc(qtyText(t)) + ' · imported history, pay not worked out</span></div>' : info.unpaid ? '<div class="lt-pay-item-amt"><span class="muted lt-pay-unpaid">' + esc(qtyText(t)) + ' · ' + esc(info.unit) + ' load, not paid by Anarchy · no pay line</span></div>' : s.type === 'hourly'
             ? ('<div class="lt-pay-item-amt"><span>Hours ' + n2(info.hours) + ' h' + (info.waitHours ? ' + wait ' + n2(info.waitHours) + ' h' : '') + ' = ' + n2(info.paidHours) + ' h × ' + (info.wage == null ? 'wage not set' : money(info.wage) + '/h') + ' = <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></span></div>')
             : !s.rates
               ? ('<div class="lt-pay-item-amt"><span>' + n2(t.volume_m3) + ' m³' + (+t.hours ? ' · ' + n2(t.hours) + ' h' : '') + (info.pending ? ' · pay shows after sync' : (!info.matched ? ' · <span class="lt-pay-status">no rate</span>' : ' · My pay <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b>')) + '</span></div>')
@@ -2141,7 +2198,7 @@
           return '<li class="lt-pay-item"><a href="#/load/' + t.id + '"><b>' + esc(t.ticket_number || 'Ticket') + '</b> · ' + esc(t.ticket_date || '') + '</a>' +
             '<div class="muted">' + esc(t.customer || '') + (lane ? ' · ' + lane : '') + '</div>' + amt + '</li>';
         }).join('') || '<li class="muted">No tickets this month.</li>') +
-        '</ul></div>';
+        '</ul></div>' + (rows.some(function (r) { return r.info.unpaid; }) ? '<p class="muted" id="lt-pay-unpaid-note">' + esc(rows.filter(function (r) { return r.info.unpaid; })[0].info.unit) + ' loads are listed but not paid by Anarchy, so they are not in the pay total.</p>' : '');
       var totals = s.type === 'hourly'
         ? '<div class="lt-pay-totals" id="lt-pay-totals"><div><span>Tickets</span><b>' + s.n + '</b></div><div><span>m³</span><b>' + n2(s.m3) + '</b></div>' +
           '<div><span>Hours</span><b>' + n2(s.hours) + '</b></div><div><span>Wait hours</span><b>' + n2(s.waitHours) + '</b></div><div><span>Paid hours</span><b>' + n2(s.paid) + '</b></div>' +
@@ -2180,8 +2237,18 @@
     }
 
     // ---------- tiles for home / dashboard ----------
-    function monthSum(uid) { var m = month0(); return sum(all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); })); }
+    function monthTickets(uid) { var m = month0(); return all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); }); }
+    // the admin tile (no driver) leaves units reported separately out; a driver's own totals are never split
+    function monthSum(uid) { var l = monthTickets(uid); return sum(uid ? l : splitTickets(l).main); }
+    function sepMonthSum() { return sum(splitTickets(monthTickets()).sep); }
     function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?month=' + month0() + '" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
+    // short text for the admin dashboard tile: what was left out of it because the unit is reported separately
+    function sepTileText() {
+      if (!admin() || !sepUnits().length) return '';
+      var sp = splitTickets(monthTickets()); if (!sp.sep.length) return '';
+      var x = sum(sp.sep);
+      return sepNames(sp.sep) + ' separate: ' + x.n + (x.amt ? ' · $' + Math.round(x.amt).toLocaleString('en-CA') : '');
+    }
     function driverCard() {
       var s = monthSum(me().id);
       return '<div class="card lt-mine" id="lt-mine"><div class="card-h"><b>' + icon('fileText') + ' My loads — ' + esc(monthLabel(month0())) + '</b><a href="#/loads">All my tickets →</a></div>' +
@@ -2224,11 +2291,15 @@
     var SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     function nInv(v) { return v == null || v === '' ? null : +v; }
     function sumN(list, k) { var any = false, n = 0; list.forEach(function (r) { var v = nInv(r[k]); if (v != null) { any = true; n += v; } }); return any ? r2(n) : null; }
+    // invoices on a unit reported separately (fleet_43) are kept out of the month's figures and listed on their own
+    function sepInvoice(r) { return !!(r && r.unit_id && admin() && sepUnits().some(function (u) { return u.id === r.unit_id; })); }
     function invoiceRows(ym) {
-      return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym; })
+      return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && !sepInvoice(r); })
         .sort(function (a, b) { return (+a.invoice_no || 0) - (+b.invoice_no || 0); });
     }
-    function importRows(ym) { return (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted && r.work_month === ym; }); }
+    function sepInvoiceRows(ym) { return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && sepInvoice(r); }); }
+    function sepImport(r) { var t = admin() && sepUnits().length ? S().get('load_tickets', r.id) : null; return !!(t && sepUnitOf(t)); }
+    function importRows(ym) { return (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted && r.work_month === ym && !sepImport(r); }); }
     function invoiceRange(rows) {
       var nos = rows.map(function (r) { return +r.invoice_no; }).filter(function (n) { return n > 0; }).sort(function (a, b) { return a - b; });
       if (!nos.length) return '';
@@ -2259,6 +2330,8 @@
       if (stray.length) notes.push(stray.length + ' ticket' + (stray.length === 1 ? '' : 's') + ' dated in ' + esc(monthLabel(ym)) + ' ' + (stray.length === 1 ? 'was' : 'were') + ' billed on the ' + esc(monthLabel(workMonth(stray[0]))) + ' invoice (' + stray.map(function (t) { return esc(t.ticket_number || t.ticket_date); }).join(', ') + ').');
       if (billedHere.length) notes.push(billedHere.length + ' ticket' + (billedHere.length === 1 ? ' is' : 's are') + ' billed on this month\'s invoice but dated in another month (' + billedHere.map(function (t) { return esc(t.ticket_number || '') + ' ' + esc(t.ticket_date); }).join(', ') + ').');
       if (pay && pay.note) notes.push(esc(pay.note));
+      var sepI = sepInvoiceRows(ym);
+      if (sepI.length) notes.push('<b>' + esc(sepTitle()) + ':</b> Nordic invoice' + (sepI.length === 1 ? ' ' : 's ') + esc(invoiceRange(sepI)) + ' (' + money(sumN(sepI, 'total_due_submitted') || 0) + ' total due) is not in the figures above.');
       var rows = invs.map(function (r) {
         return '<tr data-inv="' + esc(r.invoice_no) + '"><td><b>' + esc(r.invoice_no) + '</b></td><td>' + esc(r.unit_label || r.sheet_name || '') + '</td><td class="num hide-sm">' + (r.tickets == null ? '' : r.tickets) + '</td>' +
           '<td class="num hide-sm">' + (r.subject_to_brokerage == null ? '—' : money(r.subject_to_brokerage)) + '</td><td class="num">' + (r.total_due_submitted == null ? '—' : money(r.total_due_submitted)) + '</td><td class="num hide-sm">' + (r.nordic_approved_total == null ? '—' : money(r.nordic_approved_total)) + '</td></tr>';
@@ -2270,11 +2343,11 @@
     // everything the Billing report needs for past months (null when nothing was imported, then the report is exactly as before)
     function historyForReport() {
       if (!admin()) return null;
-      var invs = (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted; });
+      var invs = (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && !sepInvoice(r); });
       if (!invs.length) return null;
       var set = {}; invs.forEach(function (r) { set[r.work_month] = 1; });
       var months = Object.keys(set).sort();
-      var imps = (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted; });
+      var imps = (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted && !sepImport(r); });
       var cust = {}, custMonths = {};
       imps.forEach(function (r) {
         var t = S().get('load_tickets', r.id); if (!t || t.deleted) return;
@@ -2314,6 +2387,6 @@
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

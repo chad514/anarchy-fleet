@@ -597,7 +597,7 @@
     if (nopt) {
       equip.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
     }
-    var loadTiles = [{ id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : ''), href: '#/loads?month=' + t.slice(0, 7) }];
+    var loadTiles = [{ id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : '') + (LT && LT.sepTileText && LT.sepTileText() ? ' · ' + LT.sepTileText() : ''), href: '#/loads?month=' + t.slice(0, 7) }];
     var safety = [];
     if (st) {
       safety = [
@@ -631,7 +631,7 @@
         html += '<tr class="unit-sec"><th colspan="10">' + esc(titles[u.type] || typeLabel(u.type)) + '</th></tr>';
         last = u.type;
       }
-      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + '</td><td>' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
+      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + (adminView() && u.report_separately ? ' <span class="badge b-sep" title="Left out of the company revenue and totals">Separate</span>' : '') + '</td><td>' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
     });
     return html;
   }
@@ -669,6 +669,7 @@
       '<h2>Registration &amp; CVIP</h2><div class="grid">' + field('Registration expiry', 'registration_expiry', u.registration_expiry, { type: 'date' }) +
       field('CVIP inspection date', 'cvip_inspection_date', u.cvip_inspection_date, { type: 'date', extra: 'data-cvip-date' }) +
       field('CVIP expiry', 'cvip_expiry', u.cvip_expiry, { type: 'date', hint: '(suggested: inspection date + 1 year)' }) + '</div>' +
+      '<h2>Reports</h2><label class="confirm" id="unit-sep-row"><input type="checkbox" name="report_separately" value="1" id="unit-report-separately"' + (u.report_separately ? ' checked' : '') + '> Report this unit separately <span class="muted">— keep its loads out of the company revenue and totals and show them in their own section. The driver still sees their own loads, rates, pay and statements as usual.</span></label>' +
       '<h2>Notes</h2>' + field('', 'notes', u.notes, { type: 'textarea' }) +
       '<div class="actions"><button>Save unit</button><a class="btn sec" href="' + (isNew ? '#/units' : '#/unit/' + u.id) + '">Cancel</a></div></form>' +
       (isNew ? '' : '<div class="card"><b>Danger zone</b><p class="muted">Deleting removes the unit, its logs and schedules for everyone. For sold units, set status to “Sold” instead.</p><button class="danger" data-act="delete-unit" data-id="' + u.id + '">Delete unit</button></div>'));
@@ -693,7 +694,7 @@
     var hotWhy = hotItems.length ? tileWhy('<b>Needs attention:</b> ' + hotItems.map(function (i) { return esc(i.kind) + ' — ' + esc(levelLabel(i.level, w).toLowerCase()) + (i.due_date ? ' (' + esc(i.due_date) + ')' : ''); }).join('; ') + '.') : '';
     if (hotItems.length) requestAnimationFrame(function () { requestAnimationFrame(function () { var el = document.querySelector('tr.tile-hot'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' }); }); });
     if (q && q.log === '1') setTimeout(function () { var el = document.querySelector('form[data-form=log]'); if (el) { el.scrollIntoView(); var t = el.querySelector('[name=work_done]'); if (t) t.focus(); } }, 50);
-    layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + '</h1>' +
+    layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
       '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
@@ -1784,7 +1785,7 @@
       vin: str(d.vin) && d.vin.trim().toUpperCase(), plate: str(d.plate) && d.plate.trim().toUpperCase(), province: PROVINCES.indexOf(d.province) >= 0 ? d.province : 'AB',
       status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), axles: (function () { var n = int(d.axles); return (n != null && n >= 1 && n <= 20) ? n : null; })(), notes: str(d.notes),
       insurance_expiry: dt(d.insurance_expiry), insurance_policy: str(d.insurance_policy), insurer: str(d.insurer), registration_expiry: dt(d.registration_expiry),
-      cvip_inspection_date: dt(d.cvip_inspection_date), cvip_expiry: dt(d.cvip_expiry) };
+      cvip_inspection_date: dt(d.cvip_inspection_date), cvip_expiry: dt(d.cvip_expiry), report_separately: !!d.report_separately };
     if (!o.cvip_expiry && o.cvip_inspection_date) o.cvip_expiry = addYear(o.cvip_inspection_date);
     var u = id ? S.get('units', id) : null;
     S.save('units', Object.assign({ created_by: user.id }, u || {}, o)).then(function (row) {

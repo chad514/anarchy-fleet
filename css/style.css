@@ -676,3 +676,5 @@ footer a#footer-bug{color:inherit;text-decoration:underline}
 
 .wc-ticket-sig{margin:.6rem 0}.wc-ticket-img{display:block;max-width:100%;width:420px;height:auto;margin-top:.5rem;border-radius:8px;border:1px solid #ddd;background:#ececec}
 #signed-box .actions{margin-top:.6rem}
+.badge.b-sep{background:#e3e9f7;color:#2a3f7a}
+.lt-sep-card{border-left:4px solid #2a3f7a}.lt-sep-card .card-h{color:#2a3f7a}.lt-sep-line{margin:.25rem 0 .5rem}.sep-pill{display:inline-block;margin-top:.15rem}
