@@ -104,9 +104,9 @@
     function itemsFor(u) {
       return ITEMS.filter(function (i) {
         if (u.type === 'trailer') return i.sec === 'trailer' || (i.sec === 'tank' && flag(u, 'tank_trailer'));
-        // Light duty: truck basics (registration, insurance, CVIP) plus trip / driver items.
-        // Not the NSC 13 schedule or SFC copy: those are for heavier commercial vehicles.
-        if (u.type === 'light') return (i.sec === 'truck' && i.key !== 'nsc13' && i.key !== 'sfc') || i.sec === 'trip' || i.sec === 'driver';
+        // Light duty: registration and insurance plus trip / driver items.
+        // Not CVIP, the NSC 13 schedule or SFC copy: those are for heavier commercial vehicles.
+        if (u.type === 'light') return (i.sec === 'truck' && i.key !== 'nsc13' && i.key !== 'sfc' && i.key !== 'cvip') || i.sec === 'trip' || i.sec === 'driver';
         return i.sec !== 'trailer' && i.sec !== 'tank';
       }).concat(u.type === 'trailer' ? hoseItems(u) : []);
     }

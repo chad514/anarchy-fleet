@@ -255,6 +255,17 @@ Each trip: today's trip inspection (from this app), bill of lading (AR 313/2002 
 Driver (safety file): licence, medical, TDG certificate if DG, hours-of-service records. The *Binders* page lists every item with its source link.
 This is a general guide — confirm with your safety officer, insurer or Alberta Transportation for your exact operation.
 
+## 6e-2. Document slots, expiry reminders and signatures owed
+
+No new table, storage bucket or SQL. Files use the existing binder storage.
+
+- **Unit page (admins only):** a *Documents* card with one slot each for **Registration, CVIP and Insurance**. Pick a photo or PDF, optionally set the expiry date, Save. Files go to the same `safety-files/binder/<unit>/…` folder and the same `binder_docs` row as the binder, so the binder shows them too, and a newer expiry also updates the unit's date like the binder does. Each slot shows **Missing / On file / Expiring soon (30 days) / Expired**. Drivers do not upload here; they keep the binder they already have.
+- **Trailer insurance is required** and is flagged when missing.
+- **Light-duty units** (`units.type = 'light'`) have no CVIP slot and are never reminded about CVIP, including in the existing binder and on the dashboard document tiles. Registration and insurance still apply.
+- **Admin list** (`#/doc-slots`, plus a dashboard tile under *Reminders*): every unit missing a document or expiring within 30 days, and who still owes a wallet-card signature and how many.
+- **Drivers:** Home shows a banner listing **their own** unsigned wallet cards that links straight to the existing sign page. The app never fills in or records a signature for anyone; the driver draws it themselves. Drivers do not see the Documents card or the admin list.
+- Test: `tests/e2e-doc-slots.js`. Module: `js/doc-slots.js`.
+
 ## 6f. Load tickets (field / truck tickets), rates and Excel export
 
 One entry per paper ticket, made for vac / tank hauling in Alberta (volumes in m³).

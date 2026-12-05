@@ -232,10 +232,10 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   }), 'unit edit form has a Light duty group and it is selected for the Savana');
   await go(A.p, '#/binder/' + savana, '#binder-summary');
   const lightKeys = await A.p.evaluate(() => [...document.querySelectorAll('.bd-row')].map(r => r.dataset.item));
-  ok(lightKeys.includes('registration') && lightKeys.includes('insurance') && lightKeys.includes('cvip')
+  ok(lightKeys.includes('registration') && lightKeys.includes('insurance') && !lightKeys.includes('cvip')
     && !lightKeys.includes('nsc13') && !lightKeys.includes('sfc')
     && /Light duty binder/.test(await A.p.evaluate(() => document.body.innerText)),
-    'light duty binder has registration, insurance and CVIP, and not the NSC 13 schedule or SFC');
+    'light duty binder has registration and insurance, and not CVIP, the NSC 13 schedule or SFC');
   await go(A.p, '#/binders', '#binders-table');
   ok(await A.p.evaluate(() => /Light duty/.test(document.querySelector('#binders-table').innerText)
     && document.querySelectorAll('#binders-table tr[data-type="light"]').length === 3), 'binders overview has a Light duty section for the three units');

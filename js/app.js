@@ -22,7 +22,7 @@
   }
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, DS = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
   try {
     var _linkBlob = String(location.hash || '') + String(location.search || '');
     var _linkType = /(?:^|[?#&])type=([a-zA-Z0-9_]+)/.exec(_linkBlob);
@@ -171,6 +171,7 @@
     if (/^\/ticket(\/|$)/.test(p) && p !== '/tickets') return '#/tickets';
     if (/^\/wallet-cards\//.test(p)) return adminView() ? '#/wallet-cards/admin' : '#/wallet-cards';
     if (p === '/wallet-cards') return '#/';
+    if (p === '/doc-slots') return '#/';
     if ((m = p.match(new RegExp('^/worker/' + U + '/edit$')))) return '#/worker/' + m[1];
     if ((m = p.match(new RegExp('^/worker/' + U + '$'))) || p === '/workers' || p === '/me') return p.indexOf('/worker/') === 0 ? '#/workers' : '#/';
     if (p === '/bug/new' || p === '/bugs' || new RegExp('^/bug/' + U + '$').test(p)) return p === '/bugs' ? '#/' : (adminView() ? '#/bugs' : '#/');
@@ -260,8 +261,9 @@
     var cls = function (d) { return d < 0 ? 'expired' : d <= w.w1 ? 'window1' : d <= w.w2 ? 'window2' : 'ok'; };
     DB.units.filter(function (u) { return u.status !== 'sold' && (!unitId || u.id === unitId); }).forEach(function (u) {
       [['Insurance', u.insurance_expiry, [u.insurer, u.insurance_policy && 'Policy ' + u.insurance_policy].filter(Boolean).join(' · ')],
-       ['Registration', u.registration_expiry, u.plate ? u.plate + ' (' + u.province + ')' : ''],
-       ['CVIP', u.cvip_expiry, u.cvip_inspection_date ? 'Inspected ' + u.cvip_inspection_date : 'Annual commercial vehicle inspection']].forEach(function (d) {
+       ['Registration', u.registration_expiry, u.plate ? u.plate + ' (' + u.province + ')' : '']].concat(
+        u.type === 'light' ? [] : [['CVIP', u.cvip_expiry, u.cvip_inspection_date ? 'Inspected ' + u.cvip_inspection_date : 'Annual commercial vehicle inspection']]
+      ).forEach(function (d) {
         if (!d[1]) items.push({ unit: u, kind: d[0], cat: 'document', due_date: null, days_left: null, detail: 'No date on file', level: 'unknown' });
         else { var dl = daysBetween(t, d[1]); items.push({ unit: u, kind: d[0], cat: 'document', due_date: d[1], days_left: dl, detail: d[2], level: cls(dl) }); }
       });
@@ -597,6 +599,7 @@
     if (nopt) {
       equip.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
     }
+    if (DS) { var dsTile = DS.tile(); if (dsTile) rem.push(dsTile); }
     var loadTiles = [{ id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : '') + (LT && LT.sepTileText && LT.sepTileText() ? ' · ' + LT.sepTileText() : ''), href: '#/loads?month=' + t.slice(0, 7) }];
     var safety = [];
     if (st) {
@@ -703,6 +706,7 @@
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
       '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(u.notes || '—') + '</dd></dl></div>' +
       '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
+      (DS ? DS.unitCard(u) : '') +
       '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (scheds.map(function (s) {
         var n = nextDue(s, u.odometer), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
@@ -1035,7 +1039,7 @@
     var pay = LT && LT.payOverviewTiles ? LT.payOverviewTiles(user.id) : null;
     var payBlock = pay ? ('<h2 class="dash-h">This month</h2><div class="dash-grid" id="lt-pay-month">' + pay.tiles.map(dashTile).join('') + '</div>' +
       '<div class="card lt-pay-overview" id="lt-pay-overview">' + LT.payHomeCardHtml(pay.sum, user.id) + '</div>') : '';
-    layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' +
+    layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' + (DS ? DS.signBanner() : '') +
       dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +
       payBlock +
       dashGroup('Things to do', todo).replace('class="dash-grid"', 'class="dash-grid" id="todo"') +
@@ -1505,6 +1509,7 @@
     if (p === '/bug/new') return pages.bugNew(r.q);
     if ((m = p.match(new RegExp('^/bug/' + UUID + '$')))) return pages.bug(r.q, m[1]);
     if (BD && BD.route(p, r.q)) return;
+    if (DS && DS.route(p, r.q)) return;
     if (LT && LT.route(p, r.q)) return;
     if (WC && WC.route(p, r.q)) return;
     if (SF && SF.route(p, r.q)) return;
@@ -2432,6 +2437,7 @@
   if (window.FleetBinder) BD = window.FleetBinder(CTX);
   if (window.FleetTickets) LT = window.FleetTickets(CTX);
   if (window.FleetWallet) WC = window.FleetWallet(CTX);
+  if (window.FleetDocSlots && BD) DS = window.FleetDocSlots(CTX, BD);
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }

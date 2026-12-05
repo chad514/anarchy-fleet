@@ -678,3 +678,12 @@ footer a#footer-bug{color:inherit;text-decoration:underline}
 #signed-box .actions{margin-top:.6rem}
 .badge.b-sep{background:#e3e9f7;color:#2a3f7a}
 .lt-sep-card{border-left:4px solid #2a3f7a}.lt-sep-card .card-h{color:#2a3f7a}.lt-sep-line{margin:.25rem 0 .5rem}.sep-pill{display:inline-block;margin-top:.15rem}
+
+/* document upload slots + sign banner */
+.ds-slot{padding:.8rem 0;border-top:1px solid var(--line,#e5e7eb)}.ds-slot:first-of-type{border-top:0;padding-top:.2rem}
+.ds-head{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem;margin-bottom:.4rem}.ds-when{font-size:.85rem}
+.ds-files{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.3rem 0}.ds-none{margin:.2rem 0}
+.ds-form{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .8rem;margin-top:.5rem}.ds-exp{display:flex;align-items:center;gap:.4rem;font-size:.9rem}.ds-exp input{width:auto}
+.ds-sign-banner{border-left:6px solid #d97706}.ds-sign-banner b{font-size:1.1rem}.ds-sign-list{margin:.4rem 0 .6rem 1.1rem;padding:0}.ds-sign-list li{margin:.15rem 0}
+.ds-sign-banner .actions{margin-top:.4rem}
+@media(max-width:600px){#ds-docs th,#ds-docs td{padding:.4rem .3rem;font-size:.78rem}#ds-docs td[data-st=ok] .ds-when,#ds-docs td[data-st=missing] .ds-when,#ds-docs td[data-st=na] .ds-when{display:none}}

@@ -36,7 +36,7 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
     const groups = [...document.querySelectorAll('h2.dash-h')].map(h => h.childNodes[0].textContent.trim());
     return { n: tiles.length, ids: tiles.map(t => t.id), groups, hrefs: tiles.map(t => t.getAttribute('href')), tables: !!document.querySelector('#current-equipment table, #binder-gaps, #dnd-list, #people-expiries') };
   });
-  ok(admin.n === 19 && admin.groups.join('|') === 'Reminders|Equipment|Loads|Safety & people', 'admin dashboard: 19 tiles in Reminders, Equipment, Loads, Safety & people (' + admin.n + ' / ' + admin.groups.join(', ') + ')');
+  ok(admin.n === 20 && admin.groups.join('|') === 'Reminders|Equipment|Loads|Safety & people', 'admin dashboard: 20 tiles in Reminders, Equipment, Loads, Safety & people; 20 includes the new Documents & signatures tile (' + admin.n + ' / ' + admin.groups.join(', ') + ')');
   ok(!admin.tables, 'admin dashboard has no long lists or tables');
   const need = ['#/?level=expired', '#/?level=window1', '#/?level=window2', '#/?level=unknown', '#/?cat=document', '#/?cat=maintenance', '#/units', '#/units?dnd=1', '#/inspections?defects=1', '#/binders', '#/equipment', '#/inspections?pretrip=missing', '#/loads?month=', '#/compliance', '#/incidents?status=open', '#/actions', '#/portal'];
   ok(need.every(h => admin.hrefs.some(x => x === h || x.indexOf(h) === 0)), 'admin tiles link to the demo destinations');
