@@ -1015,6 +1015,12 @@
       { id: 'go-incident', ic: 'siren', cls: 's-inc', val: 'Report', valCls: 'lbl', title: 'Report incident', sub: 'Near miss, injury or damage', href: '#/incident/new' },
       { id: 'go-inspector', ic: 'eye', cls: eq || bindIds.length ? 's-ok' : 's-missing', val: eq || bindIds.length ? 'Ready' : 'Open', valCls: 'lbl', title: 'Show inspector', sub: eq ? ('Binder for ' + eqNames(eq)) : 'Open the binder for the inspector', href: '#/inspector' }
     ];
+    // Sixth Today tile, in the open spot beside Show inspector. Same icon, counts and
+    // destination as the existing Repairs needed menu item / Maintenance tile; anyone
+    // who can already open that page sees this, with the units they can already see there.
+    var rpHome = repairsTile();
+    if (!rpHome.val) { rpHome.val = 'None'; rpHome.valCls = 'lbl'; }
+    todayTiles.push(rpHome);
     var todo = [
       { id: 'todo-docs', ic: 'book', cls: tdo.docs.length ? 't-due' : 't-done', val: tdo.docs.length ? tdo.docs.length : '✓', title: tdo.docs.length ? 'Policies to read & sign' : 'Policies signed', sub: tdo.docs.length ? tdo.docs.map(function (d) { return d.title; }).slice(0, 2).join(', ') : 'No policies waiting', href: SF ? SF.todoHref('docs', tdo) : '#/library?cat=policy' },
       { id: 'todo-bulletins', ic: 'megaphone', cls: tdo.bulletins.length ? 't-info' : 't-done', val: tdo.bulletins.length ? tdo.bulletins.length : '✓', title: 'Bulletins', sub: tdo.bulletins.length ? (tdo.bulletins[0].title || 'Bulletin to acknowledge') : 'Bulletins read', href: SF ? SF.todoHref('bulletins', tdo) : '#/bulletins' },

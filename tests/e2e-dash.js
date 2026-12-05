@@ -65,7 +65,7 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
     const groups = [...document.querySelectorAll('h2.dash-h')].map(h => h.childNodes[0].textContent.trim());
     return { n: tiles.length, groups, ids: tiles.map(t => t.id), dollars: /\$/.test(document.querySelector('main').textContent), toggle: !!document.querySelector('.view-as') };
   });
-  ok(drv.n === 26 && drv.groups.join('|') === 'Today|This month|Things to do|My work', 'driver Home: 26 tiles in Today, This month, Things to do, My work (' + drv.n + ' / ' + drv.groups.join(', ') + ')');
+  ok(drv.n === 27 && drv.groups.join('|') === 'Today|This month|Things to do|My work', 'driver Home: 27 tiles in Today, This month, Things to do, My work (' + drv.n + ' / ' + drv.groups.join(', ') + ')');
   const payIds = ['tile-pay-loads', 'tile-pay-m3', 'tile-pay-linehaul', 'tile-pay-mine', 'tile-pay-pct'];
   ok(!drv.toggle, 'driver Home has no View as toggle');
   ok(await D.p.evaluate(() => {
@@ -76,8 +76,11 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
     clone.querySelectorAll('h2.dash-h').forEach(h => { if (/This month/.test(h.textContent)) h.remove(); });
     return !/\$/.test(clone.textContent || '');
   }), 'driver Home has no dollar amounts outside the This month pay tiles');
-  const dids = ['tile-pretrip', 'tile-posttrip', 'go-flha', 'go-incident', 'go-inspector', 'todo-docs', 'todo-bulletins', 'todo-training', 'todo-tickets', 'todo-wallet', 'todo-actions', 'todo-flha', 'todo-binder', 'lt-mine', 'lt-add-home', 'tile-equip', 'tile-my-units', 'tile-expiries', 'tile-defects', 'tile-dnd', 'tile-recent'].concat(payIds);
+  const dids = ['tile-pretrip', 'tile-posttrip', 'go-flha', 'go-incident', 'go-inspector', 'tile-repairs', 'todo-docs', 'todo-bulletins', 'todo-training', 'todo-tickets', 'todo-wallet', 'todo-actions', 'todo-flha', 'todo-binder', 'lt-mine', 'lt-add-home', 'tile-equip', 'tile-my-units', 'tile-expiries', 'tile-defects', 'tile-dnd', 'tile-recent'].concat(payIds);
   ok(dids.every(id => drv.ids.includes(id)), 'driver Home has all original tiles plus This month pay tiles including Wallet cards');
+  ok(drv.ids.indexOf('tile-repairs') === drv.ids.indexOf('go-inspector') + 1, 'Repairs needed is the sixth Today tile, beside Show inspector');
+  ok(await D.p.evaluate(() => { const a = document.getElementById('tile-repairs'); return a && a.getAttribute('href').indexOf('#/repairs') === 0 && /Repairs needed/.test(a.innerText); }), 'Repairs needed tile opens the Repairs needed page');
+
   ok(await D.p.evaluate(() => !!document.getElementById('lt-pay-pct-edit') && !!document.getElementById('lt-pay-pie')), 'driver Home has a pay % editor and a truck vs driver pie');
 
   await A.p.goto(APP + '#/'); await A.p.waitForSelector('#view-as-employee');
