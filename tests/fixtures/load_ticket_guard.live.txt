@@ -1,0 +1,76 @@
+
+declare
+  r record;
+  ok boolean := false;
+begin
+  if coalesce(current_setting('fleet.deleting_profile', true), '') = '1' then return new; end if;
+  if not public.is_admin() then
+    new.status := 'submitted'; new.approved_by := null; new.approved_at := null;
+  elsif new.status = 'approved' and (tg_op = 'INSERT' or old.status is distinct from 'approved') then
+    select basis, rate_m3, rate_hour into r from public.load_ticket_rates where id = new.id and not deleted;
+    if not found then
+      select basis, rate_m3, rate_hour into r
+      from public.lane_rates
+      where not deleted
+        and public.rate_customer_key(customer) = public.rate_customer_key(new.customer)
+        and (from_key = '' or (nullif(btrim(coalesce(new.from_location, '')), '') is not null and public.rate_loc_match(from_location, new.from_location)))
+        and (to_key   = '' or (nullif(btrim(coalesce(new.to_location, '')),   '') is not null and public.rate_loc_match(to_location, new.to_location)))
+        and new.axles is not null and axles = new.axles
+      order by
+        (case
+           when from_key <> '' and to_key <> '' then 3
+           when from_key <> '' or  to_key <> '' then 2
+           else 1 end) desc,
+        effective_date desc nulls last,
+        created_at desc
+      limit 1;
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r
+      from public.lane_rates
+      where not deleted
+        and public.rate_customer_key(customer) = public.rate_customer_key(new.customer)
+        and (from_key = '' or (nullif(btrim(coalesce(new.from_location, '')), '') is not null and public.rate_loc_match(from_location, new.from_location)))
+        and (to_key   = '' or (nullif(btrim(coalesce(new.to_location, '')),   '') is not null and public.rate_loc_match(to_location, new.to_location)))
+        and axles is null
+      order by
+        (case
+           when from_key <> '' and to_key <> '' then 3
+           when from_key <> '' or  to_key <> '' then 2
+           else 1 end) desc,
+        effective_date desc nulls last,
+        created_at desc
+      limit 1;
+    end if;
+    if not found and new.axles is not null and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_axle_rates
+       where not deleted and public.rate_customer_key(customer) = public.rate_customer_key(new.customer) and axles = new.axles;
+    end if;
+    if not found and nullif(btrim(coalesce(new.customer, '')), '') is not null then
+      select basis, rate_m3, rate_hour into r from public.customer_rates
+       where not deleted and not is_default and public.rate_customer_key(customer) = public.rate_customer_key(new.customer);
+    end if;
+    if not found then
+      select basis, rate_m3, rate_hour into r from public.customer_rates where not deleted and is_default;
+      if found then
+        -- There is no default per-m³ rate. A default hourly rate may still approve.
+        r.rate_m3 := null;
+        if r.basis = 'm3' then r.basis := 'both'; end if;
+      end if;
+    end if;
+    if found then
+      if r.basis = 'm3' then ok := r.rate_m3 is not null;
+      elsif r.basis = 'hourly' then ok := r.rate_hour is not null;
+      else ok := r.rate_m3 is not null or r.rate_hour is not null;
+      end if;
+    end if;
+    if not ok then
+      raise exception 'A rate must be set before this ticket can be approved (customer: %)', coalesce(nullif(btrim(new.customer), ''), 'none')
+        using errcode = '23514';
+    end if;
+    new.approved_by := coalesce(new.approved_by, auth.uid()); new.approved_at := coalesce(new.approved_at, now());
+  elsif new.status = 'submitted' then
+    new.approved_by := null; new.approved_at := null;
+  end if;
+  return new;
+end 

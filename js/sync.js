@@ -18,7 +18,7 @@
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
     units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
-      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'report_separately', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
+      'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'report_separately', 'owner_id', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
     binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'done_on', 'interval_months', 'facility_reg', 'created_by', 'deleted', 'created_at', 'updated_at'],
     load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'axles', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
       'start_time', 'end_time', 'hours', 'wait_hours', 'chain_ups', 'notes', 'photo_paths', 'status', 'approved_by', 'approved_at', 'created_by', 'deleted', 'created_at', 'updated_at'],
@@ -104,6 +104,9 @@
     tickets: 'worker_id', worker_records: 'worker_id', training_records: 'worker_id', wallet_cards: 'worker_id', acknowledgements: 'worker_id',
     course_attempts: 'worker_id', hazard_assessments: 'worker_id', incidents: 'reported_by', corrective_actions: 'owner_id', bug_reports: 'reported_by' };
   var OWN_SCOPE_KEY = 'scope:own-data-2';
+  // A lease admin (fleet_45: a lease operator the admin gave a limited admin side) also gets the loads on his own units and the profiles of
+  // the drivers assigned to them. The database decides exactly which rows (RLS); the phone just does not narrow these two to his own rows.
+  var LEASE_WIDE = { profiles: 1, load_tickets: 1 }, LEASE_SCOPE_KEY = 'scope:lease-admin';
 
   function uuid() {
     if (root.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -515,6 +518,10 @@
     var idn = this.meta.identity;
     return idn && idn.id && idn.role && idn.role !== 'admin' ? idn.id : null;
   };
+  SyncStore.prototype.leaseScope = function () {
+    var idn = this.meta.identity;
+    return !!(idn && idn.id && idn.role !== 'admin' && idn.lease_admin && idn.lease_operator);
+  };
   SyncStore.prototype.purgeNotMine = function (table, col, me) {
     var local = this.data[table] || {}, self = this;
     var gone = Object.keys(local).filter(function (id) { return local[id] && local[id][col] !== me && !self.outbox[table + ':' + id]; });
@@ -524,14 +531,17 @@
     var self = this, changed = 0, me = this.ownScopeId();
     var scopeVer = 2, prev = this.meta[OWN_SCOPE_KEY], firstScoped = !!me && prev !== scopeVer, widened = !me && !!prev;
     if (firstScoped || widened) full = true; // pick up newly shared rows (or everything, if they became an admin)
+    var lease = !!me && this.leaseScope(), leaseFlip = !!me && (this.meta[LEASE_SCOPE_KEY] || false) !== lease;
+    if (leaseFlip) full = true; // lease admin switched on or off: re-read everything so the phone holds exactly what he may see now
     return TABLES.reduce(function (p, table) {
       return p.then(function () {
         if (!hasStore(self.db, table)) return;
         var ownCol = me ? OWN_COLUMN[table] : null;
+        if (ownCol && lease && LEASE_WIDE[table]) return pullTable(table, null);
         if (ownCol) { return self.purgeNotMine(table, ownCol, me).then(function (n) { changed += n; return pullTable(table, ownCol); }); }
         return pullTable(table, null);
       });
-    }, Promise.resolve()).then(function () { return firstScoped ? self.setMeta(OWN_SCOPE_KEY, scopeVer) : (widened ? self.setMeta(OWN_SCOPE_KEY, false) : null); }).then(function () { return changed; });
+    }, Promise.resolve()).then(function () { return leaseFlip ? self.setMeta(LEASE_SCOPE_KEY, lease) : null; }).then(function () { return firstScoped ? self.setMeta(OWN_SCOPE_KEY, scopeVer) : (widened ? self.setMeta(OWN_SCOPE_KEY, false) : null); }).then(function () { return changed; });
     function pullTable(table, ownCol) {
       return Promise.resolve().then(function () {
         // Profiles and worker_names are few, and a hard-deleted user never appears in an incremental

@@ -273,9 +273,9 @@
       });
       return out.sort(function (a, b) { return a.localeCompare(b, 'en', { numeric: true }); });
     }
-    function amounts(t) {
+    function amounts(t, given) {
       var z = { vol: 0, hr: 0, wait: 0, chain: 0, fsc: 0, other: 0, total: 0, rates: null, charges: [] };
-      var r = ratesFor(t); if (!r) return z; z.rates = r;
+      var r = given !== undefined ? given : ratesFor(t); if (!r) return z; z.rates = r;
       if (r.basis !== 'hourly' && r.rate_m3 != null) z.vol = r2((+t.volume_m3 || 0) * r.rate_m3);
       if (r.basis !== 'm3' && r.rate_hour != null) z.hr = r2((+t.hours || 0) * r.rate_hour);
       if (r.rate_wait != null) z.wait = r2((+t.wait_hours || 0) * r.rate_wait);
@@ -349,16 +349,28 @@
     // shown in its own "<unit> – reported separately" section. A ticket belongs to it when its truck is that unit; a ticket with no truck
     // belongs to it when its driver is that unit's assigned driver. Only the admin reports are split: a driver only ever sees their own
     // loads, rates, pay and statements, exactly as before.
-    function sepUnits() { return (C.DB.units || []).filter(function (u) { return u.report_separately && u.status !== 'sold'; }); }
+    // ---------- lease operators (fleet_45) ----------
+    // A person the admin marked as a lease operator owns units (units.owner_id). A unit a lease operator owns is reported separately
+    // like C855 (fleet_43), and the admin's Loads page can show Company only, one lease operator, or Combined (whole company).
+    function leaseOp(id) { var p = id ? S().get('profiles', id) : null; return p && p.lease_operator && !p.deleted ? p : null; }
+    function leaseOps() { return S().list('profiles').filter(function (p) { return p.lease_operator && !p.deleted; }).sort(function (a, b) { return String(a.full_name || a.email).localeCompare(String(b.full_name || b.email)); }); }
+    function opName(id) { var p = leaseOp(id) || S().get('profiles', id) || {}; return p.full_name || p.email || 'Lease operator'; }
+    function ownerOp(u) { return u && u.owner_id && leaseOp(u.owner_id) ? u.owner_id : null; }
+    function opUnits(id) { return (C.DB.units || []).filter(function (u) { return u.owner_id === id && u.status !== 'sold'; }); }
+    function sepUnits() { return (C.DB.units || []).filter(function (u) { return (u.report_separately || ownerOp(u)) && u.status !== 'sold'; }); }
     function sepUnitOf(t) {
       var us = sepUnits(); if (!us.length || !t) return null;
       if (t.unit_id) return us.filter(function (u) { return u.id === t.unit_id; })[0] || null;
       return t.driver_id ? (us.filter(function (u) { return u.driver_id === t.driver_id; })[0] || null) : null;
     }
+    function ticketOp(t) { var u = sepUnitOf(t); return u ? ownerOp(u) : null; }
+    function rvLabel(rv) { return rv === 'all' ? 'Combined (whole company)' : rv ? opName(rv) + ' – lease operator' : 'Company only'; }
+    function curRv() { var h = C.parseHash(); return h.path === '/loads' ? readFilter(h.q).rv : ''; }
+    function inRv(t, rv) { return !rv || rv === 'all' || ticketOp(t) === rv; }
     function viewingSep(f) { return !!(f && f.unit && sepUnits().some(function (u) { return u.id === f.unit; })); }
     // {main, sep}: admin only, and not while the admin has filtered to the separate unit itself (then the page just shows that unit)
     function splitTickets(list, f) {
-      if (!admin() || !sepUnits().length || viewingSep(f)) return { main: list, sep: [] };
+      if (!admin() || !sepUnits().length || viewingSep(f) || (f && f.rv)) return { main: list, sep: [] }; // Combined / one lease operator: no split
       var o = { main: [], sep: [] };
       list.forEach(function (t) { (sepUnitOf(t) ? o.sep : o.main).push(t); });
       return o;
@@ -375,12 +387,12 @@
         hours: 0, waitHours: 0, paidHours: 0, wage: hourlyWage(uid) };
     }
     function sepBanner(f) {
-      if (!admin() || !viewingSep(f)) return '';
+      if (!admin() || !viewingSep(f) || f.rv) return '';
       var u = sepUnits().filter(function (x) { return x.id === f.unit; })[0];
       return '<div class="card lt-sep-card" id="lt-sep-banner"><b>' + esc(u.unit_number) + ' – reported separately.</b> <span class="muted">These figures are for this unit only and are not part of the company totals.</span></div>';
     }
     function sepCard(f, sp) {
-      if (!admin() || !sepUnits().length || viewingSep(f)) return '';
+      if (!admin() || !sepUnits().length || viewingSep(f) || f.rv) return '';
       var link = function (k) { return qs(f, { unit: k }); }, first = sepUnits()[0];
       if (!sp.sep.length) return '<div class="card lt-sep-card" id="lt-sep"><div class="card-h"><b>' + esc(sepTitle()) + '</b></div><p class="muted lt-sep-line">No tickets for this filter. Not included in the totals above.</p></div>';
       return totTable(sepTitle(), bySepUnit(sp.sep), 'lt-sep', link, 'Subtotal').replace('class="card table-wrap lt-tot"', 'class="card table-wrap lt-tot lt-sep-card"').replace('</table></div>',
@@ -398,13 +410,15 @@
       var m;
       if (view === 'month') m = q.month === 'all' || /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0();
       else m = (q.month === 'all' || !q.month) ? 'all' : (/^\d{4}-\d{2}$/.test(q.month) ? q.month : 'all');
-      return { view: view, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim() };
+      return { view: view, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim(),
+        rv: admin() ? (q.rv === 'all' ? 'all' : (q.rv && leaseOp(q.rv) ? q.rv : '')) : '' };
     }
     function applyFilter(f) {
       return sortT(all().filter(function (t) {
         if (f.month !== 'all' && String(t.ticket_date).slice(0, 7) !== f.month) return false;
         if (f.unit && t.unit_id !== f.unit && t.trailer_id !== f.unit && !(!t.unit_id && sepUnitOf(t) && sepUnitOf(t).id === f.unit)) return false;
         if (f.driver && t.driver_id !== f.driver) return false;
+        if (f.rv && !inRv(t, f.rv)) return false;
         if (f.customer && (t.customer || '').toLowerCase() !== f.customer.toLowerCase()) return false;
         if (f.status && t.status !== f.status) return false;
         if (f.q) {
@@ -442,7 +456,7 @@
     function datalist(id, values) { return '<datalist id="' + id + '">' + values.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>'; }
     function qs(f, over) {
       var o = Object.assign({}, f, over || {});
-      var s = ['month', 'unit', 'driver', 'customer', 'status', 'q', 'view'].filter(function (k) {
+      var s = ['month', 'unit', 'driver', 'customer', 'status', 'q', 'view', 'rv'].filter(function (k) {
         if (k === 'view' && (!o.view || o.view === 'all')) return false;
         return !!o[k];
       }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
@@ -462,6 +476,19 @@
       var allH = qs(Object.assign({}, f, { view: 'all' })), monH = qs(Object.assign({}, f, { view: 'month', month: f.month === 'all' ? month0() : f.month }));
       return '<div class="lt-views" id="lt-views" role="tablist"><a class="btn sm' + (f.view === 'all' ? '' : ' sec') + '" href="' + allH + '" id="lt-view-all" role="tab" aria-selected="' + (f.view === 'all' ? 'true' : 'false') + '">Overview</a>' +
         '<a class="btn sm' + (f.view === 'month' ? '' : ' sec') + '" href="' + monH + '" id="lt-view-month" role="tab" aria-selected="' + (f.view === 'month' ? 'true' : 'false') + '">By month / unit</a></div>';
+    }
+    // admin: which revenue stream the page, its tiles, totals, Excel / CSV, print and the Billing report show
+    function rvSwitch(f) {
+      if (!admin()) return '';
+      var ops = leaseOps(); if (!ops.length && !sepUnits().length) return '';
+      var b = function (rv, text, id) { return '<a class="btn sm' + ((f.rv || '') === rv ? '' : ' sec') + '" href="' + qs(f, { rv: rv }) + '" id="' + id + '" role="tab" aria-selected="' + ((f.rv || '') === rv ? 'true' : 'false') + '">' + esc(text) + '</a>'; };
+      var why = f.rv === 'all' ? 'Every unit together, the company and each lease operator. For analytics only: the Nordic invoice never includes lease-operator units.'
+        : f.rv ? 'Only the loads on units ' + esc(opName(f.rv)) + ' owns (' + esc(opUnits(f.rv).map(function (u) { return u.unit_number; }).join(', ') || 'none') + '). Not paid by Anarchy, not on the Nordic invoice.'
+        : 'Anarchy\'s own units. Lease-operator units are listed on their own below and left out of these totals.';
+      return '<div class="card lt-rv" id="lt-rv"><div class="lt-views" role="tablist"><span class="muted lt-rv-lab">Report:</span>' + b('', 'Company only', 'lt-rv-company') +
+        ops.map(function (p) { return b(p.id, (p.full_name || p.email) + ' (lease op)', 'lt-rv-' + p.id); }).join('') + b('all', 'Combined (whole company)', 'lt-rv-all') + '</div>' +
+        '<p class="muted lt-rv-why" id="lt-rv-why">' + why + '</p></div>' +
+        '<div class="print-only lt-print-head" id="lt-print-head"><b>' + esc(C.DB.settings.company_name || '') + ' · Load tickets · ' + esc(rvLabel(f.rv)) + '</b> · ' + esc(f.month === 'all' ? 'All months' : monthLabel(f.month)) + '</div>';
     }
     function totTable(title, rows, id, link, footLabel) {
       var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
@@ -503,11 +530,12 @@
       var driverOpts = [['', 'All drivers']].concat(Object.keys(drivers).map(function (id) { return [id, driverLabel(id)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }));
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
-      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? 'All units and drivers' : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
+      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
         '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
         '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button>' +
         (A ? '<button class="btn sec" data-act="lt-nordic-export" id="lt-nordic-export">' + icon('download') + ' Nordic invoice</button>' +
-          '<button class="btn sec" data-act="lt-nordic-report" id="lt-nordic-report">' + icon('fileText') + ' Billing report</button>' : '') +
+          '<button class="btn sec" data-act="lt-nordic-report" id="lt-nordic-report">' + icon('fileText') + ' Billing report</button>' +
+          (rvSwitch(f) ? '<button class="btn sec" data-act="lt-csv" id="lt-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lt-print">' + icon('fileText') + ' Print</button>' : '') : '') +
         '</div></div>';
       var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter"><input type="hidden" name="view" value="' + (monthView ? 'month' : 'all') + '">' +
         '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, -1) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
@@ -566,7 +594,7 @@
           }, f) +
           '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
-      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + filt + sepBanner(f) + stats + historyMonthCard(f.month) + totals + sepCard(f, sp) + table);
+      C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + rvSwitch(f) + filt + sepBanner(f) + stats + historyMonthCard(f.month) + totals + sepCard(f, sp) + table);
     }
 
     // ---------- add / edit form ----------
@@ -1755,6 +1783,7 @@
       var bits = ['load-tickets', f.month === 'all' ? 'all-months' : f.month];
       if (f.unit) bits.push(unitLabel(f.unit)); if (f.driver) bits.push(driverLabel(f.driver)); if (!admin()) bits.push(me().name);
       if (f.customer) bits.push(f.customer);
+      if (f.rv) bits.push(f.rv === 'all' ? 'combined' : opName(f.rv) + '-lease-op');
       return bits.join('-').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(0, 120) + '.xlsx';
     }
     C.acts['lt-open'] = function (el) { var id = el.getAttribute('data-lt'); if (id) C.go('#/load/' + id); };
@@ -1787,8 +1816,9 @@
       var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
       return {
         month: f.month,
-        tickets: splitTickets(all()).main, // the Nordic invoice workbook and the Billing report leave a unit reported separately (C855) out
-        separate: separateForReport(f.month),
+        tickets: splitTickets(all()).main, // the Nordic invoice workbook never has a unit reported separately (C855) or a lease operator's unit
+        reportTickets: f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main, // the Billing report follows the Report view
+        separate: f.rv ? { n: 0, note: 'Report view: ' + rvLabel(f.rv) + (f.rv === 'all' ? ' – the company and every lease operator together (analytics only; the Nordic invoice is the company only).' : ' – only the loads on units this lease operator owns (' + opUnits(f.rv).map(function (u) { return u.unit_number; }).join(', ') + ').') } : separateForReport(f.month),
         customerOf: sheetCustomer,
         monthOf: workMonth, // imported tickets belong to the month of the Nordic invoice they were billed on
         ratesFor: ratesFor,
@@ -1808,6 +1838,139 @@
       if (!admin()) return;
       if (!window.FleetNordic || !FleetNordic.runInvoiceExport) return C.toast('Nordic export did not load.');
       FleetNordic.runInvoiceExport(nordicCtx());
+    };
+    C.acts['lt-print'] = function () { window.print(); };
+    C.acts['lt-csv'] = function () {
+      if (!admin()) return;
+      var f = readFilter(C.parseHash().q), list = splitTickets(applyFilter(f), f).main; // Company only: without the units reported separately
+      if (!list.length) return C.toast('No tickets in this filter to export.');
+      var cols = [['Date', function (t) { return t.ticket_date; }], ['Ticket #', function (t) { return t.ticket_number || ''; }], ['Unit', function (t) { return unitLabel(t.unit_id); }],
+        ['Stream', function (t) { var o = ticketOp(t); return o ? opName(o) + ' (lease op)' : (sepUnitOf(t) ? sepUnitOf(t).unit_number + ' (separate)' : 'Company'); }],
+        ['Driver', function (t) { return driverLabel(t.driver_id, t.driver_name); }], ['Customer', function (t) { return t.customer || ''; }], ['From', function (t) { return t.from_location || ''; }], ['To', function (t) { return t.to_location || ''; }],
+        ['Product', function (t) { return t.product || ''; }], ['m3', function (t) { return t.volume_m3; }], ['Hours', function (t) { return t.hours; }], ['Wait hours', function (t) { return t.wait_hours; }], ['Chain-ups', function (t) { return t.chain_ups; }],
+        ['Status', function (t) { return t.status; }], ['Amount', function (t) { var a = amounts(t); return a.rates ? a.total.toFixed(2) : 'no rate'; }]];
+      var name = fileName(f).replace(/\.xlsx$/, '.csv');
+      C.download(name, C.csv(list, cols), 'text/csv;charset=utf-8');
+      C.toast('Exported ' + list.length + ' ticket' + (list.length === 1 ? '' : 's') + ' to CSV (' + rvLabel(f.rv) + ').');
+    };
+    // ---------- lease admin: loads and revenue on the units he owns (fleet_45) ----------
+    // His phone only holds what the database lets him read: his own units and the loads on them (any driver). Revenue uses the rates Anarchy
+    // locked when it approved each ticket (load_ticket_rates); a ticket not approved yet shows "no rate". No company rate card, no default rate.
+    function leaseMe() { return C.isLeaseAdmin && C.isLeaseAdmin() ? me().id : null; }
+    function leaseTicket(t, uid) {
+      if (!t || t.deleted) return false;
+      var u = t.unit_id ? S().get('units', t.unit_id) : null;
+      if (u) return u.owner_id === uid;
+      return !t.unit_id && (C.DB.units || []).some(function (x) { return x.owner_id === uid && x.driver_id && x.driver_id === t.driver_id; });
+    }
+    function leaseRates(t) {
+      var o = t && t.id ? S().get('load_ticket_rates', t.id) : null;
+      return o && !o.deleted && (o.source === 'approved' || o.source === 'override' || o.source === 'imported') ? pickRates(o, o.source) : null;
+    }
+    // revenue counts a load once it is approved; a load with a rate that is not approved yet shows what it would be
+    function leaseAmt(t) { var r = leaseRates(t); return r ? amounts(t, r).total : null; }
+    function leaseRows(uid, month) {
+      return sortT(S().list('load_tickets').filter(function (t) { return leaseTicket(t, uid) && (month === 'all' || String(t.ticket_date).slice(0, 7) === month); })).map(function (t) {
+        var r = leaseRates(t), a = r ? amounts(t, r) : null, ap = t.status === 'approved'; return { t: t, amt: a && ap ? a.total : null, pending: a && !ap ? a.total : null, fsc: a ? a.fsc : null };
+      });
+    }
+    function leaseSummary(month) {
+      var uid = leaseMe(); if (!uid) return null;
+      var rows = leaseRows(uid, month || month0());
+      return { n: rows.length, m3: rows.reduce(function (n, r) { return n + (+r.t.volume_m3 || 0); }, 0), amt: rows.reduce(function (n, r) { return n + (r.amt || 0); }, 0), noRate: rows.filter(function (r) { return r.amt == null; }).length };
+    }
+    function leaseCols() {
+      return [['Date', function (r) { return r.t.ticket_date; }], ['Ticket #', function (r) { return r.t.ticket_number || ''; }], ['Unit', function (r) { return unitLabel(r.t.unit_id); }],
+        ['Driver', function (r) { return driverLabel(r.t.driver_id, r.t.driver_name); }], ['Customer', function (r) { return r.t.customer || ''; }],
+        ['From', function (r) { return r.t.from_location || ''; }], ['To', function (r) { return r.t.to_location || ''; }], ['m3', function (r) { return r.t.volume_m3 == null ? null : +r.t.volume_m3; }],
+        ['Hours', function (r) { return r.t.hours == null ? null : +r.t.hours; }], ['Status', function (r) { return r.t.status === 'approved' ? 'Approved' : 'Submitted'; }],
+        ['Revenue', function (r) { return r.amt != null ? r.amt : (r.pending != null ? 'not approved' : 'no rate'); }]];
+    }
+    function pageLease(q) {
+      var uid = leaseMe(); if (!uid) return C.denied();
+      var month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0());
+      var rows = leaseRows(uid, month), units = opUnits(uid), tot = { n: rows.length, m3: 0, hours: 0, amt: 0 };
+      rows.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.amt += r.amt || 0; });
+      var mq = function (m) { return '#/lease/loads?month=' + m; };
+      C.layout('My fleet loads', '<div class="page-head"><div><div class="eyebrow">Lease admin · ' + esc(units.map(function (u) { return u.unit_number; }).join(', ') || 'no units yet') + '</div><h1>Loads &amp; revenue <span class="muted">' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</span></h1></div>' +
+        '<div class="actions"><button class="btn sec" data-act="lease-export" id="lease-export">' + icon('download') + ' Export to Excel</button><button class="btn sec" data-act="lease-csv" id="lease-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lease-print">' + icon('fileText') + ' Print</button></div></div>' +
+        '<div class="print-only lt-print-head"><b>' + esc(opName(uid)) + ' – lease operator · Loads &amp; revenue</b> · ' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</div>' +
+        '<div class="card lt-month no-print"><a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, -1)) + '" id="lease-prev">‹</a> <b>' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</b> <a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, 1)) + '" id="lease-next">›</a> <a class="btn sm sec" href="' + mq('all') + '">All months</a></div>' +
+        '<div class="stats lt-stats" id="lease-stats"><div class="stat s-units" id="lease-stat-tickets">' + icon('fileText', 'stat-ic') + '<b>' + tot.n + '</b>Tickets</div><div class="stat s-comp" id="lease-stat-m3">' + icon('flask', 'stat-ic') + '<b>' + n2(tot.m3) + '</b>m³ hauled</div>' +
+        '<div class="stat s-mine">' + icon('clock', 'stat-ic') + '<b>' + n2(tot.hours) + '</b>Hours</div><div class="stat s-loads" id="lease-stat-rev">' + icon('chart', 'stat-ic') + '<b>' + money(tot.amt) + '</b>Revenue (approved)</div></div>' +
+        '<div class="card table-wrap" id="lease-list"><table class="tbl"><thead><tr><th>Date</th><th>Ticket #</th><th>Unit</th><th>Driver</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="num">m³</th><th class="num">Hours</th><th>Status</th><th class="num">Revenue</th><th class="no-print"></th></tr></thead><tbody>' +
+        (rows.map(function (r) {
+          return '<tr data-lease-t="' + esc(r.t.ticket_number || '') + '"><td>' + esc(r.t.ticket_date) + '</td><td>' + esc(r.t.ticket_number || '—') + '</td><td>' + esc(unitLabel(r.t.unit_id) || '(no truck)') + '</td><td>' + esc(driverLabel(r.t.driver_id, r.t.driver_name)) + '</td><td class="hide-sm">' + esc(r.t.customer || '') + '</td><td class="hide-sm">' + esc((r.t.from_location || '') + ' → ' + (r.t.to_location || '')) + '</td>' +
+            '<td class="num">' + n2(+r.t.volume_m3 || 0) + '</td><td class="num">' + n2(+r.t.hours || 0) + '</td><td>' + statusPill(r.t) + '</td><td class="num">' + (r.amt != null ? money(r.amt) : r.pending != null ? '<span class="muted">' + money(r.pending) + ' · not approved</span>' : '<span class="muted">no rate</span>') + '</td>' +
+            '<td class="no-print"><a class="btn sm sec" href="#/lease/load/' + r.t.id + '" data-lease-open="' + r.t.id + '">' + (r.t.status === 'approved' ? 'View' : 'Rate / approve') + '</a></td></tr>';
+        }).join('') || '<tr><td colspan="11" class="muted">No loads on your units for this month.</td></tr>') +
+        '</tbody><tfoot><tr><th colspan="6">Total</th><th class="num">' + n2(tot.m3) + '</th><th class="num">' + n2(tot.hours) + '</th><th></th><th class="num" id="lease-total">' + money(tot.amt) + '</th><th class="no-print"></th></tr></tfoot></table></div>' +
+        '<p class="muted" id="lease-note">You set the rate on each load on your units and approve it; revenue counts once a load is approved. The office can see and undo every change. Loads on your units are not paid by Anarchy, so no driver % is worked out here. Anarchy\'s other units, company totals, rate cards and other drivers\' pay are not shown.</p>');
+    }
+    // one load on his unit: set the rate it is charged at, approve it, or take the approval back. The database only lets him do this on loads on his own units.
+    function pageLeaseTicket(id) {
+      var uid = leaseMe(); if (!uid) return C.denied();
+      var t = S().get('load_tickets', id);
+      if (!t || !leaseTicket(t, uid)) return C.layout('Load', '<div class="card" id="lease-blocked"><h1>Not part of your fleet</h1><p>That load is not on one of your units.</p><a class="btn" href="#/lease/loads">Loads &amp; revenue</a></div>');
+      var cur = S().get('load_ticket_rates', id), r = cur && !cur.deleted ? cur : { basis: 'both', fsc_type: 'none' }, ap = t.status === 'approved', amt = leaseAmt(t);
+      var dis = ap ? ' disabled' : '';
+      var nf = function (l, n, x) { return C.field(l, n, x == null ? '' : x, { type: 'number', step: '0.01', extra: 'min="0" max="100000" inputmode="decimal"' + dis }); };
+      C.layout('Load ' + (t.ticket_number || ''), '<div class="page-head"><div><div class="eyebrow"><a href="#/lease/loads?month=' + esc(String(t.ticket_date).slice(0, 7)) + '">Loads &amp; revenue</a></div><h1>Ticket ' + esc(t.ticket_number || '—') + ' ' + statusPill(t) + '</h1></div></div>' +
+        '<div class="card" id="lease-ticket"><div class="grid"><div><b>Date</b><br>' + esc(t.ticket_date) + '</div><div><b>Unit</b><br>' + esc(unitLabel(t.unit_id) || '(no truck)') + '</div><div><b>Driver</b><br>' + esc(driverLabel(t.driver_id, t.driver_name)) + '</div><div><b>Customer</b><br>' + esc(t.customer || '—') + '</div>' +
+        '<div><b>From → To</b><br>' + esc((t.from_location || '') + ' → ' + (t.to_location || '')) + '</div><div><b>m³ / hours / wait h / chain-ups</b><br>' + n2(+t.volume_m3 || 0) + ' / ' + n2(+t.hours || 0) + ' / ' + n2(+t.wait_hours || 0) + ' / ' + (+t.chain_ups || 0) + '</div></div></div>' +
+        '<form data-form="lease-rate" data-id="' + id + '" class="card" id="lease-rate-form"><h2>Rate for this load</h2>' +
+        (ap ? '<p class="muted">Approved' + (amt != null ? ': <b id="lease-ticket-amt">' + money(amt) + '</b>' : '') + '. To change the rate, mark the load not approved first. The office sees both steps.</p>' : '<p class="muted">Set what this load is charged at, then approve it. Revenue counts once a load is approved.' + (amt != null ? ' At this rate: <b id="lease-ticket-amt">' + money(amt) + '</b>.' : '') + '</p>') +
+        '<div class="grid">' + C.select('Billing', 'basis', BASIS, r.basis || 'both').replace('<select', '<select' + dis) + nf('$ per m³', 'rate_m3', r.rate_m3) + nf('$ per hour', 'rate_hour', r.rate_hour) + nf('$ per wait hour', 'rate_wait', r.rate_wait) + nf('$ per chain-up', 'chainup_charge', r.chainup_charge) +
+        C.select('Fuel surcharge', 'fsc_type', FSC_TYPES, r.fsc_type || 'none').replace('<select', '<select' + dis) + nf('Fuel surcharge value', 'fsc_value', r.fsc_value) + '</div>' +
+        '<input type="hidden" name="go" value="">' +
+        '<div class="actions">' + (ap ? '<button type="button" class="btn sec" data-act="lease-unapprove" data-id="' + id + '" id="lease-unapprove">Mark not approved</button>' :
+          '<button class="btn sec" id="lease-save-rate">Save rate</button><button type="button" class="btn" data-act="lease-save-approve" id="lease-save-approve">' + icon('check') + ' Save rate &amp; approve</button>') + '<a class="btn sec" href="#/lease/loads?month=' + esc(String(t.ticket_date).slice(0, 7)) + '">Back</a></div></form>');
+    }
+    C.forms['lease-rate'] = function (f, d) {
+      var uid = leaseMe(); if (!uid) return;
+      var t = S().get('load_tickets', f.dataset.id); if (!t || !leaseTicket(t, uid) || t.status === 'approved') return;
+      var row = { basis: ['m3', 'hourly'].indexOf(d.basis) >= 0 ? d.basis : 'both', rate_m3: C.num(d.rate_m3), rate_hour: C.num(d.rate_hour), rate_wait: C.num(d.rate_wait), chainup_charge: C.num(d.chainup_charge),
+        fsc_type: ['percent', 'hour', 'm3'].indexOf(d.fsc_type) >= 0 ? d.fsc_type : 'none', fsc_value: C.num(d.fsc_value) };
+      if ([row.rate_m3, row.rate_hour, row.rate_wait, row.chainup_charge, row.fsc_value].some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
+      var approve = d.go === 'approve';
+      if (approve && !hasMainRate(row)) return C.toast('Set the ' + (row.basis === 'hourly' ? '$ per hour' : row.basis === 'm3' ? '$ per m³' : '$ per m³ or $ per hour') + ' rate before approving.');
+      if (C.needOnline()) return;
+      var cur = S().get('load_ticket_rates', t.id), rej0 = (S().rejected() || []).length;
+      S().save('load_ticket_rates', Object.assign({}, cur || {}, row, { id: t.id, source: 'override', lane_id: null, lane_from: null, lane_to: null, other_charges: (cur && cur.other_charges) || [], deleted: false }))
+        .then(function () { return S().sync(); })   // the rate must reach the database before the approval does
+        .then(function () { return approve ? S().save('load_tickets', Object.assign({}, t, { status: 'approved', approved_by: uid, approved_at: new Date().toISOString() })).then(function () { return S().sync(); }) : null; })
+        .then(function () {
+          var rj = (S().rejected() || []); if (rj.length > rej0) { C.flash('err', 'Could not save: ' + (rj[rj.length - 1].message || 'rejected')); return C.go('#/lease/load/' + t.id); }
+          C.flash('ok', approve ? 'Rate saved and load approved.' : 'Rate saved.'); C.go(approve ? '#/lease/loads?month=' + String(t.ticket_date).slice(0, 7) : '#/lease/load/' + t.id);
+        }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
+    };
+    C.acts['lease-save-approve'] = function () { var f = document.getElementById('lease-rate-form'); if (!f) return; f.elements.go.value = 'approve'; if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true })); };
+    C.acts['lease-unapprove'] = function (el) {
+      var uid = leaseMe(), t = S().get('load_tickets', el.dataset.id); if (!uid || !t || !leaseTicket(t, uid) || C.needOnline()) return;
+      var rej0 = (S().rejected() || []).length;
+      S().save('load_tickets', Object.assign({}, t, { status: 'submitted', approved_by: null, approved_at: null })).then(function () { return S().sync(); }).then(function () {
+        var rj = (S().rejected() || []); if (rj.length > rej0) C.flash('err', 'Could not change it: ' + (rj[rj.length - 1].message || 'rejected')); else C.flash('ok', 'Load marked not approved.');
+        C.go('#/lease/load/' + t.id); C.render();
+      });
+    };
+    C.acts['lease-export'] = function () {
+      var uid = leaseMe(); if (!uid) return;
+      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month);
+      if (!rows.length) return C.toast('No loads to export.');
+      loadXLSX().then(function (X) {
+        var cols = leaseCols(), aoa = [cols.map(function (c) { return c[0]; })].concat(rows.map(function (r) { return cols.map(function (c) { return c[1](r); }); }));
+        aoa.push(['Total', '', '', '', '', '', '', rows.reduce(function (n, r) { return n + (+r.t.volume_m3 || 0); }, 0), rows.reduce(function (n, r) { return n + (+r.t.hours || 0); }, 0), '', r2(rows.reduce(function (n, r) { return n + (r.amt || 0); }, 0))]);
+        var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(aoa), 'Loads');
+        C.download(('lease-loads-' + opName(uid) + '-' + month).replace(/[^\w.-]+/g, '-') + '.xlsx', writeWorkbook(X, wb), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        C.toast('Exported ' + rows.length + ' load' + (rows.length === 1 ? '' : 's') + ' to Excel.');
+      }).catch(function (e) { C.toast(e.message || String(e)); });
+    };
+    C.acts['lease-csv'] = function () {
+      var uid = leaseMe(); if (!uid) return;
+      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month);
+      if (!rows.length) return C.toast('No loads to export.');
+      C.download(('lease-loads-' + opName(uid) + '-' + month).replace(/[^\w.-]+/g, '-') + '.csv', C.csv(rows, leaseCols()), 'text/csv;charset=utf-8');
+      C.toast('Exported ' + rows.length + ' load' + (rows.length === 1 ? '' : 's') + ' to CSV.');
     };
     C.acts['lt-nordic-report'] = function () {
       if (!admin()) return;
@@ -2294,12 +2457,16 @@
     // invoices on a unit reported separately (fleet_43) are kept out of the month's figures and listed on their own
     function sepInvoice(r) { return !!(r && r.unit_id && admin() && sepUnits().some(function (u) { return u.id === r.unit_id; })); }
     function invoiceRows(ym) {
-      return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && !sepInvoice(r); })
+      var rv = curRv();
+      return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && (rv === 'all' ? true : rv ? !!(r.unit_id && ownerOp(S().get('units', r.unit_id)) === rv) : !sepInvoice(r)); })
         .sort(function (a, b) { return (+a.invoice_no || 0) - (+b.invoice_no || 0); });
     }
-    function sepInvoiceRows(ym) { return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && sepInvoice(r); }); }
+    function sepInvoiceRows(ym) { if (curRv()) return []; return (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && r.work_month === ym && sepInvoice(r); }); }
     function sepImport(r) { var t = admin() && sepUnits().length ? S().get('load_tickets', r.id) : null; return !!(t && sepUnitOf(t)); }
-    function importRows(ym) { return (S().list('load_ticket_import') || []).filter(function (r) { return !r.deleted && r.work_month === ym && !sepImport(r); }); }
+    function importRows(ym) {
+      var rv = curRv();
+      return (S().list('load_ticket_import') || []).filter(function (r) { if (r.deleted || r.work_month !== ym) return false; if (!rv) return !sepImport(r); var t = S().get('load_tickets', r.id); return !!t && inRv(t, rv); });
+    }
     function invoiceRange(rows) {
       var nos = rows.map(function (r) { return +r.invoice_no; }).filter(function (n) { return n > 0; }).sort(function (a, b) { return a - b; });
       if (!nos.length) return '';
@@ -2383,10 +2550,12 @@
       if ((m = p.match(/^\/load-lane\/(new|[0-9a-fA-F-]{36})$/))) { pageLaneForm(q, m[1]); return true; }
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
       if (p === '/my-pay') { pagePay(q, me().id); return true; }
+      if (p === '/lease/loads') { pageLease(q); return true; }
+      if ((m = p.match(/^\/lease\/load\/([0-9a-fA-F-]{36})$/))) { pageLeaseTicket(m[1]); return true; }
       if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(); else C.go('#/my-pay'); return true; }
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { leaseSummary: leaseSummary, leaseOps: leaseOps, payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

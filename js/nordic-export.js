@@ -907,7 +907,7 @@
   function runReportExport(ctx) {
     ctx = ctx || {};
     var month = ctx.month && ctx.month !== 'all' ? ctx.month : '2026-10';
-    var input = ticketsToInput(ctx.tickets || [], {
+    var input = ticketsToInput(ctx.reportTickets || ctx.tickets || [], { // reportTickets: the admin's Report view (Company / a lease operator / Combined)
       month: month,
       brokerage_pct: ctx.brokerage_pct,
       invoice_start: 1,
