@@ -109,7 +109,7 @@ code{background:#eef0f3;padding:.05rem .3rem;border-radius:4px;font-size:.9em}
 .print-sig{margin:.5rem 0}.print-foot{font-size:.8rem;margin-top:1rem}
 @media (max-width:600px){.big-actions{grid-template-columns:1fr}}
 @media print{
-  .no-print,.topbar,nav,#nav,footer,.syncbar,.toast,#watermark{display:none!important}
+  .no-print,.topbar,nav,#nav,#nav-scrim,footer,.syncbar,.toast,#watermark{display:none!important}
   body{background:#fff}.print-page{padding:0;max-width:none}
   .print-items tr{page-break-inside:avoid}
   @page{margin:12mm}
@@ -293,6 +293,7 @@ nav#nav .ic{width:18px;height:18px;opacity:.8}
   body.has-nav main{padding:0 1.6rem;margin-top:1.25rem;max-width:1200px}
   .tabbar{display:none!important}
 }
+#nav-scrim{display:none}
 /* phones / tablets: slide-in drawer + bottom tab bar */
 @media (max-width:999px){
   .menu{display:inline-flex}
@@ -311,10 +312,14 @@ nav#nav .ic{width:18px;height:18px;opacity:.8}
   .tab-n{position:absolute;top:6px;left:calc(50% + 6px);background:var(--primary);color:#fff;font-style:normal;font-size:.65rem;border-radius:999px;padding:0 .35rem;line-height:1.35}
   main{margin-top:.9rem}
   .toast{bottom:76px}
+  #nav-scrim{display:none;position:fixed;left:0;right:0;bottom:0;top:var(--top);z-index:25;background:rgba(15,23,42,.4);border:0;padding:0;margin:0;cursor:pointer}
+  body.nav-open #nav-scrim{display:block}
+  body.nav-open .topbar{z-index:30}
+  body.nav-open .tabbar{z-index:24}
 }
 @media (max-width:600px){h1{font-size:1.3rem}.stats{grid-template-columns:1fr 1fr;gap:.6rem}.stat{min-height:92px;padding:.8rem .85rem}.stat b{font-size:1.6rem}.stat-ic{width:30px;height:30px;padding:6px}
   .card{padding:.85rem .9rem}main{padding:0 .75rem}}
-@media print{.tabbar{display:none!important}body.has-nav{padding-bottom:0}}
+@media print{.tabbar,#nav-scrim{display:none!important}body.has-nav{padding-bottom:0}}
 /* ---- binder ---- */
 .mini-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin:.25rem 0 .75rem}
 .ms{background:#fff;border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;font-size:.78rem;font-weight:600;color:#4b5563;box-shadow:var(--shadow)}
@@ -693,3 +698,147 @@ footer a#footer-bug{color:inherit;text-decoration:underline}
 .lease-diff{font-size:.88rem;line-height:1.35}.lease-diff s{color:#9e9e9e}.lease-reverted td{opacity:.6}
 .lease-pill{margin-left:.3rem}
 @media print{.print-only{display:block;margin:0 0 .5rem}#lt-filter,#lt-views,#lt-rv,.page-head .actions,.lt-month.no-print{display:none!important}.lt-month-block{break-inside:avoid}}
+
+/* =====================================================================
+   Look refinement (style sample): look only, no markup or behaviour change.
+   One token set, neutral tiles with colour only for status (red / amber / green),
+   consistent icon chips, readable text colours (>= 4.5:1), 44px phone tap targets.
+   Everything above stays as the base; this block only refines it.
+   ===================================================================== */
+:root{
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;        /* spacing scale */
+  --muted:#566070;                                                       /* 6.3:1 on white, 5.6:1 on --bg (was #6b7280 = 4.39:1 on --bg) */
+  --text-2:#374151;--ink:#111827;
+  --r-card:12px;--r-ctl:8px;                                             /* radius: cards/tiles 12, controls 8, pills 999 */
+  --shadow:0 1px 2px rgba(16,24,40,.05);--shadow-h:0 2px 6px rgba(16,24,40,.12);
+  --red-ink:#b91c1c;--red-bg:#fff5f5;--red-chip:#fee2e2;--red-line:#fecaca;
+  --amber-ink:#92400e;--amber-bg:#fffbeb;--amber-chip:#fef3c7;--amber-line:#fde68a;
+  --green-ink:#166534;--green-chip:#dcfce7;
+}
+body{font-size:14.5px;line-height:1.5}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.topbar :focus-visible,.tabbar :focus-visible{outline-color:#fff}
+
+/* ---- text colours that were under 4.5:1 ---- */
+footer,.hint,.lt-lanes-n,nav#nav .view-as-lbl{color:var(--muted)}
+nav#nav .view-as-lbl,nav#nav .nav-h{opacity:1;color:#4b5563}
+th{color:var(--muted)}
+body.has-nav nav#nav .nav-h,nav#nav .nav-h{color:var(--muted)}
+.tab{color:var(--muted)}
+.ms-grey b{color:#64748b}
+.ic-chev{color:#6b7280}
+.lease-diff s{color:#6b7280}
+
+/* ---- headings ---- */
+h1{font-size:1.4rem;line-height:1.25;font-weight:700}
+h1 .ic{width:24px;height:24px}
+h2.dash-h{margin:var(--s5) 0 var(--s3);font-size:.75rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+h2.dash-h .h-action{text-transform:none;letter-spacing:0;font-size:.82rem}
+.page-lead{color:var(--muted)}
+.card,.list-card,.ms{border-radius:var(--r-card)}
+footer{padding:var(--s5) var(--s4)}
+
+/* ---- tiles (home dashboard and every other stat tile) ---- */
+.stat,.todo-tile{
+  --acc:transparent;--val:var(--ink);--bg:#fff;--bd:var(--line);--chip:#f1f5f9;--chip-ink:#566070;
+  background:var(--bg)!important;color:var(--text-2)!important;border:1px solid var(--bd);border-radius:var(--r-card);box-shadow:var(--shadow);
+  padding:var(--s3) var(--s4) var(--s3) var(--s4);min-height:92px;gap:0;
+  justify-content:flex-start;font-size:.8125rem;line-height:1.25;font-weight:600;transform:none!important;
+}
+.stat::before,.todo-tile::before{width:4px;background:var(--acc)}
+.stat:hover,.todo-tile:hover{box-shadow:var(--shadow-h)}
+.stat b,.todo-tile b,.dash-grid .stat b{display:block;font-size:1.75rem;line-height:2rem;font-weight:700;letter-spacing:-.01em;color:var(--val);font-variant-numeric:tabular-nums;margin:0 0 var(--s1);padding-right:36px}
+.stat b.lbl,.dash-grid .stat b.lbl{font-size:1.25rem;line-height:2rem;letter-spacing:0}
+.todo-tile span{font-size:.8125rem;font-weight:600;color:var(--text-2)}
+.stat-ic,.tile-ic{top:var(--s3);right:var(--s3);width:28px;height:28px;padding:5px;border-radius:var(--r-ctl);background:var(--chip);color:var(--chip-ink);stroke-width:1.75}
+.tile-sub,.dash-grid .tile-sub{font-size:.75rem;line-height:1rem;font-weight:500;color:var(--muted);margin-top:var(--s1)}
+/* default (category) tiles are neutral: colour only ever means status */
+/* all clear = neutral tile, small green icon chip, no accent bar */
+.stat.s-ok,.stat.s-comp,.todo-tile.t-done{--chip:var(--green-chip);--chip-ink:var(--green-ink)}
+.todo-tile.t-done{--acc:transparent}
+.todo-tile.t-done b{color:var(--ink)}
+/* needs attention: red */
+.stat.s-expired,.stat.s-inc,.stat.s-dnd,.stat.s-defects,.todo-tile.t-due{--acc:#dc2626;--val:var(--red-ink);--bg:var(--red-bg);--bd:var(--red-line);--chip:var(--red-chip);--chip-ink:var(--red-ink)}
+.todo-tile.t-due b{color:var(--red-ink)}
+/* due soon / to do: amber */
+.stat.s-window1,.stat.s-window2,.stat.s-ca,.stat.s-people,.todo-tile.t-info{--acc:#d97706;--val:var(--amber-ink);--bg:var(--amber-bg);--bd:var(--amber-line);--chip:var(--amber-chip);--chip-ink:var(--amber-ink)}
+.todo-tile.t-info b{color:var(--amber-ink)}
+/* a tile that needs attention but was neutral before keeps its normal colours */
+.stat.s-units,.stat.s-loads,.stat.s-equip,.stat.s-inspect,.stat.s-flha,.stat.s-binder,.stat.s-mine,.stat.s-missing,.stat.s-action{--acc:transparent}
+
+/* tile grid: 2 columns on phones, 4 on tablets, 6 on wide screens; no lone tile on a row of its own */
+main .dash-grid{--cols:2;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:var(--s3);margin-bottom:var(--s5)}
+main .dash-grid .stat,main .dash-grid .todo-tile{min-height:92px}
+@media (max-width:599px){
+  main .dash-grid>:last-child:nth-child(odd){grid-column:1 / -1}
+  main .dash-grid .stat,main .dash-grid .todo-tile{min-height:88px;padding:var(--s3)}
+  .stat b,.todo-tile b,.dash-grid .stat b{font-size:1.5rem}
+  .stat b.lbl,.dash-grid .stat b.lbl{font-size:1.125rem}
+}
+@media (min-width:600px){
+  main .dash-grid{--cols:4}
+  main .dash-grid:has(>:nth-child(5):last-child),main .dash-grid:has(>:nth-child(9):last-child){--cols:3}
+}
+@media (min-width:1200px){
+  main .dash-grid{--cols:6}
+  main .dash-grid:has(>:nth-child(7):last-child),main .dash-grid:has(>:nth-child(8):last-child){--cols:4}
+  main .dash-grid:has(>:nth-child(10):last-child),main .dash-grid:has(>:nth-child(5):last-child){--cols:5}
+  main .dash-grid:has(>:nth-child(9):last-child){--cols:3}
+}
+@media (min-width:1000px) and (max-width:1199px){
+  main .dash-grid{--cols:4}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ---- buttons, fields, lists ---- */
+button,.btn{border-radius:var(--r-ctl);min-height:40px}
+.btn.sm,button.sm{min-height:32px}
+button:hover,.btn:hover{filter:none}
+button:not(.sec):not(.linkbtn):not(.menu):not(.back):not(.tab):hover,.btn:not(.sec):hover{filter:brightness(.93)}
+.btn.sec,button.sec{border-color:#cfd5de}
+input,select,textarea{border-radius:var(--r-ctl);border-color:#cfd5de;min-height:40px}
+textarea{min-height:88px}
+input[type=checkbox],input[type=radio]{min-height:0}
+label{font-size:.8125rem;color:var(--text-2)}
+.card{padding:var(--s4) var(--s4)}
+.card-h{margin-bottom:var(--s2)}
+th{font-size:.6875rem;letter-spacing:.07em;text-transform:uppercase}
+td,th{padding:.6rem .7rem}
+.badge,.pill{font-size:.75rem;padding:.12rem .6rem}
+.eyebrow{color:var(--muted)}
+.tag{font-size:.6875rem}
+.syncbar{color:var(--muted)}
+
+/* ---- pre-trip form: checked "minor" had white on orange (2.6:1) ---- */
+.seg label{min-height:48px;display:flex;align-items:center;justify-content:center;border-radius:var(--r-ctl);border-width:1.5px}
+.seg .seg-minor:has(input:checked){background:#b45309;border-color:#b45309}
+.pt-item{border-radius:var(--r-card)}
+
+/* ---- phones: 44px tap targets, 16px fields (no iOS zoom), roomier rows ---- */
+@media (max-width:759px),(pointer:coarse){
+  button,.btn,.btn.sm,button.sm,input:not([type=checkbox]):not([type=radio]),select{min-height:44px}
+  .syncbar{padding:.1rem 1.1rem}
+  .btn.sm,button.sm{padding:.4rem .8rem}
+  input,select,textarea{font-size:16px}
+  nav#nav a,nav#nav .linkbtn{min-height:44px}
+  .chip{display:inline-flex;align-items:center;min-height:36px}
+  .thumb-x{width:28px;height:28px;line-height:28px}
+  .menu,.back{width:44px;height:44px}
+  a.brand{min-height:44px}
+  td a:not(.btn){display:inline-flex;align-items:center;min-width:44px;padding:14px 0;margin:-14px 0}   /* bigger tap area, row height unchanged */
+  li>a:not(.btn),.card-h a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+  .card-h a{justify-content:flex-end}
+  footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--s1)}
+  summary{display:flex;align-items:center;min-height:44px}
+  .confirm,.opt{min-height:44px;align-items:center}
+  #lt-prev,#lt-next{min-width:44px}
+}
+/* Binders list: keep the Binder button fully visible on narrow phones */
+@media (max-width:600px){
+  #binders-table th,#binders-table td{padding:.55rem .4rem}
+  #binders-table td:first-child{min-width:5.2rem}
+  #binders-table td:first-child a{white-space:nowrap}
+  #binders-table td:last-child{padding-right:.5rem;white-space:nowrap;width:1%}
+  #binders-table td:last-child .btn{padding:.4rem .6rem;min-height:44px}
+  #binders-table th{font-size:.625rem;letter-spacing:.04em}
+}

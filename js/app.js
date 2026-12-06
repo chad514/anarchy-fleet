@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v61'; // keep in step with sw.js cache VERSION fleet-sync-v61
+  var APP_VERSION = 'v62'; // keep in step with sw.js cache VERSION fleet-sync-v62
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -116,7 +116,7 @@
   function flash(type, msg) { flashMsg = { type: type, msg: msg }; if (type === 'ok') clearDraft(location.hash); }
 
   // ---- back button + scroll memory (so opening a record does not lose your place in the list) ----
-  var scrollMem = {}, scrollTimer = 0, ignoreHash = false, navReady = false;
+  var scrollMem = {}, scrollTimer = 0, ignoreHash = false, navReady = false, lastNav = null;
   try { scrollMem = JSON.parse(sessionStorage.getItem('fleet-scroll-mem') || '{}') || {}; } catch (e) { scrollMem = {}; }
   function normHash(h) {
     h = String(h == null ? (location.hash || '#/') : h);
@@ -205,15 +205,70 @@
     window.scrollTo(0, Math.max(0, y));
   }
   function afterPaint(fn) { requestAnimationFrame(function () { requestAnimationFrame(fn); }); }
+  function isBareHome(h) {
+    var p = hashPath(h);
+    if (p !== '/' && p !== '/dashboard' && p !== '/portal') return false;
+    var q = hashQuery(h);
+    return !q.level && !q.cat && !q.upcoming;
+  }
+  function isMainPage(h) {
+    h = normHash(h);
+    if (isBareHome(h)) return true;
+    if (hashPath(h) === '/' || hashPath(h) === '/dashboard' || hashPath(h) === '/portal') return false;
+    if (isTopScreen(h)) return true;
+    var p = parentHash(h);
+    return !p || p === h || isBareHome(p);
+  }
+  function sectionRoot(h) {
+    h = normHash(h);
+    var guard = 0;
+    while (h && guard++ < 8) {
+      if (isMainPage(h)) return h;
+      var p = parentHash(h);
+      if (!p || p === h) return h;
+      h = p;
+    }
+    return h;
+  }
+  function sectionKey(h) { return hashPath(sectionRoot(h)); }
+  function isHomeSection(k) { return k === '/' || k === '/dashboard' || k === '/portal'; }
+  function rememberNav() {
+    lastNav = { depth: (history.state && history.state.depth) || 0, hash: normHash(location.hash), href: location.href };
+  }
+  function setMenuVisual(on) {
+    var n = document.getElementById('nav'), s = document.getElementById('nav-scrim');
+    if (n) n.classList.toggle('open', !!on);
+    if (s) { if (on) s.removeAttribute('hidden'); else s.setAttribute('hidden', ''); }
+    document.body.classList.toggle('nav-open', !!on);
+  }
+  function closeMenu() { setMenuVisual(false); }
+  function openMenu() { setMenuVisual(true); }
+  function toggleMenu() { if (menuOpen()) closeMenu(); else openMenu(); }
+
   function bootHistory() {
     if (navReady) return;
     navReady = true;
-    var hash = normHash(location.hash), chain = [], h = hash, guard = 0;
-    while (h && guard++ < 8) { chain.unshift(h); if (isTopScreen(h)) break; var p = parentHash(h); if (!p || p === h) break; h = p; }
-    history.replaceState({ fleet: 1, depth: 0, hash: chain[0] }, '', urlFor(chain[0]));
-    for (var i = 1; i < chain.length; i++) history.pushState({ fleet: 1, depth: i, hash: chain[i] }, '', urlFor(chain[i]));
+    var hash = normHash(location.hash);
+    if (isBareHome(hash)) {
+      history.replaceState({ fleet: 1, depth: 0, hash: hash }, '', urlFor(hash));
+      rememberNav();
+      return;
+    }
+    var root = sectionRoot(hash);
+    if (isMainPage(hash) || isBareHome(root)) {
+      var base = isBareHome(root) ? root : '#/';
+      history.replaceState({ fleet: 1, depth: 0, hash: base }, '', urlFor(base));
+      history.pushState({ fleet: 1, depth: 1, hash: hash }, '', urlFor(hash));
+      rememberNav();
+      return;
+    }
+    history.replaceState({ fleet: 1, depth: 0, hash: '#/' }, '', urlFor('#/'));
+    history.pushState({ fleet: 1, depth: 1, hash: root }, '', urlFor(root));
+    history.pushState({ fleet: 1, depth: 2, hash: hash }, '', urlFor(hash));
+    rememberNav();
   }
   function goBack() {
+    if (menuOpen()) { closeMenu(); return; }
     saveScroll(location.hash);
     var st = history.state, can = st && st.fleet && (st.depth > 0 || (typeof history.length === 'number' && history.length > 1));
     if (can && !isTopScreen()) { history.back(); return; }
@@ -222,13 +277,29 @@
   function go(h, replace) {
     h = normHash(h);
     saveScroll(location.hash);
+    if (menuOpen()) closeMenu();
     if (normHash(location.hash) === h) { render(); return; }
+    var cur = normHash(location.hash);
+    var curMain = isMainPage(cur), destMain = isMainPage(h);
+    var curKey = sectionKey(cur), destKey = sectionKey(h);
     var depth = (history.state && history.state.depth) || 0;
+    // Returning from an item to its own list: pop the item instead of pushing another list entry
+    if (!replace && !curMain && destMain && curKey === destKey && !isHomeSection(curKey) && depth >= 2 && hashPath(h) === hashPath(sectionRoot(cur))) {
+      history.back();
+      return;
+    }
+    if (!replace) {
+      // Switching between items / details under the same list tab: keep one detail entry so Back returns to that tab
+      if (!curMain && !destMain && curKey === destKey && !isHomeSection(destKey)) replace = true;
+      // Switching from one main tab to another (not Home): Back from the new tab goes to Home
+      if (curMain && destMain && !isBareHome(cur) && !isBareHome(h) && curKey !== destKey) replace = true;
+    }
     ignoreHash = true;
     try {
       if (replace) history.replaceState({ fleet: 1, depth: depth, hash: h }, '', urlFor(h));
       else history.pushState({ fleet: 1, depth: depth + 1, hash: h }, '', urlFor(h));
     } catch (e) { location.hash = h; ignoreHash = false; return; }
+    rememberNav();
     render();
     setTimeout(function () { ignoreHash = false; }, 0);
   }
@@ -353,10 +424,12 @@
     flashMsg = null; dirty = false;
     var nav = user && !bare ? navHtml() : '';
     document.body.classList.toggle('has-nav', !!nav);
+    document.body.classList.remove('nav-open');
     var i = syncInfo();
     app.innerHTML = (bare ? '' : '<header class="topbar">' + (user && !isTopScreen() ? '<button type="button" class="back" data-act="back" id="app-back" aria-label="Back" title="Back">' + icon('chevronLeft') + '</button>' : '') +(user ? '<button class="menu" data-act="menu" aria-label="Menu">' + icon('menu') + '</button>' : '') +
       '<a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
       (user ? '<div class="top-right">' + viewAsHtml() + '<span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
+      (nav ? '<button type="button" id="nav-scrim" hidden aria-label="Close menu" data-act="menu-close"></button>' : '') +
       (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
       '<main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
       (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ') · <a href="#/bug/new" id="footer-bug">Report a bug</a>' : '') + '</footer>') +
@@ -1755,7 +1828,7 @@
   }
   function restoreView(v) {
     v.open.forEach(function (k) { var d = byKey(k); if (d && d.tagName === 'DETAILS') d.open = true; });
-    if (v.menu) { var n = document.getElementById('nav'); if (n) n.classList.add('open'); }
+    if (v.menu) setMenuVisual(true);
     v.inner.forEach(function (x) { var el = byKey(x[0]); if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } });
     window.scrollTo(v.x, v.y);
     if (v.focus) {
@@ -2076,7 +2149,8 @@
   };
   acts['full-sync'] = function () { if (needOnline()) return; S.sync({ full: true }).then(function () { flash('ok', 'Everything downloaded again.'); render(); }); };
   acts['clear-rejected'] = function () { S.clearRejected().then(render); };
-  acts.menu = function () { document.getElementById('nav').classList.toggle('open'); };
+  acts.menu = function () { toggleMenu(); };
+  acts['menu-close'] = function () { closeMenu(); };
   acts.back = function () { goBack(); };
   // floating timer (js/timer.js): on/off from the menu and from the ticket form; remembered on this device
   function timerLabel() { return 'Timer: ' + (window.FleetTimer && FleetTimer.isOn() ? 'on' : 'off'); }
@@ -2089,10 +2163,10 @@
   acts['view-as'] = function (el) {
     if (!isAdmin()) return;
     setViewAs(el.dataset.view);
-    var n = document.getElementById('nav'); if (n) n.classList.remove('open');
+    closeMenu();
     render();
   };
-  acts['timer-toggle'] = function () { if (!window.FleetTimer) return; FleetTimer.toggle(); timerLabels(); var n = document.getElementById('nav'); if (n) n.classList.remove('open'); };
+  acts['timer-toggle'] = function () { if (!window.FleetTimer) return; FleetTimer.toggle(); timerLabels(); closeMenu(); };
   acts['scroll-log'] = function () { document.getElementById('log').scrollIntoView({ behavior: 'smooth' }); };
   acts.approve = function (el) {
     if (needOnline()) return;
@@ -2456,13 +2530,35 @@
       var exp = t.form.elements.cvip_expiry; if (exp && (!exp.value || exp.dataset.suggested === exp.value)) { exp.value = addYear(t.value); exp.dataset.suggested = exp.value; }
     }
   });
+  window.addEventListener('popstate', function () {
+    if (menuOpen()) {
+      closeMenu();
+      if (lastNav) {
+        try { history.pushState({ fleet: 1, depth: lastNav.depth, hash: lastNav.hash }, '', lastNav.href || urlFor(lastNav.hash)); } catch (e) { }
+      }
+      ignoreHash = true;
+      setTimeout(function () { ignoreHash = false; }, 0);
+      return;
+    }
+    rememberNav();
+  });
   window.addEventListener('hashchange', function () {
     if (ignoreHash) { ignoreHash = false; return; }
     if (!history.state || !history.state.fleet) {
       try { history.replaceState({ fleet: 1, depth: ((history.state && history.state.depth) || 0) + 1, hash: location.hash }, '', location.href); } catch (e) { }
     }
+    rememberNav();
     render();
   });
+  document.addEventListener('click', function (e) {
+    if (!menuOpen()) return;
+    if (e.button !== 0) return;
+    var t = e.target;
+    if (t.closest && (t.closest('#nav') || t.closest('button.menu[data-act=menu]'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu();
+  }, true);
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var a = e.target.closest && e.target.closest('a[href]');
