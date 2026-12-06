@@ -42,7 +42,7 @@
       why: 'Carry the trailer\'s registration (keep it in the truck binder when the trailer has no document box).', src: ['https://commercial-driver-training.511.alberta.ca/module/module/4'] },
     { key: 'cvip', sec: 'trailer', title: 'Trailer CVIP certificate (decal on the trailer)', tags: ['AB', 'CVSA', 'US'], req: 'always', auto: 'cvip_expiry', expires: true,
       why: 'Trailers need their own annual CVIP certificate and decal; accepted in the US as the annual inspection.', src: ['https://www.alberta.ca/vehicle-inspection-program-commercial-vehicles', 'https://www.fmcsa.dot.gov/safety/do-canadian-provincial-inspections-meet-fmcsa-standards'] },
-    { key: 'insurance', sec: 'trailer', title: 'Trailer insurance / policy schedule', tags: ['AB'], req: 'rec', auto: 'insurance_expiry', expires: true,
+    { key: 'insurance', sec: 'trailer', title: 'Trailer insurance / policy schedule', tags: ['AB'], req: 'always', auto: 'insurance_expiry', expires: true,
       why: 'Liability usually rides on the power unit\'s policy; keep the schedule listing the trailer.', src: ['https://www.canlii.org/en/ab/laws/regu/alta-reg-314-2002/latest/alta-reg-314-2002.html'] },
     // ---- tank trailer: periodic test & inspection (marked on the tank as e.g. "03/26 V K 1234") ----
     { key: 'tank_v', sec: 'tank', code: 'V', title: 'V — External visual inspection', tags: ['AB', 'EP', 'CVSA', 'US'], req: 'if', cond: 'tank_trailer', tank: true,
