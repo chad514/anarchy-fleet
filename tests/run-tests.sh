@@ -21,6 +21,7 @@ node "$HERE/safety-ocr.js"
 node "$HERE/waybill-ocr.js"
 node "$HERE/load-export.js"
 node "$HERE/nordic-export.js"
+node "$HERE/nordic-xlsx-valid.js"
 node "$HERE/fake-supabase.js" > "$TOOLS/fake.log" 2>&1 & FAKE=$!
 for i in $(seq 1 50); do grep -q READY "$TOOLS/fake.log" && break; sleep 0.2; done
 node "$HERE/e2e-test.js"

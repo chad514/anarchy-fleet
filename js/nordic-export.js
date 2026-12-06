@@ -39,6 +39,13 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
     return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
   }
+  // Excel stores a date as whole days counted in UTC; a local-midnight Date lands on the wrong day (or carries a .25 time) away from UTC
+  function excelDate(s) {
+    var d = parseISODate(s);
+    return d ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) : null;
+  }
+  // a REAL formula cell (a string starting with "=" is only text); result = the value to show until Excel recalculates
+  function fx(f, result) { return { formula: String(f).replace(/^=/, ''), result: result }; }
   function r2(n) { return Math.round((+n || 0) * 100) / 100; }
   function firstName(label) {
     var s = String(label || '').trim();
@@ -198,11 +205,20 @@
     var k = Object.keys(t)[0];
     return k ? t[k] : null;
   }
-  function setTableRef(ws, ref) {
-    var tb = tableOf(ws);
-    if (!tb || !tb.table) return;
+  // The template's table was damaged when it was first round-tripped (it said "no header row" and listed 6 columns for an 8-column range),
+  // which makes Excel offer to repair the file. Every sheet gets a fresh, valid table: header row 10 (hidden), 8 columns, to the last line row.
+  var TABLE_HEAD = ['DATE', 'Customer Name', 'Ticket #', 'No. of Units \n(Cube/Hrs)', 'Rate', 'Chain Up', 'AMOUNT', 'Column1'];
+  function rebuildTable(ws, last, style) {
+    Object.keys(ws.tables || {}).forEach(function (k) { ws.removeTable(k); });
+    var ref = 'A10:H' + last;
+    var tb = ws.addTable({
+      name: 'Invoice_' + ws.id, ref: 'A10', headerRow: true, totalsRow: false, rows: [],
+      style: { theme: null, showFirstColumn: false, showLastColumn: false, showRowStripes: !!(style && style.showRowStripes), showColumnStripes: false },
+      columns: TABLE_HEAD.map(function (h) { return { name: h.replace(/\n/g, '_x000a_'), filterButton: false }; }) // a line break in a table column name is written _x000a_
+    });
     tb.table.tableRef = ref;
-    if (tb.table.autoFilterRef) tb.table.autoFilterRef = ref;
+    tb.table.autoFilterRef = ref;
+    TABLE_HEAD.forEach(function (h, i) { ws.getCell(10, i + 1).value = h; }); // the header cells must read exactly like the column names
   }
 
   function copySheet(wb, src, name) {
@@ -232,21 +248,6 @@
       d.commit && d.commit();
     });
     mergesOf(src).forEach(function (m) { try { dest.mergeCells(m); } catch (e) {} });
-    var tb = tableOf(src);
-    if (tb && tb.table) {
-      var safe = String(name || 'U').replace(/[^A-Za-z0-9]/g, '_');
-      try {
-        dest.addTable({
-          name: 'Tbl_' + safe + '_' + Math.floor(Math.random() * 1e6),
-          ref: tb.table.tableRef,
-          headerRow: !!tb.table.headerRow,
-          totalsRow: !!tb.table.totalsRow,
-          style: tb.table.style,
-          columns: (tb.table.columns || []).map(function (c) { return { name: c.name, filterButton: false }; }),
-          rows: []
-        });
-      } catch (e) {}
-    }
     dest.pageSetup.printArea = src.pageSetup && src.pageSetup.printArea;
     dest.pageSetup.printTitlesRow = src.pageSetup && src.pageSetup.printTitlesRow;
     return dest;
@@ -262,12 +263,22 @@
     }
   }
 
+  // Column formats of the Nordic line table (as in their own file): the template's data row is "$" currency in every column, which made
+  // dates, ticket numbers and units show as dollars.
+  var COL_FMT = ['mm-dd-yy', 'General', 'General', 'General', 'General'];
+  // ExcelJS cells in a row can share one style object, so a number format is set on a fresh copy (never in place)
+  function setFmt(cell, fmt) { cell.style = Object.assign({}, cell.style, { numFmt: fmt }); }
   function putRow(ws, r, row, stBlank, stData) {
     applyRowStyle(ws, r, (r === FIRST) ? stBlank : stData);
-    ws.getCell(r, 6).value = CHAIN_F.replace(/\{r\}/g, String(r));
-    ws.getCell(r, 7).value = AMT_F.replace(/\{r\}/g, String(r));
+    for (var c = 0; c < COL_FMT.length; c++) setFmt(ws.getCell(r, c + 1), COL_FMT[c]);
+    var g = stData[6] || {};
+    ws.getCell(r, 6).style = Object.assign({}, ws.getCell(r, 6).style, { numFmt: g.numFmt, font: copyObj(g.font), alignment: copyObj(g.alignment) }); // Chain Up shows like Amount (accounting $)
+    var units = row && row.units != null ? +row.units : 0, rate = row && row.rate != null ? +row.rate : 0;
+    var chain = row && /chain/i.test(String(row.customer || '')) ? units * rate : 0, amt = units * rate - chain;
+    ws.getCell(r, 6).value = fx(CHAIN_F.replace(/\{r\}/g, String(r)), chain);
+    ws.getCell(r, 7).value = fx(AMT_F.replace(/\{r\}/g, String(r)), amt);
     if (row) {
-      var d = parseISODate(row.date);
+      var d = excelDate(row.date);
       if (d) { ws.getCell(r, 1).value = d; }
       ws.getCell(r, 2).value = row.customer;
       ws.getCell(r, 3).value = row.ticket == null || row.ticket === '' ? null : row.ticket;
@@ -276,25 +287,28 @@
       ws.getCell(r, 8).value = row.driver == null ? null : row.driver;
       applyStyle(ws.getCell(r, 8), stData[7]);
     }
+    return { chain: chain, amt: amt };
   }
 
   function fillSheet(ws, sheet, data, styles) {
     clearBody(ws);
+    var sumG = 0, sumF = 0, got;
     putRow(ws, FIRST, null, styles.blank, styles.data);
     ws.getRow(FIRST).hidden = true;
     var r = FIRST + 1, rows = sheet.rows || [];
-    for (var i = 0; i < rows.length; i++) { putRow(ws, r, rows[i], styles.blank, styles.data); r++; }
+    for (var i = 0; i < rows.length; i++) { got = putRow(ws, r, rows[i], styles.blank, styles.data); sumG += got.amt; sumF += got.chain; r++; }
     putRow(ws, r, null, styles.blank, styles.data);
     var last = r; r += 1;
     var t = r, pct = data.brokerage_pct == null ? 0.16 : data.brokerage_pct;
+    var brok = sumG * pct, lessB = sumG - brok, subT = lessB + sumF, gst = subT * 0.05;
     var labels = [
-      ['Total Amt (Subject to Brokerage)', '=SUM(G' + FIRST + ':G' + last + ')'],
-      [pct, '=G' + t + '*E' + (t + 1)],
-      ['Less Brokerage', '=G' + t + '-G' + (t + 1)],
-      ['Chain Up', '=SUM(F' + FIRST + ':F' + last + ')'],
-      ['Sub-total', '=G' + (t + 2) + '+G' + (t + 3)],
-      ['GST', '=G' + (t + 4) + '*0.05'],
-      ['TOTAL DUE', '=G' + (t + 4) + '+G' + (t + 5)]
+      ['Total Amt (Subject to Brokerage)', fx('SUM(G' + FIRST + ':G' + last + ')', sumG)],
+      [pct, fx('G' + t + '*E' + (t + 1), brok)],
+      ['Less Brokerage', fx('G' + t + '-G' + (t + 1), lessB)],
+      ['Chain Up', fx('SUM(F' + FIRST + ':F' + last + ')', sumF)],
+      ['Sub-total', fx('G' + (t + 2) + '+G' + (t + 3), subT)],
+      ['GST', fx('G' + (t + 4) + '*0.05', gst)],
+      ['TOTAL DUE', fx('G' + (t + 4) + '+G' + (t + 5), subT + gst)]
     ];
     for (var s = 0; s < labels.length; s++) {
       applyRowStyle(ws, t + s, styles.sum[s]);
@@ -305,10 +319,11 @@
         if (s === 1) labelVal = labels[s][0];
       }
       ws.getCell(t + s, 5).value = labelVal;
+      if (s === 1) setFmt(ws.getCell(t + s, 5), (Math.round(pct * 10000) % 100 === 0) ? '0%' : '0.00%'); // the brokerage rate is a percent, not dollars
       ws.getCell(t + s, 7).value = labels[s][1];
       try { ws.mergeCells(t + s, 5, t + s, 6); } catch (e) {}
     }
-    var feet = ['="Make all checks payable to  "&  A2', 'THANK YOU FOR YOUR BUSINESS!'];
+    var feet = [fx('"Make all checks payable to  "&  A2', 'Make all checks payable to  ' + cellText(ws.getCell('A2'))), 'THANK YOU FOR YOUR BUSINESS!'];
     for (var f = 0; f < feet.length; f++) {
       var rr = t + 9 + f;
       applyRowStyle(ws, rr, styles.foot[f]);
@@ -327,11 +342,11 @@
     var rev = 'rev.05132022';
     if (styles.footVals && styles.footVals[2] && styles.footVals[2][6] != null) rev = cloneValue(styles.footVals[2][6]);
     ws.getCell(t + 11, 7).value = rev;
-    var invDate = parseISODate(data.invoice_date);
+    var invDate = excelDate(data.invoice_date);
     ws.getCell('G3').value = sheet.invoice_no;
     if (invDate) ws.getCell('G4').value = invDate;
     ws.getCell('G7').value = data.billing_for;
-    setTableRef(ws, 'A10:H' + last);
+    rebuildTable(ws, last, styles.tableStyle);
     if (ws.pageSetup) ws.pageSetup.printArea = 'A1:G' + (t + 10);
     return { last: last, summary: t };
   }
@@ -348,7 +363,9 @@
       for (var c = 1; c <= 8; c++) out.push(cloneValue(proto.getCell(rr, c).value));
       return out;
     }
+    var tb0 = tableOf(proto);
     return {
+      tableStyle: tb0 && tb0.table ? copyObj(tb0.table.style) : null,
       blank: styleRow(proto, FIRST),
       data: styleRow(proto, FIRST + 1),
       sum: [0,1,2,3,4,5,6].map(function (i) { return styleRow(proto, tot + i); }),
@@ -383,6 +400,8 @@
     });
     reorderSheets(wb, (data.sheets || []).map(function (s) { return s.name; }));
     (data.sheets || []).forEach(function (s) { fillSheet(wb.getWorksheet(s.name), s, data, styles); });
+    wb.calcProperties = wb.calcProperties || {};
+    wb.calcProperties.fullCalcOnLoad = true; // Excel recalculates every formula when the file opens
     var out = await wb.xlsx.writeBuffer();
     return out;
   }
