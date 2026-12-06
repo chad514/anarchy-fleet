@@ -322,7 +322,7 @@
     function rateSrcLabel(r) {
       if (!r) return 'no rate set';
       var lane = r.lane ? laneLabel(r.lane) : ((r.lane_from != null || r.lane_to != null) ? laneLabel({ from_location: r.lane_from, to_location: r.lane_to }) : '');
-      if (r.src === 'override') return 'special rates for this ticket';
+      if (r.src === 'override') return (r.lane_id || r.lane_from != null || r.lane_to != null) ? 'lane rates' + (lane ? ': ' + lane : '') : 'special rates for this ticket';
       if (r.src === 'imported') return 'Nordic history: rates as submitted';
       if (r.src === 'approved') return 'locked when approved' + (lane ? ' (lane: ' + lane + ')' : '');
       if (r.src === 'lane') return 'lane rates' + (lane ? ': ' + lane : '');
@@ -708,15 +708,15 @@
       var o = t.id ? S().get('load_ticket_rates', t.id) : null, r = ratesFor(t) || { basis: 'both', fsc_type: 'none', other_charges: [] }, a = t.id ? amounts(t) : null;
       var v = function (x) { return x == null ? '' : x; }, nf = function (l, n, x) { return C.field(l, n, v(x), { type: 'number', step: '0.01', extra: 'min="0" max="100000" inputmode="decimal"' }); };
       var live = liveRates(t), unk = live && live.confidence === 'unknown';
-      var auto = matchLane(t), lanes = lanesFor(t.customer), picked = o && o.source === 'lane' ? o.lane_id : (o && o.source === 'approved' ? o.lane_id : (o && o.source === 'override' ? '' : (auto ? auto.id : 'auto')));
+      var auto = matchLane(t), lanes = lanesFor(t.customer), picked = o && (o.source === 'lane' || o.source === 'approved' || (o.source === 'override' && o.lane_id)) ? o.lane_id : (o && o.source === 'override' ? '' : (auto ? auto.id : 'auto'));
       var used = r.lane ? laneLabel(r.lane) : ((r.lane_from != null || r.lane_to != null) ? laneLabel({ from_location: r.lane_from, to_location: r.lane_to }) : '');
-      var laneNote = o && o.source === 'override' ? 'Special rates are being used instead of a lane.' : (used ? 'Using lane <b>' + esc(used) + '</b> (lane billing overrides the customer card; wait, chain-up and other charges still come from the card).' : (lanes.length ? 'No lane matches this from/to — using the customer card.' : 'No lanes on file for this customer — using the customer card.'));
-      if (auto && used && o && o.source === 'lane' && o.lane_id !== auto.id) laneNote = 'Office picked lane <b>' + esc(used) + '</b> (auto-match would be ' + esc(laneLabel(auto)) + '). ' + 'Lane billing overrides the customer card; wait, chain-up and other charges still come from the card.';
+      var laneNote = o && o.source === 'override' && !o.lane_id ? 'Special rates are being used instead of a lane.' : (used ? 'Using lane <b>' + esc(used) + '</b> (lane billing overrides the customer card; wait, chain-up and other charges still come from the card).' : (lanes.length ? 'No lane matches this from/to — using the customer card.' : 'No lanes on file for this customer — using the customer card.'));
+      if (auto && used && o && (o.source === 'lane' || (o.source === 'override' && o.lane_id)) && o.lane_id !== auto.id) laneNote = 'Office picked lane <b>' + esc(used) + '</b> (auto-match would be ' + esc(laneLabel(auto)) + '). ' + 'Lane billing overrides the customer card; wait, chain-up and other charges still come from the card.';
       if (!o && auto) laneNote = 'Auto-matched lane <b>' + esc(laneLabel(auto)) + '</b> (exact match beats a one-sided match; lane billing overrides the customer card). Wait, chain-up and other charges still come from the card.';
       var laneOpts = [['auto', auto ? 'Auto — ' + laneLabel(auto) : 'Auto — customer card (no matching lane)']].concat(lanes.map(function (l) { return [l.id, laneLabel(l) + ' · ' + (BASIS_SHORT[l.basis] || l.basis) + (l.rate_m3 != null ? ' · ' + money(l.rate_m3) + '/m³' : '') + (l.rate_hour != null ? ' · ' + money(l.rate_hour) + '/hr' : '')]; }));
       var priced = a && hasMainRate(a.rates);
       var breakdown = priced ? esc(rateSrcLabel(a.rates)) + ': ' + money(a.vol) + ' volume + ' + money(a.hr) + ' hourly + ' + money(a.wait) + ' wait + ' + money(a.chain) + ' chain-ups + ' + money(a.fsc) + ' FSC + ' + money(a.other) + ' other = <b>' + money(a.total) + '</b> (as last saved)' : (t.id ? 'No rate — no matching lane (and no customer hourly rate), so this ticket has no amount. It is not priced at a default per-m³ rate.' : 'Rates come from a matching lane, else the customer card, on the Rates page once the ticket is saved.');
-      if (t.id && !priced && !(o && o.source === 'override')) {
+      if (t.id && !priced && !(o && o.source === 'override' && !o.lane_id)) {
         laneNote = 'No matching lane rate — flagged as no rate, with no amount, until the office adds a lane or a customer rate.';
       }
       return '<fieldset class="lt-rates" id="lt-rates"><legend>Rates and amount (office only)</legend>' +
@@ -724,7 +724,7 @@
         '<p class="muted" id="lt-lane-used">' + laneNote + '</p>' +
         (lanes.length || true ? C.select('Lane', 'lt_lane', laneOpts, picked === '' || picked == null ? 'auto' : picked) : '') +
         (unk ? '<p class="muted" id="lt-rate-unknown">These customer rates are marked <b>unknown / manual</b>' + (live.rate_source ? ' (' + esc(live.rate_source) + ')' : '') + '. Update them when a rate sheet is on file.</p>' : '') +
-        '<label class="check"><input type="checkbox" name="ov_on"' + (o && o.source === 'override' ? ' checked' : '') + '> Use special rates for this ticket</label>' +
+        '<label class="check"><input type="checkbox" name="ov_on"' + (o && o.source === 'override' && !o.lane_id ? ' checked' : '') + '> Use special rates for this ticket</label>' +
         '<div class="grid">' + C.select('Billing', 'ov_basis', BASIS, r.basis) + nf('$ per m³', 'ov_rate_m3', r.rate_m3) + nf('$ per hour', 'ov_rate_hour', r.rate_hour) + nf('$ per wait hour', 'ov_rate_wait', r.rate_wait) + nf('$ per chain-up', 'ov_chain', r.chainup_charge) +
         C.select('Fuel surcharge', 'ov_fsc_type', FSC_TYPES, r.fsc_type || 'none') + nf('FSC value', 'ov_fsc_value', r.fsc_value) + C.field('FSC effective date', 'ov_fsc_effective', r.fsc_effective || '', { type: 'date' }) + '</div>' +
         '<label>Other charges</label><p class="muted" style="margin:.2rem 0 .4rem">Auto charges come from the customer rate and can be turned off. Add a manual charge for anything not on the rate card.</p>' + chargesEditor(r.other_charges, 'oc_') +
@@ -986,7 +986,7 @@
           if (lane) {
             var m = mergeLane(customerRow(row.customer, row.ticket_date) || defaultRow(), lane, 'lane');
             return S().save('load_ticket_rates', Object.assign({}, cur || {}, {
-              id: rid, source: row.status === 'approved' ? 'approved' : 'lane', basis: m.basis,
+              id: rid, source: row.status === 'approved' ? 'approved' : 'override', basis: m.basis,
               rate_m3: m.rate_m3, rate_hour: m.rate_hour, rate_wait: m.rate_wait, chainup_charge: m.chainup_charge,
               fsc_type: m.fsc_type || 'none', fsc_value: m.fsc_value, fsc_effective: m.fsc_effective, other_charges: normCharges(m.other_charges),
               lane_id: lane.id, lane_from: lane.from_location || '', lane_to: lane.to_location || '', axles: axles, created_by: cur ? cur.created_by : uid, deleted: false
@@ -1003,7 +1003,7 @@
     // when a ticket is approved, copy the rates it is charged at onto it (later rate changes then leave it alone)
     function snapshot(t) {
       var cur = S().get('load_ticket_rates', t.id);
-      if (cur && cur.source === 'override') return Promise.resolve();
+      if (cur && cur.source === 'override' && !cur.lane_id) return Promise.resolve();
       var r = ratesFor(t) || liveRates(t) || { basis: 'both' };
       var lane = r.lane || null;
       return S().save('load_ticket_rates', {
