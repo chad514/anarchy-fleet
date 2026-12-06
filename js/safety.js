@@ -1074,6 +1074,18 @@
       });
       return bits.length ? '<p class="muted other-exp" id="other-exp-note">' + esc(bits.join(' · ')) + '</p>' : '';
     }
+    function ticketCardCell(t) {
+      var paths = (t.photo_paths || []).concat(t.file_paths || []), seen = {}, out = [];
+      paths.forEach(function (p) { if (p && !seen[p]) { seen[p] = 1; out.push(p); } });
+      var html = fileLinks(out.slice(0, 3));
+      var cards = list('wallet_cards').filter(function (c) { return c.ticket_id === t.id && wcSigned(c); });
+      if (cards.length) {
+        html += cards.map(function (c) {
+          return ' <a class="btn sm sec" href="#/wallet-cards/' + c.id + '" data-wc-list="' + esc(c.id) + '">Wallet card</a>';
+        }).join('');
+      }
+      return html || '<span class="muted">—</span>';
+    }
     function ticketRows(ts, showWorker, quiet) {
       if (!ts.length) return '<p class="muted">No tickets on file.</p>';
       var w = C.windows();
@@ -1084,7 +1096,7 @@
           : (t.expires_on ? C.badge(l, w) : '<span class="badge b-ok">OK</span>');
         return '<tr class="' + (quiet ? 'r-quiet' : 'r-' + l) + '" data-ticket="' + t.id + '">' + (showWorker ? '<td><a href="#/worker/' + t.worker_id + '">' + esc(name(t.worker_id)) + '</a></td>' : '') + '<td><a href="#/ticket/' + t.id + '"><b>' + esc(ticketTypeLabel(t)) + '</b></a>' +
           '<div class="muted">' + esc([t.issuer, t.ticket_number].filter(Boolean).join(' · ')) + '</div>' + (t.verified ? ' <span class="badge b-ok">verified</span>' : ' <span class="badge b-unknown">not verified</span>') + stamp(t.id, 'tickets') + signoffBlock(t, true) + '</td>' +
-          '<td class="nw">' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + fileLinks((t.photo_paths || []).slice(0, 2)) + '</td></tr>';
+          '<td class="nw">' + esc(t.expires_on || 'no expiry') + (t.expires_on ? '<div class="muted">' + C.ago(C.daysBetween(today(), t.expires_on)) + '</div>' : '') + '</td><td>' + status + '</td><td class="hide-sm">' + ticketCardCell(t) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     }
     function requiredTicketInfo(wid, type) {

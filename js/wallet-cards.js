@@ -108,8 +108,8 @@
     function fmtDT(iso) {
       if (!iso) return '—';
       try {
-        return new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Winnipeg', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' (America/Winnipeg)';
-      } catch (e) { return (C.fmtDT(iso) || String(iso)) + ' (America/Winnipeg)'; }
+        return new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Edmonton', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' (America/Edmonton)';
+      } catch (e) { return (C.fmtDT(iso) || String(iso)) + ' (America/Edmonton)'; }
     }
 
     function nowParts() {

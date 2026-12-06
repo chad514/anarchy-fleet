@@ -82,8 +82,11 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   fs.writeFileSync(storeRoot + prevPath, prevPng);
   await db.query("insert into storage.objects(bucket_id, name, owner, metadata) values ('safety-files',$1,$2,$3), ('safety-files',$4,$2,$5)",
     [empPath, owner, { size: empPdf.length, mimetype: 'application/pdf' }, prevPath, { size: prevPng.length, mimetype: 'image/png' }]);
-  await db.query("insert into public.wallet_cards(id, worker_id, title, status, employer_file_path, employer_signed_by, employer_signed_at, created_by, preview_path) values ($1,$2,'TDG (Superseded)','awaiting_driver',$3,$4, now(), $4, $5)",
-    [wc, wes, empPath, owner, prevPath]);
+  const tk = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb64';
+  await db.query("insert into public.tickets(id, worker_id, ticket_type, title, issued_on, file_paths) values ($1,$2,'TDG (Superseded)','TDG (Superseded)', current_date, $3)",
+    [tk, wes, [empPath]]);
+  await db.query("insert into public.wallet_cards(id, worker_id, title, status, employer_file_path, employer_signed_by, employer_signed_at, created_by, preview_path, ticket_id) values ($1,$2,'TDG (Superseded)','awaiting_driver',$3,$4, now(), $4, $5, $6)",
+    [wc, wes, empPath, owner, prevPath, tk]);
 
   const E = await mk();
   await go(E.p, '', 'form[data-form=login]');
@@ -101,6 +104,7 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   await E.p.evaluate(() => window.scrollTo(0, 0));
   await E.p.locator('#wc-preview').scrollIntoViewIfNeeded();
   await shot(E.p, 'sig-placement-04-app-after-sign-phone', false);
+  await shot(E.p, 'v64-live-sig-01-signed-card-phone', false);
 
   let diff = null, t0 = Date.now();
   while (Date.now() - t0 < 15000) {
@@ -117,10 +121,28 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   await until(A.p, () => { const img = document.getElementById('wc-preview'); return !!(img && img.complete && img.naturalWidth > 0); }, null, 15000, 'admin signed preview');
   await A.p.locator('#wc-preview').scrollIntoViewIfNeeded();
   await shot(A.p, 'sig-placement-05-app-admin-after', true);
+  await shot(A.p, 'v64-live-sig-02-admin-signed-card', true);
   const ad = await inkDiff(A.p, prevPath);
   ok(ad && ad.worker > 80 && ad.employer < 30, 'admin view of the same card also keeps the signature on the left line (worker ' + (ad && ad.worker) + ', employer ' + (ad && ad.employer) + ')');
 
   ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-fit.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -fit name');
+  ok(await A.p.evaluate(() => /America\/Edmonton/.test(document.getElementById('signed-box').textContent) && !/America\/Winnipeg/.test(document.body.innerText)),
+    'the signed timestamp is labelled America/Edmonton, not America/Winnipeg');
+
+  // Admin tickets list Card column: a ticket with only a PDF in file_paths (no photo) must show Open PDF, plus a Wallet card link when linked.
+  await go(A.p, '#/tickets', 'table');
+  await A.p.waitForSelector('tr[data-ticket="' + tk + '"]');
+  const cardHtml = await A.p.evaluate((id) => {
+    const row = document.querySelector('tr[data-ticket="' + id + '"]');
+    if (!row) return 'NO ROW';
+    const card = row.querySelectorAll('td')[row.querySelectorAll('td').length - 1];
+    return card ? card.innerHTML : 'NO TD';
+  }, tk);
+  ok(/Open PDF/.test(cardHtml) && /Wallet card/.test(cardHtml) && /data-file-link/.test(cardHtml) && /data-wc-list/.test(cardHtml),
+    'admin tickets list Card column shows the WorkHub PDF and a Wallet card link (not an empty cell); got: ' + cardHtml);
+  await A.p.locator('tr[data-ticket="' + tk + '"]').scrollIntoViewIfNeeded();
+  await shot(A.p, 'v64-live-sig-03-tickets-card-column', true);
+
   ok(errors.length === 0, 'no page JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close(); await db.end();
   console.log(`\nALL ${passed} WALLET PLACEMENT CHECKS PASSED`);
