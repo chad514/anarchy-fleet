@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v62'; // keep in step with sw.js cache VERSION fleet-sync-v62
+  var APP_VERSION = 'v63'; // keep in step with sw.js cache VERSION fleet-sync-v63
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -549,10 +549,11 @@
     return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
+      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
       (!A && isLeaseAdmin() ? sec('My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
         L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]

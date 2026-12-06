@@ -97,6 +97,24 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   await E.p.click('[data-act=menu]'); await E.p.waitForSelector('nav#nav.open');
   ok(await E.p.evaluate(() => !document.querySelector('nav a[href="#/users"]') && !!document.querySelector('nav a[href="#/me"]') && !!document.querySelector('nav a[href="#/flha"]') && document.querySelector('nav a[href="#/library?cat=policy"] .nav-n').textContent === '1'),
     'worker menu: Safety + People sections with a to-do count, no admin pages');
+  ok(await E.p.evaluate(() => {
+    const secs = [...document.querySelectorAll('#nav .nav-sec')].map(s => ({
+      h: s.querySelector('.nav-h') && s.querySelector('.nav-h').textContent,
+      hrefs: [...s.querySelectorAll('a')].map(a => a.getAttribute('href')),
+      labels: [...s.querySelectorAll('.nav-t')].map(el => el.textContent)
+    }));
+    const work = secs.find(s => s.h === 'My work');
+    const equip = secs.find(s => s.h === 'Equipment');
+    const heads = secs.map(s => s.h);
+    const hi = heads.indexOf('Home'), wi = heads.indexOf('My work'), ei = heads.indexOf('Equipment');
+    return work && equip
+      && work.labels.includes('My load tickets') && work.labels.includes('My pay')
+      && work.hrefs.includes('#/loads') && work.hrefs.includes('#/my-pay')
+      && !equip.hrefs.includes('#/loads') && !equip.hrefs.includes('#/my-pay')
+      && equip.labels.includes('Pre-trip') && equip.labels.includes('My binders')
+      && hi >= 0 && wi === hi + 1 && ei === wi + 1
+      && !heads.includes('Loads & Billing');
+  }), 'worker menu: My load tickets and My pay are under My work, between Home and Equipment');
   await shot(E.p, 'sf-05-navigation-mobile'); await E.p.click('[data-act=menu]');
   ok(await E.p.evaluate(() => __fleet.store.list('course_keys').length === 0 && __fleet.store.list('tickets').every(t => t.worker_id === __fleet.user.id)), "the answer key and other people's tickets never reach the worker's phone");
 
