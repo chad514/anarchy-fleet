@@ -56,13 +56,28 @@
     }
     var WAIT_ALL = 150; // owner rule: wait is $150/hr for every customer; CSV import keeps this
     function custKey(c) { return String(c || '').trim().toLowerCase(); }
-    // Matcher-only aliases: tickets entered as "Kelt" or "Whitecap" use the
-    // "Kelt Exploration Ltd" / "Whitecap Resources Inc" cards and lanes.
-    // Does not rename stored tickets or cards. Do not add other aliases here.
+    // Matcher-only: tickets entered under a short name or abbreviation use the
+    // matching card (strip Ltd/Inc/ULC/punctuation; known short names).
+    // Does not rename stored tickets or cards.
     function rateCustKey(c) {
-      var k = custKey(c);
-      if (k === 'kelt') return 'kelt exploration ltd';
-      if (k === 'whitecap') return 'whitecap resources inc';
+      var k = String(c || '').toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .replace(/\b(ltd|limited|inc|incorporated|ulc|llc|corp|corporation|co)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (k === 'kelt') return 'kelt exploration';
+      if (k === 'whitecap') return 'whitecap resources';
+      if (k === 'arc') return 'arc resources';
+      if (k === 'cnrl') return 'canadian natural resources';
+      if (k === 'advantage') return 'advantage energy';
+      if (k === 'cenovus') return 'cenovus energy';
+      if (k === 'ovintiv') return 'ovintiv canada';
+      if (k === 'prairie west') return 'prairie west ventures';
+      if (k === 'alta gas') return 'altagas';
+      if (k === 'nuvista') return 'nuvista energy';
+      if (k === 'brenntag') return 'brenntag canada';
+      if (k === 'pivotal') return 'pivotal energy partners';
       return k;
     }
     // Pad LSD segments the same way OCR does (14-29-074-8w6 = 14-29-074-08w6).

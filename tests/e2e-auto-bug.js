@@ -59,7 +59,7 @@ const SHOTS_PREFIX = 'auto-bug-sample-';
   ok(/^Auto: App error - Test boom/.test(r[0].title), 'title is marked Auto: (' + r[0].title + ')');
   ok(/Test boom: tile 42 crashed/.test(r[0].what_went_wrong) && /Details \(top lines\)/.test(r[0].what_went_wrong) && /Error: Test boom/.test(r[0].what_went_wrong), 'report has the error message and the top stack lines');
   ok(/automatically/i.test(r[0].steps) && /Nobody typed/.test(r[0].steps) && /Kind: error/.test(r[0].steps), 'steps say it was filed automatically');
-  ok(/#\/loads/.test(r[0].page) && r[0].app_version === 'v66' && /Chrome|Mozilla/.test(r[0].device), 'page, app version and device are filled in');
+  ok(/#\/loads/.test(r[0].page) && r[0].app_version === 'v67' && /Chrome|Mozilla/.test(r[0].device), 'page, app version and device are filled in');
   ok(r[0].status === 'open' && r[0].reporter_name === 'Kyle Gross' && !r[0].screenshot_path, 'report is open, from Kyle, no screenshot');
   await boom(D.p, 'Test boom: tile 42 crashed'); await boom(D.p, 'Test boom: tile 57 crashed'); await boom(D.p, 'Test boom: tile 99 crashed');
   await syncNow(D.p);

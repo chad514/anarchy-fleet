@@ -14,6 +14,7 @@ psql -h /tmp -p 54329 -U postgres -d fleet -v ON_ERROR_STOP=1 -q -f "$HERE/../su
 psql -h /tmp -p 54329 -U postgres -d fleet -v ON_ERROR_STOP=1 -q -f "$HERE/../supabase/schema.sql" 2>/dev/null   # re-run must also work
 echo "schema.sql applied twice OK"
 node "$HERE/sql-test.js"
+node "$HERE/customer-alias.js"
 node "$HERE/sql-driver-pay.js"
 node "$HERE/sql-c855-sep.js"
 node "$HERE/sql-lease-op.js"

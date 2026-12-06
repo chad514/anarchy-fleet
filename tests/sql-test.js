@@ -462,9 +462,9 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok((await one("select public.rate_loc_match('11-31-73-8w6','11-31-073-08W6') m")).m === true, 'rate_loc_match: unpadded complete LSD matches the padded form');
   ok((await one("select public.rate_loc_match('1-14-72-8w6','01-14-072-08W6') m")).m === true, 'rate_loc_match: 1-14-72-8w6 matches 01-14-072-08W6');
   ok((await one("select public.rate_loc_match('12-08','11-31-073-08W6') m")).m === false, 'rate_loc_match does not match a different LSD prefix');
-  ok((await one("select public.rate_customer_key('Kelt') k")).k === 'kelt exploration ltd', 'rate_customer_key maps Kelt to Kelt Exploration Ltd');
-  ok((await one("select public.rate_customer_key('Kelt Exploration Ltd') k")).k === 'kelt exploration ltd', 'rate_customer_key leaves the canonical name alone');
-  ok((await one("select public.rate_customer_key('kelt exploration') k")).k === 'kelt exploration', 'rate_customer_key does not invent other aliases');
+  ok((await one("select public.rate_customer_key('Kelt') k")).k === 'kelt exploration', 'rate_customer_key maps Kelt to Kelt Exploration');
+  ok((await one("select public.rate_customer_key('Kelt Exploration Ltd') k")).k === 'kelt exploration', 'rate_customer_key strips Ltd so the canonical name matches the short name');
+  ok((await one("select public.rate_customer_key('kelt exploration') k")).k === 'kelt exploration', 'rate_customer_key leaves the already-stripped Kelt name alone');
   await as(admin, () => q("insert into public.customer_rates (customer, basis, rate_hour, rate_wait, chainup_charge) values ('Kelt Exploration Ltd', 'both', 215, 150, 100)"));
   await as(admin, () => q("insert into public.lane_rates (customer, from_location, to_location, basis, rate_m3, notes) values ('Kelt Exploration Ltd', '11-31-073-08W6', '01-14-072-08W6', 'm3', 24, 'WATER')"));
   const ltKelt = '7a000000-0000-4000-8000-000000000020';
@@ -480,14 +480,47 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await as(admin, () => q("insert into public.load_tickets (id, driver_id, ticket_date, customer, from_location, to_location, volume_m3, axles) values ($1,$2,current_date,'Kelt','Plant A','Plant B',28,6)", [ltKeltCard, driver]));
   await as(admin, () => q("update public.load_tickets set status='approved', updated_at=now() where id=$1", [ltKeltCard]));
   ok((await one('select status from public.load_tickets where id=$1', [ltKeltCard])).status === 'approved', 'a ticket and a rate card both named Kelt still match (the alias does not hide a Kelt card)');
-  ok((await one("select public.rate_customer_key('Whitecap') k")).k === 'whitecap resources inc', 'rate_customer_key maps Whitecap to Whitecap Resources Inc');
-  ok((await one("select public.rate_customer_key('Whitecap Resources Inc') k")).k === 'whitecap resources inc', 'rate_customer_key leaves the Whitecap canonical name alone');
-  ok((await one("select public.rate_customer_key('whitecap resources') k")).k === 'whitecap resources', 'rate_customer_key does not invent other Whitecap aliases');
+  ok((await one("select public.rate_customer_key('Whitecap') k")).k === 'whitecap resources', 'rate_customer_key maps Whitecap to Whitecap Resources');
+  ok((await one("select public.rate_customer_key('Whitecap Resources Inc') k")).k === 'whitecap resources', 'rate_customer_key strips Inc so the Whitecap canonical name matches the short name');
+  ok((await one("select public.rate_customer_key('whitecap resources') k")).k === 'whitecap resources', 'rate_customer_key leaves the already-stripped Whitecap name alone');
   const ltWhitecap = '7a000000-0000-4000-8000-000000000024';
   await as(admin, () => q("insert into public.load_tickets (id, driver_id, ticket_date, customer, from_location, to_location, volume_m3, axles) values ($1,$2,current_date,'Whitecap','Aquaterra','5-9-64-4w6',30,6)", [ltWhitecap, driver]));
   await as(admin, () => q("update public.load_tickets set status='approved', updated_at=now() where id=$1", [ltWhitecap]));
   ok((await one('select status, customer from public.load_tickets where id=$1', [ltWhitecap])).status === 'approved', 'a Whitecap ticket Aquaterra → 5-9-64-4w6 matches the Whitecap Resources Inc 5-9 lane and can be approved');
   ok((await one('select customer from public.load_tickets where id=$1', [ltWhitecap])).customer === 'Whitecap', 'the approved Whitecap ticket keeps the customer name Whitecap (not renamed)');
+
+  // ---------- short names and abbreviations match the full card name ----------
+  const pairs = [
+    ['Arc', 'ARC Resources Ltd', 'arc resources'],
+    ['ARC Resources', 'ARC Resources Ltd', 'arc resources'],
+    ['CNRL', 'Canadian Natural Resources Ltd (CNRL)', 'canadian natural resources'],
+    ['Advantage', 'Advantage Energy Ltd', 'advantage energy'],
+    ['Alta Gas', 'AltaGas Ltd', 'altagas'],
+    ['Cenovus', 'Cenovus Energy Inc', 'cenovus energy'],
+    ['Ovintiv', 'Ovintiv Canada ULC', 'ovintiv canada'],
+    ['Prairie West', 'Prairie West Ventures Ltd', 'prairie west ventures']
+  ];
+  for (const [short, full, key] of pairs) {
+    const gotShort = (await one('select public.rate_customer_key($1) k', [short])).k;
+    const gotFull = (await one('select public.rate_customer_key($1) k', [full])).k;
+    ok(gotShort === key, 'rate_customer_key maps ' + short + ' to ' + key + ' (got ' + gotShort + ')');
+    ok(gotFull === key, 'rate_customer_key maps ' + full + ' to the same key as ' + short + ' (got ' + gotFull + ')');
+    ok(gotShort === gotFull, 'rate_customer_key: ticket name ' + short + ' matches card ' + full);
+  }
+  ok((await one("select public.rate_customer_key('ARC Resources, Ltd.') k")).k === 'arc resources', 'rate_customer_key strips punctuation and Ltd');
+  ok((await one("select public.rate_customer_key('acme oil') k")).k === 'acme oil', 'rate_customer_key leaves an unknown name as the trimmed lower-case form');
+  await as(admin, () => q("insert into public.customer_rates (customer, basis, rate_hour, rate_wait) values ('ARC Resources Ltd', 'hourly', 197.12, 150)"));
+  const ltArc = '7a000000-0000-4000-8000-000000000025';
+  await as(admin, () => q("insert into public.load_tickets (id, driver_id, ticket_date, customer, hours) values ($1,$2,current_date,'Arc',6.5)", [ltArc, driver]));
+  await as(admin, () => q("update public.load_tickets set status='approved', updated_at=now() where id=$1", [ltArc]));
+  ok((await one('select status, customer from public.load_tickets where id=$1', [ltArc])).status === 'approved', 'an Arc ticket matches the ARC Resources Ltd card and can be approved');
+  ok((await one('select customer from public.load_tickets where id=$1', [ltArc])).customer === 'Arc', 'the approved Arc ticket keeps the customer name Arc (not renamed)');
+  await as(admin, () => q("insert into public.customer_rates (customer, basis, rate_hour, rate_wait, chainup_charge) values ('Canadian Natural Resources Ltd (CNRL)', 'hourly', 185, 150, 100)"));
+  const ltCnrl = '7a000000-0000-4000-8000-000000000026';
+  await as(admin, () => q("insert into public.load_tickets (id, driver_id, ticket_date, customer, hours, wait_hours) values ($1,$2,current_date,'CNRL',9,2)", [ltCnrl, driver]));
+  await as(admin, () => q("update public.load_tickets set status='approved', updated_at=now() where id=$1", [ltCnrl]));
+  ok((await one('select status, customer from public.load_tickets where id=$1', [ltCnrl])).status === 'approved', 'a CNRL ticket matches the Canadian Natural Resources Ltd (CNRL) card and can be approved');
+  ok((await one('select customer from public.load_tickets where id=$1', [ltCnrl])).customer === 'CNRL', 'the approved CNRL ticket keeps the customer name CNRL (not renamed)');
 
   // ---------- delete employee: history is kept with a stored name ----------
   await as(admin, () => q("insert into public.invites(email, full_name, role, invited_by) values ('gone@anarchy.ca','Gone Person','employee',$1)", [admin]));
