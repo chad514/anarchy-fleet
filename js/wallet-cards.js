@@ -7,6 +7,11 @@
   // Shared by all 50 WorkHub cards (verified). PyMuPDF y-down; smaller y is
   // the left/worker line after a 90° CCW read-rotation.
   var WORKER_LINE = { x0: 248, y0: 137, x1: 249, y1: 209 };
+  var EMPLOYER_LINE = { x0: 248, y0: 217, x1: 249, y1: 289 };
+  // Front-panel preview: the card front is clipped from the letter page and
+  // rotated 90° CCW so it reads upright. These are the clip bounds in page
+  // points (PyMuPDF y-down) used when the previews were made.
+  var FRONT_CLIP = { x0: 216, y0: 43, x1: 398, y1: 304 };
   var TITLE_ALIASES = {
     'Alberta Hours of Service': 'Hours of Service (HOS)',
     'Hours of Service': 'Hours of Service (HOS)',
@@ -46,9 +51,11 @@
     }
     // the signed picture sits beside its signed PDF: <id>-signed.pdf -> <id>-front-signed.png (a re-sign uses <id>-signed-<tag>.pdf -> <id>-front-signed-<tag>.png)
     function signedPicFor(card, signedPath) {
+      // -fit is the preview with the worker signature placed on the left line
+      // (older -front-signed.png files baked the signature into the wrong spot)
       var m = /-signed(-[a-z0-9]+)?\.pdf$/.exec(signedPath || '');
-      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed' + (m[1] || '') + '.png');
-      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed.png';
+      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed-fit' + (m[1] || '') + '.png');
+      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed-fit.png';
     }
     function signedPathFor(card) {
       var dir = 'wallet-cards/' + card.worker_id + '/', plain = dir + card.id + '-signed.pdf', st = S(), FS = window.FleetSync;
@@ -175,6 +182,7 @@
     async function stampWorkerLine(pdfBytes, pngBytes) {
       var lib = window.PDFLib;
       if (!lib) throw new Error('pdf-lib failed to load');
+      pngBytes = await cropInkBytes(pngBytes);
       var pdf = await lib.PDFDocument.load(pdfBytes);
       var page = pdf.getPages()[0];
       var png = await lib.PDFDocument.prototype.embedPng
@@ -229,6 +237,54 @@
     function closeRatio(ar, target) {
       return Math.abs(ar - target) < 0.08;
     }
+    function frontClipSize() { return { w: FRONT_CLIP.x1 - FRONT_CLIP.x0, h: FRONT_CLIP.y1 - FRONT_CLIP.y0 }; }
+    function isFrontPreview(imgW, imgH) {
+      var cs = frontClipSize();
+      return closeRatio(imgW / imgH, cs.h / cs.w);
+    }
+    // Tight crop to the ink (plus a 2 px pad) so empty pad space does not shrink the signature on the line.
+    function cropInk(img) {
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      var src = document.createElement('canvas'); src.width = w; src.height = h;
+      var ctx = src.getContext('2d'); ctx.drawImage(img, 0, 0);
+      var data = ctx.getImageData(0, 0, w, h).data;
+      var minX = w, minY = h, maxX = 0, maxY = 0, found = false;
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] > 16) {
+            found = true;
+            if (x < minX) minX = x; if (y < minY) minY = y;
+            if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (!found) return src;
+      var pad = 2;
+      minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+      maxX = Math.min(w - 1, maxX + pad); maxY = Math.min(h - 1, maxY + pad);
+      var cw = maxX - minX + 1, ch = maxY - minY + 1;
+      var out = document.createElement('canvas'); out.width = cw; out.height = ch;
+      out.getContext('2d').drawImage(src, minX, minY, cw, ch, 0, 0, cw, ch);
+      return out;
+    }
+    function cropInkBytes(pngBytes) {
+      return bytesToImage(pngBytes).then(function (img) { return padPngBytes(cropInk(img)); });
+    }
+    // Map the worker line from the letter-page PDF onto the upright cropped preview.
+    function stampFrontPreview(ctx, sig, W, H) {
+      var cs = frontClipSize(), sx = W / cs.h, sy = H / cs.w;
+      var x0 = (WORKER_LINE.y0 - FRONT_CLIP.y0) * sx + END_INSET * sx;
+      var x1 = (WORKER_LINE.y1 - FRONT_CLIP.y0) * sx - END_INSET * sx;
+      var emp0 = (EMPLOYER_LINE.y0 - FRONT_CLIP.y0) * sx;
+      var along = x1 - x0;
+      if (x0 + along > emp0 - LINE_GAP * sx) along = Math.max(8, emp0 - LINE_GAP * sx - x0);
+      var sw = sig.naturalWidth || sig.width, sh = sig.naturalHeight || sig.height;
+      var across = along * (sh / Math.max(1, sw));
+      var yLine = (cs.w - (Math.max(WORKER_LINE.x0, WORKER_LINE.x1) - FRONT_CLIP.x0)) * sy;
+      var y = yLine - LINE_GAP * sy - across;
+      if (y < 0) { across = Math.max(4, across + y); y = 0; }
+      ctx.drawImage(sig, x0, y, along, across);
+    }
     function stampPdfSpace(ctx, sig, scaleX, scaleY) {
       var place = workerPlacement(sig.naturalWidth || sig.width, sig.naturalHeight || sig.height, PAGE_H);
       ctx.save();
@@ -266,7 +322,7 @@
     }
     async function compositeSignatureOnPreview(previewBytes, sigBytes, who, dateStr) {
       var img = await bytesToImage(previewBytes);
-      var sig = await bytesToImage(sigBytes);
+      var sig = cropInk(await bytesToImage(sigBytes));
       var canvas = document.createElement('canvas');
       var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
       canvas.width = W;
@@ -274,7 +330,12 @@
       var ctx = canvas.getContext('2d');
       var ar = W / H;
       var LETTER = 612 / 792, LETTER_ROT = 792 / 612;
-      if (closeRatio(ar, LETTER)) {
+      if (isFrontPreview(W, H)) {
+        // WorkHub front-panel preview (cropped, rotated). Place the worker
+        // signature on the left line; the employer signature is already on the right.
+        ctx.drawImage(img, 0, 0, W, H);
+        stampFrontPreview(ctx, sig, W, H);
+      } else if (closeRatio(ar, LETTER)) {
         ctx.drawImage(img, 0, 0, W, H);
         stampPdfSpace(ctx, sig, W / 612, H / PAGE_H);
       } else if (closeRatio(ar, LETTER_ROT)) {

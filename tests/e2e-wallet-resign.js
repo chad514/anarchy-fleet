@@ -85,11 +85,11 @@ const picDiff = (p, origPath) => p.evaluate(async (pp) => {
   for (const id of [C1, C2, C3]) await doSign(W1, id);
   const rows = await q("select id, status, signed_file_path from public.wallet_cards where worker_id=$1 order by id", [wes]);
   ok(rows.length === 3 && rows.every(r => r.status === 'fully_signed' && r.signed_file_path === P(r.id, '-signed.pdf')), 'three cards signed the normal way, each with its signed PDF at the usual path');
-  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed.png'"))[0].n === 3, 'each signed card got its signed picture');
+  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-fit.png'"))[0].n === 3, 'each signed card got its signed picture');
   await W1.c.close();
 
   // ---------- 1. legacy card: signed PDF exists, but the signed picture was never made (what Chad has) ----------
-  await delObj(P(C1, '-front-signed.png'));
+  await delObj(P(C1, '-front-signed-fit.png'));
   ok((await q("select count(*)::int n from storage.objects where name=$1", [P(C1, '-signed.pdf')]))[0].n === 1, 'legacy state: the signed PDF is in storage');
   const W2 = await login();
   await go(W2.p, '#/wallet-cards/' + C1, '#signed-box');
@@ -97,7 +97,7 @@ const picDiff = (p, origPath) => p.evaluate(async (pp) => {
   while (Date.now() - t0 < 25000) { n = await picDiff(W2.p, P(C1, '-front.png')); if (n > 40) break; await wait(300); }
   ok(n > 40, 'a card signed before the signed picture existed now shows the signature on its picture (' + n + ' pixels differ from the unsigned card)');
   await syncNow(W2.p);
-  ok((await q("select count(*)::int n from storage.objects where name=$1", [P(C1, '-front-signed.png')]))[0].n === 1, 'the rebuilt signed picture was saved to storage (a new file; the signed PDF is untouched)');
+  ok((await q("select count(*)::int n from storage.objects where name=$1", [P(C1, '-front-signed-fit.png')]))[0].n === 1, 'the rebuilt signed picture was saved to storage (a new file; the signed PDF is untouched)');
   ok((await q("select status, signed_file_path, sha256 from public.wallet_cards where id=$1", [C1]))[0].status === 'fully_signed', 'rebuilding the picture does not change the signed card row');
   await W2.p.evaluate(() => window.scrollTo(0, 0)); await W2.p.locator('#wc-preview').scrollIntoViewIfNeeded();
   await shot(W2.p, 'sig-fix-01-signed-card-shows-signature-phone', false);
@@ -111,7 +111,7 @@ const picDiff = (p, origPath) => p.evaluate(async (pp) => {
   await W2.c.close();
 
   // ---------- 2. "signed" in the database but the signed PDF never reached storage (the stuck state) ----------
-  await delObj(P(C2, '-signed.pdf')); await delObj(P(C2, '-front-signed.png'));
+  await delObj(P(C2, '-signed.pdf')); await delObj(P(C2, '-front-signed-fit.png'));
   const W3 = await login();
   await go(W3.p, '#/wallet-cards', '#wc-done');
   await until(W3.p, (id) => { const w = document.getElementById('wc-waiting'); return !!(w && w.querySelector('#card-' + id)); }, C2, 25000, 'the card with no signed file moves to Awaiting your signature');
@@ -126,7 +126,7 @@ const picDiff = (p, origPath) => p.evaluate(async (pp) => {
   const r2 = (await q("select status, signed_file_path, sha256 from public.wallet_cards where id=$1", [C2]))[0];
   ok(r2.status === 'fully_signed' && /-signed-[a-z0-9]+\.pdf$/.test(r2.signed_file_path) && r2.signed_file_path !== P(C2, '-signed.pdf'), 'signing again is accepted by the server and saved under its own file name: ' + r2.signed_file_path);
   ok((await q("select count(*)::int n from storage.objects where name=$1", [r2.signed_file_path]))[0].n === 1, 'the new signed PDF is in storage');
-  ok((await q("select count(*)::int n from storage.objects where name=$1", [r2.signed_file_path.replace(/-signed(-[a-z0-9]+)\.pdf$/, '-front-signed$1.png')]))[0].n === 1, 'the new signed picture is in storage');
+  ok((await q("select count(*)::int n from storage.objects where name=$1", [r2.signed_file_path.replace(/-signed(-[a-z0-9]+)\.pdf$/, '-front-signed-fit$1.png')]))[0].n === 1, 'the new signed picture is in storage');
   ok((await q("select count(*)::int n from public.wallet_card_events where wallet_card_id=$1 and event='driver_signed'", [C2]))[0].n === 2, 'the audit trail shows both signings');
   ok(await W3.p.evaluate(() => (__fleet.store.rejected() || []).length === 0), 'signing again does not land on the rejected Sync list');
   n = 0; const t2 = Date.now();

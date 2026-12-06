@@ -1,0 +1,127 @@
+// Worker signature must sit on the left line of a WorkHub wallet card, not over the employer signature.
+// Run against tests/fake-supabase.js (must be running).
+const { chromium } = require('playwright-core');
+const { Client } = require('pg');
+const fs = require('fs'), path = require('path');
+const APP_PORT = process.env.APP_PORT || 8787, API_PORT = process.env.API_PORT || 8788, PGPORT = process.env.PGPORT || 54329;
+const APP = 'http://localhost:' + APP_PORT + '/', API = 'http://localhost:' + API_PORT;
+const SHOTS = process.env.SHOTS || '/workspace/fleet-app-sync-screens';
+let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); passed++; console.log('PASS:', m); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const ctl = p => fetch(API + '/__test/' + p).then(r => r.json());
+async function until(page, fn, arg, ms = 20000, what = 'condition') {
+  const t = Date.now();
+  while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
+  throw new Error('Timed out waiting for ' + what);
+}
+const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 25000, 'synced');
+const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const shot = async (p, name, full) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); return p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full }); };
+async function sign(p, sel) {
+  await p.locator(sel).scrollIntoViewIfNeeded(); const b = await (await p.$(sel)).boundingBox();
+  await p.mouse.move(b.x + 20, b.y + 90); await p.mouse.down();
+  for (let k = 1; k <= 12; k++) await p.mouse.move(b.x + 20 + k * 16, b.y + 90 - Math.sin(k / 2) * 35);
+  await p.mouse.up();
+}
+const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
+
+// WorkHub front-panel preview geometry (653×455, same as the live cards)
+const FRONT = { w: 653, h: 455, worker: { x0: 235, x1: 415, y0: 310, y1: 374 }, employer: { x0: 435, x1: 615, y0: 310, y1: 374 } };
+const regionDiff = (a, b, box) => {
+  const { createCanvas, loadImage } = { createCanvas: null };
+  // compared in the page from the rendered preview image vs the original unsigned preview
+};
+const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
+  const img = document.getElementById('wc-preview');
+  if (!img || !img.complete || !img.naturalWidth) return null;
+  const o = new Image(); o.src = await __fleet.store.fileUrl(arg.orig); await o.decode();
+  const W = o.naturalWidth, H = o.naturalHeight;
+  const mk = (el) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(el, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; };
+  const d1 = mk(img), d2 = mk(o);
+  const count = (box) => {
+    let n = 0;
+    for (let y = Math.round(box.y0); y < Math.round(box.y1); y++) {
+      for (let x = Math.round(box.x0); x < Math.round(box.x1); x++) {
+        const i = (y * W + x) * 4;
+        if (Math.abs(d1[i] - d2[i]) + Math.abs(d1[i + 1] - d2[i + 1]) + Math.abs(d1[i + 2] - d2[i + 2]) > 80) n++;
+      }
+    }
+    return n;
+  };
+  return { worker: count(arg.worker), employer: count(arg.employer), w: W, h: H };
+}, { orig: origPath, worker: FRONT.worker, employer: FRONT.employer });
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const db = new Client({ connectionString: 'postgresql://postgres@localhost:' + PGPORT + '/fleet?host=/tmp' }); await db.connect();
+  const q = (s, a) => db.query(s, a).then(r => r.rows);
+  await db.query("delete from storage.objects; truncate public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', primary_color='#ac322e', header_color='#2b2b2b', required_tickets=null");
+  await ctl('up'); await ctl('appup');
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const errors = [];
+  const mk = async (opts) => { const c = await browser.newContext(Object.assign({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, acceptDownloads: true }, opts || {})); const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); return { c, p }; };
+
+  const A = await mk({ viewport: { width: 1280, height: 900 }, isMobile: false, hasTouch: false });
+  await go(A.p, '', 'form[data-form=login]'); await A.p.click('text=Create an account');
+  await A.p.fill('form[data-form=signup] [name=name]', 'Olivia Owner'); await A.p.fill('form[data-form=signup] [name=email]', 'owner@anarchy.test'); await A.p.fill('form[data-form=signup] [name=password]', 'OwnerPass1!');
+  await A.p.click('form[data-form=signup] button'); await A.p.waitForSelector('text=Reminders'); await synced(A.p);
+  await A.p.goto(APP + '#/users');
+  await A.p.fill('form[data-form=user-new] [name=name]', 'Wes Worker'); await A.p.fill('form[data-form=user-new] [name=email]', 'wes@anarchy.test'); await A.p.fill('form[data-form=user-new] [name=password]', 'Worker123!');
+  await A.p.click('form[data-form=user-new] button'); await A.p.waitForSelector('text=Account created for Wes Worker'); await syncNow(A.p);
+  const wes = (await q("select id from profiles where email='wes@anarchy.test'"))[0].id;
+  const owner = (await q("select id from profiles where email='owner@anarchy.test'"))[0].id;
+
+  const storeRoot = (process.env.FAKE_STORAGE_DIR || '/tmp/fake-storage') + '/safety-files/';
+  const wc = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
+  const empPath = 'wallet-cards/' + wes + '/' + wc + '-employer.pdf';
+  const prevPath = 'wallet-cards/' + wes + '/' + wc + '-front.png';
+  const empPdf = fs.readFileSync(__dirname + '/fixtures/safety-cards/whmis-wes.pdf');
+  const prevPng = fs.readFileSync(__dirname + '/fixtures/safety-cards/workhub-front.png');
+  fs.mkdirSync(path.dirname(storeRoot + empPath), { recursive: true });
+  fs.writeFileSync(storeRoot + empPath, empPdf);
+  fs.writeFileSync(storeRoot + prevPath, prevPng);
+  await db.query("insert into storage.objects(bucket_id, name, owner, metadata) values ('safety-files',$1,$2,$3), ('safety-files',$4,$2,$5)",
+    [empPath, owner, { size: empPdf.length, mimetype: 'application/pdf' }, prevPath, { size: prevPng.length, mimetype: 'image/png' }]);
+  await db.query("insert into public.wallet_cards(id, worker_id, title, status, employer_file_path, employer_signed_by, employer_signed_at, created_by, preview_path) values ($1,$2,'TDG (Superseded)','awaiting_driver',$3,$4, now(), $4, $5)",
+    [wc, wes, empPath, owner, prevPath]);
+
+  const E = await mk();
+  await go(E.p, '', 'form[data-form=login]');
+  await E.p.fill('form[data-form=login] [name=email]', 'wes@anarchy.test'); await E.p.fill('form[data-form=login] [name=password]', 'Worker123!'); await E.p.click('form[data-form=login] button');
+  await E.p.waitForSelector('#todo'); await synced(E.p);
+
+  await go(E.p, '#/wallet-cards/' + wc, '#sign-form');
+  await until(E.p, () => { const img = document.getElementById('wc-preview'); return !!(img && img.complete && img.naturalWidth > 0); }, null, 15000, 'unsigned preview');
+  await E.p.evaluate(() => window.scrollTo(0, 0));
+  await E.p.locator('#wc-preview').scrollIntoViewIfNeeded();
+  await shot(E.p, 'sig-placement-03-app-before-sign-phone', false);
+  await sign(E.p, '#sig-wallet'); await E.p.check('#sig-attest'); await E.p.click('#sig-save');
+  await E.p.waitForSelector('#signed-box', { timeout: 25000 }); await syncNow(E.p);
+  await until(E.p, () => { const img = document.getElementById('wc-preview'); return !!(img && img.complete && img.naturalWidth > 0); }, null, 15000, 'signed preview');
+  await E.p.evaluate(() => window.scrollTo(0, 0));
+  await E.p.locator('#wc-preview').scrollIntoViewIfNeeded();
+  await shot(E.p, 'sig-placement-04-app-after-sign-phone', false);
+
+  let diff = null, t0 = Date.now();
+  while (Date.now() - t0 < 15000) {
+    diff = await inkDiff(E.p, prevPath);
+    if (diff && diff.worker > 40) break;
+    await wait(250);
+  }
+  ok(diff && diff.w === FRONT.w && diff.h === FRONT.h, 'the signed preview is the WorkHub front-panel size (' + (diff && diff.w) + '×' + (diff && diff.h) + ')');
+  ok(diff && diff.worker > 80, 'the worker (left) line box has the new signature in it (' + (diff && diff.worker) + ' pixels changed)');
+  ok(diff && diff.employer < 30, 'the employer (right) line box is unchanged — the worker signature does not overlap it (' + (diff && diff.employer) + ' pixels changed)');
+
+  await syncNow(A.p);
+  await go(A.p, '#/wallet-cards/' + wc, '#signed-box');
+  await until(A.p, () => { const img = document.getElementById('wc-preview'); return !!(img && img.complete && img.naturalWidth > 0); }, null, 15000, 'admin signed preview');
+  await A.p.locator('#wc-preview').scrollIntoViewIfNeeded();
+  await shot(A.p, 'sig-placement-05-app-admin-after', true);
+  const ad = await inkDiff(A.p, prevPath);
+  ok(ad && ad.worker > 80 && ad.employer < 30, 'admin view of the same card also keeps the signature on the left line (worker ' + (ad && ad.worker) + ', employer ' + (ad && ad.employer) + ')');
+
+  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-fit.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -fit name');
+  ok(errors.length === 0, 'no page JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await browser.close(); await db.end();
+  console.log(`\nALL ${passed} WALLET PLACEMENT CHECKS PASSED`);
+})().catch(e => { console.error(e); process.exit(1); });

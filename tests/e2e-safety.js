@@ -393,7 +393,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   const wcOwn = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2';
   const empPath = 'wallet-cards/' + wes + '/' + wcWes + '-employer.pdf';
   const prevPath = 'wallet-cards/' + wes + '/' + wcWes + '-front.png';
-  const signedPrevPath = 'wallet-cards/' + wes + '/' + wcWes + '-front-signed.png';
+  const signedPrevPath = 'wallet-cards/' + wes + '/' + wcWes + '-front-signed-fit.png';
   const empPdf = fs.readFileSync(__dirname + '/fixtures/safety-cards/whmis-wes.pdf');
   const prevPng = fs.readFileSync(__dirname + '/fixtures/safety-cards/wallet-hos-front.png');
   const storeRoot = (process.env.FAKE_STORAGE_DIR || '/tmp/fake-storage') + '/safety-files/';
