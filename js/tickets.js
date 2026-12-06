@@ -99,10 +99,24 @@
       for (i = 0; i < n; i++) if (A.num[i] !== B.num[i]) return false;
       return true;
     }
-    function customerRow(name) {
-      var key = rateCustKey(name), rows = S().list('customer_rates');
-      return (key && rows.filter(function (r) { return !r.is_default && rateCustKey(r.customer) === key; })[0]) || null;
+    // Dated rate history: a customer can have several cards, each with its own "Rates effective date".
+    // A load uses the card in effect on its ticket date (latest effective date on or before it; a blank date counts
+    // as "from the start"). A load dated before every card uses the earliest card. With one card per customer this
+    // is exactly the old behaviour. No date given = the card in effect today.
+    function effOf(r) { return String((r && r.effective_date) || '').slice(0, 10); }
+    function versionOn(list, day) {
+      if (!list || !list.length) return null;
+      var d = String(day || C.today()).slice(0, 10), pick = null;
+      list.forEach(function (r) { if (effOf(r) <= d && (!pick || effOf(r) > effOf(pick))) pick = r; });
+      return pick || list[0];
     }
+    function byEff(list) { return list.slice().sort(function (a, b) { return effOf(a) < effOf(b) ? -1 : effOf(a) > effOf(b) ? 1 : 0; }); }
+    function customerVersions(name) {
+      var key = rateCustKey(name);
+      if (!key) return [];
+      return byEff(S().list('customer_rates').filter(function (r) { return !r.is_default && !r.deleted && rateCustKey(r.customer) === key; }));
+    }
+    function customerRow(name, day) { return versionOn(customerVersions(name), day); }
     function defaultRow() { return S().list('customer_rates').filter(function (r) { return r.is_default; })[0] || null; }
     function laneLabel(l) {
       if (!l) return '';
@@ -229,16 +243,16 @@
       return r;
     }
     function cardRates(t) {
-      var c = customerRow(t && t.customer); return c ? pickRates(c, 'customer') : withoutDefaultM3(pickRates(defaultRow(), 'default'));
+      var c = customerRow(t && t.customer, t && t.ticket_date); return c ? pickRates(c, 'customer') : withoutDefaultM3(pickRates(defaultRow(), 'default'));
     }
     // live rates: lane+axles > lane any-axles > customer+axles > customer card > Default (hourly / wait / chain-up only; no default per-m³).
     // Wait / chain-up / other stay on the card. A ticket with no lane and no customer (or axle) main rate has no amount.
     function liveRates(t) {
-      var own = customerRow(t && t.customer), card = own || defaultRow(), lane = matchLane(t);
+      var own = customerRow(t && t.customer, t && t.ticket_date), card = own || defaultRow(), lane = matchLane(t);
       if (lane) return mergeLane(card, lane, 'lane');
       var ar = axleRow(t && t.customer, ticketAxles(t));
       if (ar) return mergeAxle(card, ar, 'customer');
-      if (own) return pickRates(own, 'customer');
+      if (own) { var pr = pickRates(own, 'customer'); pr.history = customerVersions(t.customer).length > 1; return pr; }
       return withoutDefaultM3(pickRates(defaultRow(), 'default'));
     }
     // charged rates: special override, else approval snapshot, else a lane the office picked, else the live match. Admin only.
@@ -252,7 +266,7 @@
         return r;
       }
       if (o && o.source === 'lane' && o.lane_id) {
-        var picked = S().get('lane_rates', o.lane_id), card = customerRow(t.customer) || defaultRow();
+        var picked = S().get('lane_rates', o.lane_id), card = customerRow(t.customer, t.ticket_date) || defaultRow();
         return picked ? mergeLane(card, picked, 'lane') : pickRates(o, 'lane');
       }
       return liveRates(t);
@@ -298,7 +312,7 @@
       if (r.src === 'approved') return 'locked when approved' + (lane ? ' (lane: ' + lane + ')' : '');
       if (r.src === 'lane') return 'lane rates' + (lane ? ': ' + lane : '');
       if (r.axle_row) return 'customer rates · ' + r.axle_row.axles + ' axles';
-      if (r.src === 'customer') return 'customer rates';
+      if (r.src === 'customer') return 'customer rates' + (r.effective_date && r.history ? ' from ' + r.effective_date : '');
       if (r.src === 'default' && !hasMainRate(r)) return 'no rate set';
       return 'default rates';
     }
@@ -319,7 +333,7 @@
     }
     function canApprove(t) { return hasMainRate(ratesFor(t)); }
     function rateHref(t) {
-      var c = (t.customer || '').trim() ? customerRow(t.customer) : null;
+      var c = (t.customer || '').trim() ? customerRow(t.customer, t.ticket_date) : null;
       if (c) return '#/load-rate/' + c.id;
       if ((t.customer || '').trim()) return '#/load-rate/new?customer=' + encodeURIComponent(t.customer.trim());
       return '#/load-rate/default';
@@ -955,7 +969,7 @@
           if (ov) return S().save('load_ticket_rates', Object.assign({}, cur || {}, ov, { id: rid, source: 'override', lane_id: null, lane_from: null, lane_to: null, axles: axles, deleted: false }));
           var want = d.lt_lane || 'auto', lane = (want && want !== 'auto') ? S().get('lane_rates', want) : null;
           if (lane) {
-            var m = mergeLane(customerRow(row.customer) || defaultRow(), lane, 'lane');
+            var m = mergeLane(customerRow(row.customer, row.ticket_date) || defaultRow(), lane, 'lane');
             return S().save('load_ticket_rates', Object.assign({}, cur || {}, {
               id: rid, source: row.status === 'approved' ? 'approved' : 'lane', basis: m.basis,
               rate_m3: m.rate_m3, rate_hour: m.rate_hour, rate_wait: m.rate_wait, chainup_charge: m.chainup_charge,
@@ -1044,7 +1058,9 @@
     var IMPORT = null;
     function pageRates() {
       if (!admin()) return C.go('#/loads');
-      var rows = S().list('customer_rates').filter(function (r) { return !r.is_default; }).sort(function (a, b) { return String(a.customer).localeCompare(String(b.customer)); }), def = defaultRow();
+      var seenCust = {}, rows = S().list('customer_rates').filter(function (r) { return !r.is_default; }).sort(function (a, b) { return String(a.customer).localeCompare(String(b.customer)); })
+        .filter(function (r) { var k = custKey(r.customer); if (customerVersions(r.customer).length < 2) return true; if (seenCust[k]) return false; seenCust[k] = 1; return true; })
+        .map(function (r) { return customerVersions(r.customer).length < 2 ? r : customerRow(r.customer); }), def = defaultRow();
       var missing = distinct('customer').filter(function (c) { return !customerRow(c); });
       var preview = '', lanePreview = '';
       if (IMPORT) {
@@ -1091,7 +1107,7 @@
         '<label class="btn sec" id="lr-lane-import-btn">' + icon('upload') + ' Import lanes CSV<input type="file" accept=".csv,text/csv" data-lt-lane-csv hidden></label></div></div>' + preview + lanePreview +
         '<div class="card table-wrap"><table class="tbl" id="lr-table"><thead><tr><th>Customer</th><th>Billing</th><th class="num">$ / m³</th><th class="num">$ / hour</th><th class="num">$ / wait hour</th><th class="num">$ / chain-up</th><th>FSC</th><th>Other charges</th><th></th></tr></thead><tbody>' +
         (def ? '<tr data-lr="default">' + rateLine(def) + '<td><a href="#/load-rate/default">Edit</a></td></tr>' : '<tr data-lr="default"><td><b>Default</b> <span class="muted">(customers without their own rate)</span></td><td colspan="7" class="muted">Not set</td><td><a href="#/load-rate/default">Set</a></td></tr>') +
-        rows.map(function (r) { return '<tr data-lr="' + r.id + '">' + rateLine(r) + '<td><a href="#/load-rate/' + r.id + '">Edit</a></td></tr>' + laneRows(r.customer); }).join('') + '</tbody></table></div>' +
+        rows.map(function (r) { var nv = customerVersions(r.customer).length; return '<tr data-lr="' + r.id + '">' + rateLine(r) + '<td><a href="#/load-rate/' + r.id + '">Edit</a><div><a href="#/load-rate/' + r.id + '/history" class="lr-hist-link" data-hist="' + r.id + '">' + (nv > 1 ? 'History (' + nv + ')' : 'History') + '</a></div></td></tr>' + laneRows(r.customer); }).join('') + '</tbody></table></div>' +
         (missing.length ? '<h2>Customers on tickets without their own rate</h2><div class="card" id="lr-missing"><div class="chips">' + missing.map(function (c) { return '<a class="chip" href="#/load-rate/new?customer=' + encodeURIComponent(c) + '">' + esc(c) + ' <span class="muted">+ add rate</span></a>'; }).join('') + '</div><p class="muted">These use the default rate' + (def ? '' : ' (not set, so they are not charged)') + '.</p></div>' : '') +
         '<div class="card"><b>How billing works</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>A ticket uses a matching <b>lane</b> (customer + from/to, and axle count when the lane has one), else a <b>per-axle</b> customer rate, else the customer card (name matched ignoring capitals and spaces), else the Default row. Lane billing and per-axle rates override the card\'s $/m³ and $/hour (and FSC if that row sets one). Wait, chain-up and other charges always come from the customer card. Wait is $150/hour for every customer.</li>' +
         '<li>Matching prefers: lane + axles, then lane for any axles, then customer + axles, then the customer card, then Default. An exact from/to match beats a one-sided (one end blank) match.</li>' +
@@ -1099,6 +1115,7 @@
         '<li>Wait hours × $/wait hour and chain-ups × $/chain-up are always added when those rates are filled in. Wait hours are separate from hours. A blank rate is not charged.</li>' +
         '<li><b>Fuel surcharge</b> as a percent is taken on volume $, hourly $ and wait — never on chain-ups. It can also be a $ per hour or $ per m³. It has its own effective date so you can update it when fuel changes, and it is added to the ticket total. Drivers never see FSC.</li>' +
         '<li><b>Other charges</b> (disposal, pad, etc.) can auto-apply from the customer card, or be added by hand on one ticket. Units: flat, per ticket, per m³, or per hour.</li>' +
+        '<li><b>Rate history</b>: a customer can have dated cards (<i>History → Add dated rate</i>). Each load is priced with the card in effect on its ticket date — the latest card whose effective date is on or before that day. The Rates table shows the card in effect today. Approved loads keep the rates locked when they were approved.</li>' +
         '<li>A ticket cannot be approved until a main charge rate is set. When you approve a ticket its rates, FSC and other charges are locked onto it, so later rate changes only affect tickets not yet approved.</li>' +
         '<li>Whether an employee can see rates is a switch per person (<b>Users → Edit → Can see rates</b>). It is on by default, so a driver sees the lane rates and their pay breakdown on their phone until you turn it off; when it is off the database sends them no rates at all and their phone drops the ones it had. An <b>Hourly</b> employee is paid hours × their hourly wage, not a % of these rates.</li></ul></div>');
     }
@@ -1106,38 +1123,87 @@
       if (!admin()) return C.go('#/loads');
       var isDef = id === 'default', r = isDef ? defaultRow() : id === 'new' ? null : S().get('customer_rates', id);
       if (id !== 'new' && !isDef && !r) return C.layout('Rates', '<h1>Rates</h1><div class="card muted">That rate is not on this device. <a href="#/load-rates">Back to rates</a></div>');
+      var from = id === 'new' && q.from ? S().get('customer_rates', q.from) : null, isVer = !!(from && !from.is_default);
+      if (isVer) {
+        var ver = customerRow(from.customer) || from;
+        r = Object.assign({}, ver, { id: null, effective_date: q.date || '', source: '', notes: '' });
+      }
+      var hist = !isDef && r && r.customer ? customerVersions(r.customer) : [];
       r = r || { customer: id === 'new' ? q.customer || '' : '', basis: 'both', rate_wait: WAIT_ALL, fsc_type: 'none', other_charges: [], confidence: q.confidence || 'unknown' };
       var nf = function (l, n, x, hint) { return C.field(l, n, x == null ? '' : x, { type: 'number', step: '0.01', hint: hint, extra: 'min="0" max="100000" inputmode="decimal"' }); };
-      C.layout(isDef ? 'Default rate' : r.id ? 'Rate for ' + r.customer : 'New customer rate',
-        '<div class="page-head"><div><div class="eyebrow"><a href="#/load-rates">Rates</a></div><h1>' + (isDef ? 'Default rate' : r.id ? esc(r.customer) : 'New customer rate') + '</h1></div></div>' +
-        '<form data-form="lt-rate" data-id="' + (isDef ? DEFAULT_ID : r.id || '') + '" data-default="' + (isDef ? '1' : '') + '" class="card" id="lr-form"><div class="grid">' +
-        (isDef ? '' : C.field('Customer *', 'customer', r.customer || '', { required: true, placeholder: 'as written on the tickets', extra: 'list="lr-customers" autocomplete="off"' })) +
+      var histTo = isVer ? '#/load-rate/' + from.id + '/history' : '';
+      C.layout(isDef ? 'Default rate' : isVer ? 'New dated rate for ' + r.customer : r.id ? 'Rate for ' + r.customer : 'New customer rate',
+        '<div class="page-head"><div><div class="eyebrow"><a href="#/load-rates">Rates</a>' + (isVer || (r.id && hist.length > 1) ? ' · <a href="#/load-rate/' + (isVer ? from.id : r.id) + '/history">' + esc(r.customer) + ' history</a>' : '') + '</div><h1>' + (isDef ? 'Default rate' : isVer ? 'New dated rate · ' + esc(r.customer) : r.id ? esc(r.customer) : 'New customer rate') + '</h1></div></div>' +
+        (isVer ? '<div class="flash warn" id="lr-ver-note">Copied from the card in effect today. Set the date these rates start and change what is different. Loads dated on or after that day use this card; earlier loads keep the earlier card. Approved loads are not changed.</div>' : '') +
+        (!isVer && r.id && hist.length > 1 ? '<div class="flash warn" id="lr-ver-note">This is the ' + esc(r.customer) + ' card ' + (r.effective_date ? 'from ' + esc(r.effective_date) : 'with no start date (from the start)') + ' — one of ' + hist.length + ' dated cards. <a href="#/load-rate/' + r.id + '/history">See the history</a>.</div>' : '') +
+        '<form data-form="lt-rate" data-id="' + (isDef ? DEFAULT_ID : r.id || '') + '" data-default="' + (isDef ? '1' : '') + '" data-version="' + (isVer ? '1' : '') + '" data-back="' + histTo + '" class="card" id="lr-form"><div class="grid">' +
+        (isDef ? '' : isVer ? '<input type="hidden" name="customer" value="' + esc(r.customer) + '">' : C.field('Customer *', 'customer', r.customer || '', { required: true, placeholder: 'as written on the tickets', extra: 'list="lr-customers" autocomplete="off"' })) +
         C.select('Billing', 'basis', BASIS, r.basis) + nf('$ per m³', 'rate_m3', r.rate_m3) + nf('$ per hour', 'rate_hour', r.rate_hour) + nf('$ per wait hour', 'rate_wait', r.rate_wait) + nf('$ per chain-up', 'chainup_charge', r.chainup_charge, 'flat, each') +
         C.select('Fuel surcharge', 'fsc_type', FSC_TYPES, r.fsc_type || 'none') + nf('FSC value', 'fsc_value', r.fsc_value) + C.field('FSC effective date', 'fsc_effective', r.fsc_effective || '', { type: 'date' }) +
-        C.field('Rates effective date', 'effective_date', r.effective_date || '', { type: 'date' }) + C.field('Source', 'source', r.source || '', { placeholder: 'rate sheet, email, entered by hand…' }) +
+        C.field(isVer ? 'Rates effective date *' : 'Rates effective date', 'effective_date', r.effective_date || '', isVer ? { type: 'date', required: true } : { type: 'date' }) + C.field('Source', 'source', r.source || '', { placeholder: 'rate sheet, email, entered by hand…' }) +
         C.select('Confidence', 'confidence', [['known', 'Known — from a rate sheet'], ['unknown', 'Unknown / manual — entered by hand']], r.confidence || 'known') + '</div>' +
         '<label>Other charges</label><p class="muted" style="margin:.2rem 0 .4rem">Tick Auto to put the charge on every ticket for this customer. Leave it off for charges you will add only when they come up.</p>' + chargesEditor(r.other_charges, 'rc_') +
         C.field('Notes', 'notes', r.notes || '', { type: 'textarea' }) + datalist('lr-customers', distinct('customer')) +
         '<p class="muted">Leave a rate blank to not charge that line. Changes apply to tickets that are not approved yet. Update the fuel surcharge when fuel prices change — it has its own effective date.</p>' +
-        '<div class="actions"><button class="btn" id="lr-save">' + icon('check') + ' Save rate</button>' + (r.id && !isDef ? '<button type="button" class="btn sec danger" data-act="lt-rate-delete" data-id="' + r.id + '" id="lr-delete">Delete</button>' : '') + '</div></form>');
+        '<div class="actions"><button class="btn" id="lr-save">' + icon('check') + (isVer ? ' Save dated rate' : ' Save rate') + '</button>' + (r.id && !isDef ? '<button type="button" class="btn sec danger" data-act="lt-rate-delete" data-id="' + r.id + '" id="lr-delete">Delete</button>' : '') + '</div></form>');
     }
     C.forms['lt-rate'] = function (f, d) {
       if (!admin()) return;
       var isDef = f.dataset['default'] === '1', id = f.dataset.id || null, name = isDef ? null : C.str(d.customer);
       if (!isDef && !name) return C.toast('Enter the customer name.');
-      var clash = !isDef && customerRow(name); if (clash && clash.id !== id) return C.toast('There is already a rate for ' + clash.customer + '.');
+      var isVer = f.dataset.version === '1', eff = C.dt(d.effective_date), self = id ? S().get('customer_rates', id) : null;
+      if (isVer && !eff) return C.toast('Enter the date these rates start.');
+      if (!isDef && (isVer || (self && customerVersions(self.customer).length > 1 && rateCustKey(self.customer) === rateCustKey(name)))) {
+        var same = customerVersions(name).filter(function (v) { return v.id !== id && effOf(v) === (eff || ''); })[0];
+        if (same) return C.toast('There is already a ' + same.customer + ' rate starting ' + (eff || '(no date)') + '. Edit that one instead.');
+      } else {
+        var clash = !isDef && customerRow(name); if (clash && clash.id !== id) return C.toast('There is already a rate for ' + clash.customer + '.');
+      }
       var m = { rate_m3: C.num(d.rate_m3), rate_hour: C.num(d.rate_hour), rate_wait: C.num(d.rate_wait), chainup_charge: C.num(d.chainup_charge), fsc_value: C.num(d.fsc_value), other_charges: readCharges(f, 'rc_') };
       if ([m.rate_m3, m.rate_hour, m.rate_wait, m.chainup_charge, m.fsc_value].concat(m.other_charges.map(function (c) { return c.amount; })).some(function (x) { return x != null && (x < 0 || x > 100000); })) return C.toast('Rates must be between 0 and 100000.');
       if (isDef && m.rate_m3 != null) return C.toast('There is no default per-m³ rate. Add a lane or a customer rate instead.');
       var old = id ? S().get('customer_rates', id) : null;
       S().save('customer_rates', Object.assign({}, old || {}, m, { id: id || window.FleetSync.uuid(), customer: name, is_default: isDef, basis: ['m3', 'hourly'].indexOf(d.basis) >= 0 ? d.basis : 'both',
         fsc_type: ['percent', 'hour', 'm3'].indexOf(d.fsc_type) >= 0 ? d.fsc_type : 'none', fsc_effective: C.dt(d.fsc_effective), effective_date: C.dt(d.effective_date), source: C.str(d.source), confidence: d.confidence === 'unknown' ? 'unknown' : 'known', notes: C.str(d.notes), created_by: old ? old.created_by : me().id, deleted: false }))
-        .then(function () { C.flash('ok', 'Rate saved.'); C.go('#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
+        .then(function () { C.flash('ok', isVer ? 'Dated rate saved.' : 'Rate saved.'); C.go(f.dataset.back || '#/load-rates'); }).catch(function (e) { C.toast('Could not save: ' + (e && e.message || e)); });
+    };
+    // Rate history for one customer: every dated card, newest first, which one is in effect today,
+    // and how many loads not yet approved each one prices. Add a dated card (copied from today's), edit, or delete one that is not in effect today.
+    function prevDay(ymd) { var d = new Date(ymd + 'T12:00:00'); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + C.pad(d.getMonth() + 1) + '-' + C.pad(d.getDate()); }
+    function pageRateHistory(id) {
+      if (!admin()) return C.go('#/loads');
+      var r = S().get('customer_rates', id);
+      if (!r || r.is_default) return C.layout('Rates', '<h1>Rate history</h1><div class="card muted">That rate is not on this device. <a href="#/load-rates">Back to rates</a></div>');
+      var list = customerVersions(r.customer), now = customerRow(r.customer), key = rateCustKey(r.customer), today = C.today();
+      var open = all().filter(function (t) { return !t.deleted && t.status !== 'approved' && rateCustKey(t.customer) === key; });
+      var x = function (v) { return v == null ? '<span class="muted">—</span>' : money(v); };
+      var rowsHtml = list.slice().reverse().map(function (v) {
+        var j = list.indexOf(v), nextEff = list[j + 1] ? effOf(list[j + 1]) : '';
+        var state = v === now ? '<span class="badge b-ok">In effect now</span>' : (effOf(v) > today ? '<span class="badge b-window2">Starts later</span>' : '<span class="badge">Earlier</span>');
+        var n = open.filter(function (t) { return customerRow(t.customer, t.ticket_date) === v; }).length;
+        var span = (effOf(v) ? esc(effOf(v)) : 'From the start') + (nextEff ? ' <span class="muted">to ' + esc(prevDay(nextEff)) + '</span>' : ' <span class="muted">onward</span>');
+        return '<tr data-ver="' + v.id + '" data-eff="' + esc(effOf(v)) + '"><td><b>' + span + '</b><div>' + state + '</div>' + (v.source ? '<div class="muted">' + esc(v.source) + '</div>' : '') + '</td><td>' + esc(BASIS_SHORT[v.basis] || v.basis) + '</td><td class="num">' + x(v.rate_m3) + '</td><td class="num">' + x(v.rate_hour) + '</td><td class="num">' + x(v.rate_wait) + '</td><td class="num">' + x(v.chainup_charge) + '</td><td>' + esc(fscLabel(v) || '—') + '</td><td class="num">' + n + '</td><td><a href="#/load-rate/' + v.id + '">Edit</a>' +
+          (v !== now && list.length > 1 ? '<div><a href="#" data-act="lt-ver-delete" data-id="' + v.id + '" class="danger">Delete</a></div>' : '') + '</td></tr>';
+      }).join('');
+      C.layout('Rate history · ' + r.customer, '<div class="page-head"><div><div class="eyebrow"><a href="#/load-rates">Rates</a></div><h1>' + esc(r.customer) + ' · rate history</h1></div><div class="actions"><a class="btn" href="#/load-rate/new?from=' + r.id + '" id="lr-ver-add">' + icon('plus') + ' Add dated rate</a></div></div>' +
+        '<div class="card table-wrap"><table class="tbl" id="lr-hist"><thead><tr><th>Effective</th><th>Billing</th><th class="num">$ / m³</th><th class="num">$ / hour</th><th class="num">$ / wait hour</th><th class="num">$ / chain-up</th><th>FSC</th><th class="num">Open loads</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+        '<div class="card"><b>How dated rates work</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>Each load uses the card in effect on its ticket date. A load dated before the first card uses the first card.</li><li><b>Open loads</b> = loads not approved yet that this card prices today. Approved loads keep the rates locked when they were approved, so adding or changing a dated card never changes them.</li><li>Lanes and per-axle rates are not dated; they still override $/m³ and $/hour. Wait, chain-up, FSC and other charges come from the dated card.</li></ul></div>');
+    }
+    C.acts['lt-ver-delete'] = function (el) {
+      if (!admin()) return;
+      var row = S().get('customer_rates', el.dataset.id); if (!row) return;
+      var list = customerVersions(row.customer);
+      if (list.length < 2 || customerRow(row.customer) === row) return C.toast('The card in effect today cannot be deleted here.');
+      var keep = list.filter(function (v) { return v !== row; })[0];
+      if (!window.confirm('Delete the ' + row.customer + ' rate ' + (row.effective_date ? 'starting ' + row.effective_date : 'with no start date') + '? Loads not approved yet in that period will use the card before it (or the first card).')) return;
+      S().remove('customer_rates', row.id).then(function () { C.flash('ok', 'Dated rate deleted.'); C.go('#/load-rate/' + keep.id + '/history'); });
     };
     C.acts['lt-rate-delete'] = function (el) {
       if (!admin()) return;
       var row = S().get('customer_rates', el.dataset.id); if (!row) return;
-      if (!window.confirm('Delete the rate for ' + (row.is_default ? 'Default' : (row.customer || 'this customer')) + '? Tickets that are not approved yet will use the default rate.')) return;
+      var others = row.is_default ? 0 : customerVersions(row.customer).length - 1;
+      if (!window.confirm(others > 0 ? 'Delete the ' + row.customer + ' rate ' + (row.effective_date ? 'starting ' + row.effective_date : 'with no start date') + '? ' + row.customer + ' has ' + others + ' other dated rate' + (others === 1 ? '' : 's') + '; loads not approved yet will use those.'
+        : 'Delete the rate for ' + (row.is_default ? 'Default' : (row.customer || 'this customer')) + '? Tickets that are not approved yet will use the default rate.')) return;
       S().remove('customer_rates', el.dataset.id).then(function () { C.flash('ok', 'Rate deleted.'); C.go('#/load-rates'); });
     };
 
@@ -2026,9 +2092,9 @@
       if (!ratesOn()) return [];
       return S().list('driver_customer_pay_rates') || [];
     }
-    function payCard(customer) {
+    function payCard(customer, day) {
       var key = rateCustKey(customer), rows = payCardRows();
-      return (key && rows.filter(function (r) { return !r.deleted && !r.is_default && rateCustKey(r.customer) === key; })[0])
+      return (key && versionOn(byEff(rows.filter(function (r) { return !r.deleted && !r.is_default && rateCustKey(r.customer) === key; })), day))
         || rows.filter(function (r) { return !r.deleted && r.is_default; })[0]
         || null;
     }
@@ -2051,7 +2117,7 @@
     function payBaseFor(t) {
       var lh = lineHaulFor(t);
       if (!lh) return null;
-      var lane = lh.lane, card = payCard(t && t.customer), parts = {
+      var lane = lh.lane, card = payCard(t && t.customer, t && t.ticket_date), parts = {
         cube: { qty: lh.volume, rate: lh.rate, amount: lh.amount }
       };
       var hourRate = (lane && lane.rate_hour != null && lane.rate_hour !== '') ? +lane.rate_hour
@@ -2548,6 +2614,7 @@
       if ((m = p.match(/^\/load\/([0-9a-fA-F-]{36})$/))) { pageForm(q, m[1]); return true; }
       if (p === '/load-rates') { pageRates(); return true; }
       if ((m = p.match(/^\/load-rate\/(new|default|[0-9a-fA-F-]{36})$/))) { pageRateForm(q, m[1]); return true; }
+      if ((m = p.match(/^\/load-rate\/([0-9a-fA-F-]{36})\/history$/))) { pageRateHistory(m[1]); return true; }
       if ((m = p.match(/^\/load-lane\/(new|[0-9a-fA-F-]{36})$/))) { pageLaneForm(q, m[1]); return true; }
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
       if (p === '/my-pay') { pagePay(q, me().id); return true; }

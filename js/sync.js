@@ -30,7 +30,7 @@
     driver_pay_settings: ['id', 'driver_id', 'pay_percent', 'updated_by', 'deleted', 'created_at', 'updated_at'],
     driver_pay_access: ['id', 'driver_id', 'can_see_rates', 'pay_type', 'hourly_wage', 'updated_by', 'deleted', 'created_at', 'updated_at'], // admin writes; the employee only reads their own row
     driver_line_haul_lanes: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'rate_hour', 'effective_date', 'deleted', 'created_at', 'updated_at'],
-    driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'deleted', 'created_at', 'updated_at'],
+    driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_ticket_pay: ['id', 'driver_id', 'ticket_date', 'driver_pay', 'pay_percent', 'matched', 'deleted', 'created_at', 'updated_at'], // own pay per ticket, only while Can see rates is off
     worker_names: ['id', 'full_name', 'active', 'deleted', 'updated_at'],
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
