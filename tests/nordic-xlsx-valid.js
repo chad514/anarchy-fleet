@@ -11,7 +11,7 @@ function input() {
   const t = (o) => Object.assign({ status: 'approved', unit_id: 'u1', driver_id: 'd1', driver_name: 'Kyle Gross', wait_hours: 0, chain_ups: 0 }, o);
   const tickets = [
     t({ ticket_date: '2026-12-01', ticket_number: '156933', customer: 'Kelt Exploration Ltd.', volume_m3: 28, _r: { basis: 'm3', rate_m3: 24 } }),
-    t({ ticket_date: '2026-12-02', ticket_number: '156938', customer: 'Whitecap', volume_m3: 30, wait_hours: 0.5, chain_ups: 2, _r: { basis: 'm3', rate_m3: 41, rate_wait: 150, chainup_charge: 100 } }),
+    t({ ticket_date: '2026-12-02', ticket_number: '156938', customer: 'Whitecap', volume_m3: 30, wait_hours: 0.5, chain_ups: 2, _r: { basis: 'm3', rate_m3: 41, rate_wait: 150, chainup_charge: 100, fsc_type: 'percent', fsc_value: 8 } }),
     t({ ticket_date: '2026-12-03', ticket_number: '156950', customer: 'Arc', hours: 7.5, _r: { basis: 'hourly', rate_hour: 197.12 }, unit_id: 'u2', driver_name: 'Brandon Pike' }),
     t({ ticket_date: '2026-12-03', ticket_number: '', customer: 'Kelt', volume_m3: 20, hours: 2, _r: { basis: 'both', rate_m3: 24, rate_hour: 215 }, unit_id: 'u3' }),
     t({ ticket_date: '2026-11-30', ticket_number: '1', customer: 'Kelt', volume_m3: 20, _r: { basis: 'm3', rate_m3: 24 } }), // another month
@@ -46,8 +46,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nordic-valid-'));
   const lint = spawnSync('python3', [LINT, out], { encoding: 'utf8' });
   ok(lint.status === 0 && /\nOK\n$/.test('\n' + lint.stdout), 'workbook lints clean in ' + tz + (lint.status ? ':\n' + String(lint.stdout).split('\n').slice(0, 12).join('\n') : ''));
   const totals = {}; String(lint.stdout).split('\n').forEach((l) => { const m = /^TOTAL (\S+) (\S+)$/.exec(l); if (m) totals[m[1]] = +m[2]; });
-  // C850: Kelt 28x24 = 672; Whitecap 30x41 + wait 0.5x150 = 1305 (the 2 chain-ups go to the Chain Up column, not the total)
-  ok(totals.C850 === 672 + 1230 + 75, 'C850 total subject to brokerage is lines + wait (' + totals.C850 + ') in ' + tz);
+  // C850: Kelt 28x24 = 672 (no FSC on file, row left blank); Whitecap 30x41 + wait 0.5x150 = 1305, plus 8% FSC on that base (104.40). Chain-ups stay out of FSC and out of subject-to-brokerage.
+  ok(totals.C850 === 672 + 1230 + 75 + 104.4, 'C850 total subject to brokerage is lines + wait + filled FSC (' + totals.C850 + ') in ' + tz);
   ok(totals['379'] === 7.5 * 197.12 && Math.abs(totals.C895 - (20 * 24 + 2 * 215)) < 0.005 && totals.C851 === 0, 'other tabs total correctly, idle tabs are 0 in ' + tz);
   if (tz === 'America/Edmonton') fs.copyFileSync(out, path.join(dir, 'main.xlsx'));
 });
@@ -65,7 +65,28 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nordic-valid-'));
   ok(f && f.formula === 'IF(ISNUMBER(SEARCH("CHAIN",B13)),D13*E13,0)' && g && g.formula === 'D13*E13-F13' && g.result === 672, 'Chain Up and Amount are real formulas with a cached result');
   ok(ws.getCell('H13').value === 'Kyle', 'driver first name sits in the hidden-from-print column H');
   const fsc = [ws.getCell('B14').value, ws.getCell('D14').value, ws.getCell('E14').value];
-  ok(fsc[0] === 'Fuel Surcharge' && fsc[1] === 672 && fsc[2] == null, 'Fuel Surcharge row: base dollars of the line, no rate (the FSC % is Nordic\'s to fill)');
+  ok(fsc[0] === 'Fuel Surcharge' && fsc[1] === 672 && fsc[2] == null, 'Kelt Fuel Surcharge row: base dollars of the line, rate left blank (no FSC on file for Kelt)');
+  // Whitecap ticket 156938: 30 m3 x $41 = $1,230 line, 0.5 h wait x $150, 2 chain-ups x $100. FSC base is line + wait; rate is 8%.
+  let found = false;
+  for (let r = 13; r <= 40; r++) {
+    if (ws.getCell(r, 2).value === 'Whitecap' && ws.getCell(r, 3).value === 156938) {
+      ok(ws.getCell(r + 1, 2).value === 'Wait Time' && ws.getCell(r + 1, 4).value === 0.5 && ws.getCell(r + 1, 5).value === 150, 'Whitecap wait row is present and billed');
+      ok(ws.getCell(r + 2, 2).value === 'Chain Up' && ws.getCell(r + 2, 4).value === 2 && ws.getCell(r + 2, 5).value === 100, 'Whitecap chain-up row is present and billed');
+      const fscCell = ws.getCell(r + 3, 5).value, fscAmt = ws.getCell(r + 3, 7).value;
+      ok(ws.getCell(r + 3, 2).value === 'Fuel Surcharge' && ws.getCell(r + 3, 4).value === 1230 + 75,
+        'FSC base is line-haul + wait ($1,305), excluding chain-ups (got ' + ws.getCell(r + 3, 4).value + ')');
+      ok(fscCell === 0.08 || (fscCell && fscCell.result == null && +fscCell === 0.08), 'Whitecap FSC rate is filled as 8% (0.08), got ' + JSON.stringify(fscCell));
+      ok(fscAmt && Math.abs((fscAmt.result != null ? fscAmt.result : fscAmt) - 104.4) < 0.005, 'Whitecap FSC amount is $104.40 (1305 × 8%)');
+      found = true; break;
+    }
+  }
+  ok(found, 'Whitecap ticket 156938 is on the C850 tab');
+  const FleetNordic = require(path.join(root, 'js/nordic-export.js'));
+  ok(FleetNordic.ticketsToInput([], {}).blank_fsc_customers, 'ticketsToInput reports blank_fsc_customers');
+  const miss = FleetNordic.ticketsToInput([
+    { status: 'approved', ticket_date: '2026-12-01', ticket_number: '1', customer: 'Kelt', volume_m3: 28, unit_id: 'u1', driver_id: 'd1', _r: { basis: 'm3', rate_m3: 24 } }
+  ], { month: '2026-12', unitNumber: () => 'C850', ratesFor: (t) => t._r });
+  ok(miss.blank_fsc_customers.join() === 'Kelt', 'customers with no FSC on file are listed (got ' + miss.blank_fsc_customers.join() + ')');
   ok(Object.keys(ws.tables).length === 1 && ws.tables[Object.keys(ws.tables)[0]].table.columns.length === 8 && ws.tables[Object.keys(ws.tables)[0]].table.headerRow === true, 'one table per tab, 8 columns, with its header row');
 
   // LibreOffice recalculates every formula from scratch: the totals it computes must equal ours
@@ -78,7 +99,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nordic-valid-'));
     ok(lo.status === 0 && csvs.length === 1, 'LibreOffice opens and converts every tab');
     const rows = fs.readFileSync(path.join(dir, csvs[0]), 'utf8').split('\n');
     const line = rows.find((l) => /Total Amt/.test(l));
-    ok(line && /,1977(\.0+)?\b|,\$?1,977/.test(line), 'LibreOffice\'s own recalculation gives total subject to brokerage $1,977.00 (' + (line || 'no total row') + ')');
+    ok(line && /,2081\.4\b|,\$?2,081\.40/.test(line), 'LibreOffice\'s own recalculation gives total subject to brokerage $2,081.40 including filled FSC (' + (line || 'no total row') + ')');
     ok(rows.some((l) => /TOTAL DUE/.test(l)) && !rows.some((l) => /^=/.test(l) || /,=[A-Z]/.test(l)), 'no formula text shows up as cell content');
   } else console.log('SKIP: LibreOffice not installed');
 

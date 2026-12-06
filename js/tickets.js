@@ -23,8 +23,8 @@
     var DEFAULT_ID = '00000000-0000-4000-8000-0000000000d1';
     var BASIS = [['both', 'Both — charge each rate that is set'], ['m3', 'Volume only (per m³)'], ['hourly', 'Hourly only (per hour)']];
     var BASIS_SHORT = { both: 'm³ + hourly', m3: 'per m³', hourly: 'hourly' };
-    var FSC_TYPES = [['none', 'No fuel surcharge'], ['percent', '% of line-haul (volume $ + hourly $)'], ['hour', '$ per hour'], ['m3', '$ per m³']];
-    var FSC_SHORT = { none: 'none', percent: '% of line-haul', hour: '$/hour', m3: '$/m³' };
+    var FSC_TYPES = [['none', 'No fuel surcharge'], ['percent', '% of line-haul and wait (not chain-ups)'], ['hour', '$ per hour'], ['m3', '$ per m³']];
+    var FSC_SHORT = { none: 'none', percent: '% of line-haul + wait', hour: '$/hour', m3: '$/m³' };
     var OC_UNITS = [['flat', 'Flat amount'], ['ticket', 'Per ticket'], ['m3', 'Per m³'], ['hour', 'Per hour']];
     var OC_SHORT = { flat: 'flat', ticket: 'per ticket', m3: 'per m³', hour: 'per hour' };
     function normCharges(list) {
@@ -37,16 +37,16 @@
       if (c.unit === 'hour') return r2((+t.hours || 0) * c.amount);
       return r2(c.amount);
     }
-    function fscAmt(r, t, linehaul) {
+    function fscAmt(r, t, base) {
       if (!r || r.fsc_type === 'none' || r.fsc_type == null || r.fsc_value == null) return 0;
-      if (r.fsc_type === 'percent') return r2(linehaul * r.fsc_value / 100);
+      if (r.fsc_type === 'percent') return r2(base * r.fsc_value / 100); // base = volume $ + hourly $ + wait; never chain-ups
       if (r.fsc_type === 'hour') return r2((+t.hours || 0) * r.fsc_value);
       if (r.fsc_type === 'm3') return r2((+t.volume_m3 || 0) * r.fsc_value);
       return 0;
     }
     function fscLabel(r) {
       if (!r || r.fsc_type === 'none' || r.fsc_value == null) return '';
-      return (r.fsc_type === 'percent' ? (r2(r.fsc_value) + '% of line-haul') : (money(r.fsc_value) + ' ' + (FSC_SHORT[r.fsc_type] || ''))) + (r.fsc_effective ? ' from ' + r.fsc_effective : '');
+      return (r.fsc_type === 'percent' ? (r2(r.fsc_value) + '% of line-haul + wait') : (money(r.fsc_value) + ' ' + (FSC_SHORT[r.fsc_type] || ''))) + (r.fsc_effective ? ' from ' + r.fsc_effective : '');
     }
     function pickRates(row, src) {
       return row ? { src: src, basis: row.basis || 'both', rate_m3: row.rate_m3, rate_hour: row.rate_hour, rate_wait: row.rate_wait, chainup_charge: row.chainup_charge,
@@ -282,7 +282,7 @@
       if (r.chainup_charge != null) z.chain = r2((+t.chain_ups || 0) * r.chainup_charge);
       z.charges = (r.other_charges || []).map(function (c) { return Object.assign({}, c, { dollars: chargeAmt(c, t) }); });
       z.other = r2(z.charges.reduce(function (n, c) { return n + c.dollars; }, 0));
-      z.fsc = fscAmt(r, t, z.vol + z.hr);
+      z.fsc = fscAmt(r, t, z.vol + z.hr + z.wait); // line-haul + wait, the way Nordic billed it; not chain-ups
       if (r.src === 'imported') { // FSC as typed on the Nordic workbook (fleet_39) belongs in the FSC column, not under Other
         var typed = r2(z.charges.reduce(function (n, c) { return n + (/^FSC as submitted/.test(c.name) ? c.dollars : 0); }, 0));
         z.fsc = r2(z.fsc + typed); z.other = r2(z.other - typed);
@@ -1097,7 +1097,7 @@
         '<li>Matching prefers: lane + axles, then lane for any axles, then customer + axles, then the customer card, then Default. An exact from/to match beats a one-sided (one end blank) match.</li>' +
         '<li><b>Billing</b> decides the main charge: <i>Volume only</i> = m³ × $/m³; <i>Hourly only</i> = hours × $/hour; <i>Both</i> = both lines (only use it if you really bill both).</li>' +
         '<li>Wait hours × $/wait hour and chain-ups × $/chain-up are always added when those rates are filled in. Wait hours are separate from hours. A blank rate is not charged.</li>' +
-        '<li><b>Fuel surcharge</b> is % of line-haul (volume $ + hourly $), or a $ per hour or $ per m³, with its own effective date so you can update it when fuel changes. It is added to the ticket total.</li>' +
+        '<li><b>Fuel surcharge</b> as a percent is taken on volume $, hourly $ and wait — never on chain-ups. It can also be a $ per hour or $ per m³. It has its own effective date so you can update it when fuel changes, and it is added to the ticket total. Drivers never see FSC.</li>' +
         '<li><b>Other charges</b> (disposal, pad, etc.) can auto-apply from the customer card, or be added by hand on one ticket. Units: flat, per ticket, per m³, or per hour.</li>' +
         '<li>A ticket cannot be approved until a main charge rate is set. When you approve a ticket its rates, FSC and other charges are locked onto it, so later rate changes only affect tickets not yet approved.</li>' +
         '<li>Whether an employee can see rates is a switch per person (<b>Users → Edit → Can see rates</b>). It is on by default, so a driver sees the lane rates and their pay breakdown on their phone until you turn it off; when it is off the database sends them no rates at all and their phone drops the ones it had. An <b>Hourly</b> employee is paid hours × their hourly wage, not a % of these rates.</li></ul></div>');
@@ -1822,6 +1822,7 @@
         customerOf: sheetCustomer,
         monthOf: workMonth, // imported tickets belong to the month of the Nordic invoice they were billed on
         ratesFor: ratesFor,
+        fscFor: liveRates, // when the locked ticket has no FSC %, use the client's current card or lane
         unitNumber: function (id) { return nordicTab(C.unitNo(id)); },
         driverName: function (id, snap) { return driverLabel(id, snap); },
         idleUnits: liveUnits().filter(function (u) { return u.type === 'truck' && !u.report_separately; }).map(function (u) { return nordicTab(u.unit_number); }),

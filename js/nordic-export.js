@@ -47,6 +47,14 @@
   // a REAL formula cell (a string starting with "=" is only text); result = the value to show until Excel recalculates
   function fx(f, result) { return { formula: String(f).replace(/^=/, ''), result: result }; }
   function r2(n) { return Math.round((+n || 0) * 100) / 100; }
+  // Nordic stores the FSC % as a fraction in the Rate column (8 → 0.08) so Amount = base × rate.
+  function fscFraction(r) {
+    if (!r || r.fsc_type !== 'percent' || r.fsc_value == null || r.fsc_value === '') return null;
+    var v = +r.fsc_value;
+    if (isNaN(v) || v <= 0) return null;
+    return r2(v) / 100;
+  }
+  function hasPercentFsc(r) { return fscFraction(r) != null; }
   function firstName(label) {
     var s = String(label || '').trim();
     if (!s) return '';
@@ -65,6 +73,7 @@
       units = +units; rate = +rate;
       if (isNaN(units) || isNaN(rate)) return;
       rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: customer, units: units, rate: rate });
+      // FSC base is line-haul + wait, the way Nordic billed it. Chain-ups are not included (they are paid after brokerage).
       if (customer !== 'Chain Up') base += units * rate;
     }
     var hasM3 = t.rate_m3 != null && t.volume_m3 != null && t.volume_m3 !== '';
@@ -85,7 +94,8 @@
     if (t.wait_hours) add('Wait Time', t.wait_hours, t.rate_wait != null ? t.rate_wait : 150);
     var chain = t.chainups != null ? t.chainups : t.chain_ups;
     if (chain) add('Chain Up', chain, t.chainup_charge);
-    rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: 'Fuel Surcharge', units: r2(base), rate: null });
+    var fsc = fscFraction(t);
+    rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: 'Fuel Surcharge', units: r2(base), rate: fsc });
     return rows;
   }
 
@@ -123,12 +133,15 @@
         var r = ratesFor(t) || {};
         var ticket = t.ticket_number;
         if (ticket != null && /^\d+$/.test(String(ticket))) ticket = +ticket;
+        var fscR = hasPercentFsc(r) ? r : ((opts.fscFor && opts.fscFor(t)) || r);
+        var custName = (opts.customerOf && opts.customerOf(t)) || nordicCustomer(t.customer);
         rows = rows.concat(linesFromTicket({
-          date: t.ticket_date, customer: (opts.customerOf && opts.customerOf(t)) || nordicCustomer(t.customer), ticket_number: ticket,
+          date: t.ticket_date, customer: custName, ticket_number: ticket,
           driver: firstName(driverNm(t.driver_id, t.driver_name)),
           volume_m3: t.volume_m3, hours: t.hours, wait_hours: t.wait_hours, chain_ups: t.chain_ups,
           basis: r.basis, rate_m3: r.rate_m3, rate_hour: r.rate_hour,
-          rate_wait: r.rate_wait, chainup_charge: r.chainup_charge
+          rate_wait: r.rate_wait, chainup_charge: r.chainup_charge,
+          fsc_type: fscR.fsc_type, fsc_value: fscR.fsc_value
         }));
       });
       var empty = !ts.length;
@@ -136,13 +149,26 @@
       if (!empty) inv += 1;
       return { name: name, invoice_no: invoice_no, rows: rows };
     });
+    var blankFsc = [];
+    sheets.forEach(function (sh) {
+      (sh.rows || []).forEach(function (row) {
+        if (row && row.customer === 'Fuel Surcharge' && (row.rate == null || row.rate === '')) {
+          // the customer is on the line-haul row of the same ticket
+          var prev = sh.rows.filter(function (x) { return x && x.ticket === row.ticket && x.customer !== 'Fuel Surcharge' && x.customer !== 'Wait Time' && x.customer !== 'Chain Up'; })[0];
+          var name = (prev && prev.customer) || 'unknown';
+          if (blankFsc.indexOf(name) < 0) blankFsc.push(name);
+        }
+      });
+    });
+    blankFsc.sort();
     return {
       billing_for: billingFor(month),
       invoice_date: invoiceDate(month),
       brokerage_pct: brokerage,
       sheets: sheets,
       next_invoice_no: inv,
-      blank_ticket_numbers: list.filter(function (t) { return !t.ticket_number; }).length
+      blank_ticket_numbers: list.filter(function (t) { return !t.ticket_number; }).length,
+      blank_fsc_customers: blankFsc
     };
   }
 
@@ -284,6 +310,7 @@
       ws.getCell(r, 3).value = row.ticket == null || row.ticket === '' ? null : row.ticket;
       ws.getCell(r, 4).value = row.units == null ? null : row.units;
       ws.getCell(r, 5).value = row.rate == null ? null : row.rate;
+      if (row.customer === 'Fuel Surcharge' && row.rate != null) setFmt(ws.getCell(r, 5), '0.00%'); // 0.08 displays as 8.00%
       ws.getCell(r, 8).value = row.driver == null ? null : row.driver;
       applyStyle(ws.getCell(r, 8), stData[7]);
     }
@@ -599,7 +626,7 @@
 
   function summarizeSheets(data) {
     var byTruck = [], byDriver = {}, byCust = {}, tickets = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
-    var lines = 0, wait = 0, chain = 0;
+    var lines = 0, wait = 0, chain = 0, fsc = 0;
     (data.sheets || []).forEach(function (sh) {
       var tLine = 0, tWait = 0, tChain = 0, seen = {};
       (sh.rows || []).forEach(function (row) {
@@ -608,7 +635,7 @@
         var c = row.customer, d = row.driver;
         if (c === 'Wait Time') { wait += amt; tWait += amt; waitH += u; if (d) byDriver[d] = (byDriver[d] || 0) + amt; }
         else if (c === 'Chain Up') { chain += amt; tChain += amt; chainN += u; }
-        else if (c === 'Fuel Surcharge') { /* submitted with blank rate */ }
+        else if (c === 'Fuel Surcharge') { /* amount is 0 until a % is on file; when filled it is part of subject-to-brokerage */ fsc += amt; }
         else {
           lines += amt; tLine += amt; byCust[c] = (byCust[c] || 0) + amt;
           if (d) byDriver[d] = (byDriver[d] || 0) + amt;
@@ -622,7 +649,7 @@
       .sort(function (a, b) { return b.value - a.value; });
     byTruck.sort(function (a, b) { return b.value - a.value; });
     return { tickets: tickets, m3: r2(m3), hours: r2(hours), waitHours: r2(waitH), chainCount: chainN,
-      lines: r2(lines), wait: r2(wait), chain: r2(chain), subject: r2(lines + wait), byTruck: byTruck, byDriver: drivers,
+      lines: r2(lines), wait: r2(wait), chain: r2(chain), fsc: r2(fsc), subject: r2(lines + wait + fsc), byTruck: byTruck, byDriver: drivers,
       byCustomer: Object.keys(byCust).map(function (k) { return { customer: k, value: r2(byCust[k]) }; }) };
   }
 
@@ -873,6 +900,7 @@
       ratesFor: ctx.ratesFor,
       monthOf: ctx.monthOf,
       customerOf: ctx.customerOf,
+      fscFor: ctx.fscFor,
       idleUnits: ctx.idleUnits
     });
     var billed = input.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -887,6 +915,9 @@
           ctx.download(fileName(month), out, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
           var msg = 'Nordic invoice exported for ' + month + ' (' + billed + ' truck tab' + (billed === 1 ? '' : 's') + ').';
           if (input.blank_ticket_numbers) msg += ' ' + input.blank_ticket_numbers + ' ticket(s) had no ticket number.';
+          if (input.blank_fsc_customers && input.blank_fsc_customers.length) {
+            msg += ' No FSC on file for ' + input.blank_fsc_customers.join(', ') + ' — those Fuel Surcharge rows were left blank.';
+          }
           if (ctx.toast) ctx.toast(msg);
         });
       });
@@ -908,6 +939,7 @@
       ratesFor: ctx.ratesFor,
       monthOf: ctx.monthOf,
       customerOf: ctx.customerOf,
+      fscFor: ctx.fscFor,
       idleUnits: ctx.idleUnits
     });
     var billed = preview.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -935,6 +967,7 @@
       ratesFor: ctx.ratesFor,
       monthOf: ctx.monthOf,
       customerOf: ctx.customerOf,
+      fscFor: ctx.fscFor,
       idleUnits: ctx.idleUnits
     });
     var sum = summarizeSheets(input);
