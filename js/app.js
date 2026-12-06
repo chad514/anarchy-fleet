@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v54'; // keep in step with sw.js cache VERSION fleet-sync-v54
+  var APP_VERSION = 'v61'; // keep in step with sw.js cache VERSION fleet-sync-v61
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -387,6 +387,53 @@
     if (q && q.from) return q.from;
     try { return sessionStorage.getItem('fleet-bug-from') || '#/'; } catch (e) { return '#/'; }
   }
+  // ---------- the app files its own bug report (nothing shown to the person using it) ----------
+  // Real breakages only: an uncaught error, an unhandled promise rejection, a sync that fails for a reason other than "no service"
+  // or "signed out", and a record or photo the server refuses. The report is saved like any other (so it queues while offline) and is
+  // marked "Auto:" with steps saying nobody typed it. Throttled on this device: the same problem once a day, at most 5 reports a day.
+  var AUTO_BUG_KEY = 'fleet-autobug', AUTO_BUG_MAX = 5, autoBugBusy = false;
+  var AUTO_BUG_LABEL = { error: 'App error', promise: 'App error (promise)', sync: 'Sync failed', rejected: 'Sync refused a record' };
+  var AUTO_BUG_SKIP = /ResizeObserver loop|^script error\.?$|failed to fetch|networkerror|network request failed|network error|load failed|err_internet|timed? ?out|aborterror|offline|no connection/i;
+  function isAutoBug(r) { return !!r && /^Auto: /.test(r.title || ''); }
+  function autoBug(kind, message, detail) {
+    if (autoBugBusy || !S || !user || !user.id) return;
+    try {
+      autoBugBusy = true;
+      var msg = String(message == null ? '' : message).replace(/\s+/g, ' ').trim().slice(0, 300) || 'Unknown error';
+      if (AUTO_BUG_SKIP.test(msg)) return;
+      var key = kind + '|' + msg.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '#').replace(/\d+/g, '#'), day = today(), st = {};
+      try { st = JSON.parse(localStorage.getItem(AUTO_BUG_KEY) || '{}') || {}; } catch (e) { st = {}; }
+      if (st.day !== day) st = { day: day, n: 0, keys: {} };
+      if (st.keys[key] || st.n >= AUTO_BUG_MAX) return;
+      st.keys[key] = 1; st.n++; // remember before saving, so a repeat while saving can never double up
+      try { localStorage.setItem(AUTO_BUG_KEY, JSON.stringify(st)); } catch (e) { }
+      var stack = String(detail || '').split('\n').map(function (l) { return l.trim().slice(0, 200); }).filter(Boolean).slice(0, 6).join('\n');
+      var label = AUTO_BUG_LABEL[kind] || 'App problem', title = 'Auto: ' + label + ' - ' + msg;
+      S.save('bug_reports', {
+        id: window.FleetSync.uuid(),
+        reported_by: user.id,
+        reporter_name: user.name,
+        reporter_email: user.email || null,
+        title: title.length > 90 ? title.slice(0, 87) + '…' : title,
+        what_went_wrong: label + ': ' + msg + (stack ? '\n\nDetails (top lines):\n' + stack : ''),
+        steps: 'Filed automatically by the app on this device. Nobody typed this report.\nKind: ' + kind + '\nDevice time: ' + new Date().toISOString() + '\nOnline: ' + (online() ? 'yes' : 'no') + '\nSigned-in role: ' + (user.role || '—'),
+        page: location.hash || '#/',
+        app_version: APP_VERSION,
+        device: deviceInfo(),
+        screenshot_path: null,
+        status: 'open'
+      }, 'insert').catch(function () { });
+    } catch (e) { /* reporting a problem must never cause one */ } finally { autoBugBusy = false; }
+  }
+  window.addEventListener('error', function (e) {
+    if (!e || e.target !== window) return; // a picture or script that did not load is not an app error
+    if (e.filename && e.filename.indexOf(location.origin) !== 0) return; // browser extensions and other sites
+    autoBug('error', (e.error && e.error.message) || String(e.message || '').replace(/^Uncaught (\w*Error: )?/, ''), (e.error && e.error.stack) || ((e.filename || '').replace(location.origin, '') + ':' + (e.lineno || 0) + ':' + (e.colno || 0)));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    autoBug('promise', r && typeof r === 'object' ? (r.message || r.error_description || r.msg || JSON.stringify(r)) : r, r && r.stack);
+  });
   function bugAddPhoto(file) {
     if (!file) return;
     if (!/^image\//.test(file.type)) { toast('Please choose a photo.'); return; }
@@ -406,6 +453,7 @@
     if (S.outbox['bug_reports:' + r.id] || (r.screenshot_path && S.pendingFiles().indexOf(r.screenshot_path) >= 0)) {
       return 'Saved on this device. It will be sent when you are back online.';
     }
+    if (isAutoBug(r)) return 'Filed automatically by the app. It is in the Bug reports list.';
     return 'Sent. Thank you, it is in the Bug reports list.';
   }
 
@@ -1487,7 +1535,7 @@
         : '<div class="actions"><button type="button" class="btn sec" data-act="bug-reopen" data-id="' + r.id + '" id="bug-reopen">Reopen</button><a class="btn sec" href="#/bugs">Back to list</a></div>')
       : '<div class="actions"><a class="btn sec" href="#/">Home</a> <a class="btn sec" href="#/bug/new">Report another</a></div>';
     layout(r.status === 'fixed' ? 'Bug report (fixed)' : 'Bug report',
-      '<h1 id="bug-thanks">' + (r.status === 'fixed' ? 'Fixed' : 'Report sent') + '</h1>' +
+      '<h1 id="bug-thanks">' + (r.status === 'fixed' ? 'Fixed' : isAutoBug(r) ? 'Automatic report' : 'Report sent') + '</h1>' +
       '<div class="flash ok" id="bug-confirm">' + esc(bugMailStatus(r)) + '</div>' +
       '<div class="card" id="bug-detail"><p><b>' + esc(r.title || bugTitle(r.what_went_wrong)) + '</b></p>' +
       '<div class="bug-meta"><div><span>From</span> ' + esc(r.reporter_name || driverName(r.reported_by) || '—') + (r.reporter_email ? ' <span class="muted">(' + esc(r.reporter_email) + ')</span>' : '') + '</div>' +
@@ -2453,6 +2501,7 @@
   }
   setInterval(maybeShowUpdate, 3000);
   S = new window.FleetSync.SyncStore({ client: sb, dbName: 'fleet-sync' });
+  S.onProblem = autoBug;
   // safety & compliance module (js/safety.js) plugs into the same pages / forms / actions
   var CTX = {
     pages: pages, forms: forms, acts: acts, DB: DB,

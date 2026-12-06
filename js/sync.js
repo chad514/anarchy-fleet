@@ -8,9 +8,9 @@
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
   var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
-  var PUSH_ORDER = ['settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
+  var PUSH_ORDER = ['bug_reports', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'inspections', 'defects', 'defect_repair_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
-    'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards', 'bug_reports'];
+    'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
   var SAFETY_BUCKET = 'safety-files'; // private bucket for safety files: docs/, meetings/, incidents/, tickets/, flha/, sig/, binder/, loads/, logs/, signoffs/, wallet-cards/
   var BUG_BUCKET = 'bug-reports'; // private bucket for bug-report screenshots: bugs/<user id>/<report id>.jpg
@@ -251,6 +251,7 @@
               if (st === 401) throw SyncError({ kind: 'auth', message: e.message });
               f.failed = true; self.files[path] = { uploaded: false, failed: true };
               var list = (self.meta.rejected || []).concat([{ table: 'photo', id: path, at: new Date().toISOString(), message: e.message, label: path }]).slice(-50);
+              self.problem('rejected', 'A photo upload was refused: ' + (e.message || ('HTTP ' + st)), 'photo path ' + path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '…') + ' · HTTP ' + st);
               return tx(self.db, 'files', 'readwrite', function (t) { t.objectStore('files').put(f); }).then(function () { return self.setMeta('rejected', list); });
             }
             f.uploaded = true; self.files[path] = { uploaded: true };
@@ -261,6 +262,8 @@
     }, Promise.resolve());
   };
   SyncStore.prototype.rejected = function () { return this.meta.rejected || []; };
+  // Tell the app about a real failure (never plain "no service"). app.js files an automatic bug report from it. Never throws.
+  SyncStore.prototype.problem = function (what, message, detail) { try { if (this.onProblem) this.onProblem(what, message, detail); } catch (e) { } };
 
   // Save a local change (insert/update/soft delete) and queue it for upload.
   // op: 'upsert' (default) or 'insert' (insert-only, used for employees' log entries).
@@ -349,6 +352,7 @@
       .catch(function (e) {
         console.warn('sync failed:', e && e.message);
         self.setPhase(e.kind === 'auth' ? 'auth' : e.kind === 'network' ? 'offline' : 'error', e.message);
+        if (e.kind !== 'auth' && e.kind !== 'network') self.problem('sync', e && e.message, e && e.stack);
         return false;
       })
       .then(function (r) { self.syncing = null; return r; });
@@ -456,6 +460,7 @@
     var self = this, row = this.data[it.table] && this.data[it.table][it.id];
     var list = (this.meta.rejected || []).concat([{ table: it.table, id: it.id, at: new Date().toISOString(), message: c.message, code: c.code || null,
       label: row ? (row.unit_number || row.item_label || row.name || row.title || row.topic || row.job || row.ticket_type || row.work_done || row.driver_name || row.company_name || (it.table === 'incidents' ? 'Incident report' : '') || it.id) : it.id }]).slice(-50);
+    if (it.table !== 'bug_reports') this.problem('rejected', 'The server refused a ' + it.table + ' record: ' + c.message, 'table ' + it.table + ' · code ' + (c.code || '—')); // never report a refused bug report (no loop)
     return this.dequeue([it]).then(function () { return self.setMeta('rejected', list); });
   };
   SyncStore.prototype.clearRejected = function () { var s = this; return this.setMeta('rejected', []).then(function () { s.emit('status'); }); };
