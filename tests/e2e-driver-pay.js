@@ -113,7 +113,7 @@ const phoneShot = async (p, name) => {
   }, null, 8000, 'Kelt pay box');
   ok(await D.p.evaluate(() => {
     const box = document.getElementById('lt-driver-pay').textContent;
-    return /Cube/.test(box) && /\$24\.00/.test(box) && /\$672\.00/.test(box) && /\$201\.60/.test(box) && /30%/.test(box) && /Example data/.test(box) && !/Hourly|Wait|Chain-ups/.test(box) && !/FSC|fuel surcharge/i.test(box) && !/\$2\.40|\$67\.20/.test(box);
+    return /Cube/.test(box) && /\$24\.00/.test(box) && /\$672\.00/.test(box) && /\$201\.60/.test(box) && /30%/.test(box) && !/Hourly|Wait|Chain-ups/.test(box) && !/FSC|fuel surcharge/i.test(box) && !/\$2\.40|\$67\.20/.test(box);
   }), 'ticket form shows cube 28 m³ × $24 = $672 and my pay 30% = $201.60; no extra components, no FSC caption');
   ok(await D.p.evaluate(() => !document.getElementById('lt-rates')), 'drivers still do not get the office rates panel');
   await phoneShot(D.p, 'driver-pay-ticket-rate');
@@ -169,7 +169,7 @@ const phoneShot = async (p, name) => {
   }, null, 8000, 'mixed pay box');
   ok(await D.p.evaluate(() => {
     const box = document.getElementById('lt-driver-pay').textContent;
-    return /Cube/.test(box) && /\$672\.00/.test(box) && /Hourly/.test(box) && /\$430\.00/.test(box) && /Wait/.test(box) && /\$150\.00/.test(box) && /Chain-ups/.test(box) && /\$200\.00/.test(box) && /Total/.test(box) && /\$1,452\.00/.test(box) && /\$435\.60/.test(box) && /Example data/.test(box) && !/FSC|fuel surcharge|no FSC/i.test(box);
+    return /Cube/.test(box) && /\$672\.00/.test(box) && /Hourly/.test(box) && /\$430\.00/.test(box) && /Wait/.test(box) && /\$150\.00/.test(box) && /Chain-ups/.test(box) && /\$200\.00/.test(box) && /Total/.test(box) && /\$1,452\.00/.test(box) && /\$435\.60/.test(box) && !/FSC|fuel surcharge|no FSC/i.test(box);
   }), 'mixed ticket shows 28 m³ × $24 + 2 h × $215 + 1 h wait × $150 + 2 × $100 = $1,452 and my pay $435.60; no FSC caption');
   await phoneShot(D.p, 'no-fsc-note-ticket-mixed');
   await D.p.click('#lt-save'); await D.p.waitForSelector('#lt-list'); await syncNow(D.p);
@@ -209,7 +209,7 @@ const phoneShot = async (p, name) => {
   ok(/30%/.test(home.tiles['tile-pay-pct'] || ''), 'home: my % tile 30%');
   ok(!/no FSC/i.test(JSON.stringify(home.tiles)), 'home pay tiles do not say no FSC');
   ok(/Driver share/.test(home.pie) && /Truck share/.test(home.pie) && /\$883\.20/.test(home.pie) && /\$2,060\.80/.test(home.pie), 'home pie shows driver $883.20 vs truck $2,060.80');
-  ok(home.editor && home.input === '30' && /Example data/.test(home.overview) && noFscNote(home.overview), 'home shows the driver % editor at 30% and an example-data label, with no FSC caption');
+  ok(home.editor && home.input === '30' && !/Example data/.test(home.overview) && noFscNote(home.overview), 'home shows the driver % editor at 30% with no example-data label and no FSC caption');
   ok(/\$2,164\.00/.test(home.overview) && /\$430\.00/.test(home.overview) && /\$150\.00/.test(home.overview) && /\$200\.00/.test(home.overview) && /\$2,944\.00/.test(home.overview) && /\$883\.20/.test(home.overview), 'home This month breakdown lists cube $2,164, hourly $430, wait $150, chain-ups $200, total $2,944 and my pay $883.20');
   await syncNow(D.p);
   await phoneShot(D.p, 'driver-pay-home');

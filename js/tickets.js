@@ -2129,9 +2129,31 @@
     // Cube tickets: pay base = lane × m³ + hourly + wait + chain-ups present on the ticket.
     // Hourly: lane rate_hour if set, else the customer / default card. Wait and chain-up stay on the card.
     // Never a default m³ rate. FSC is not used.
+    // Hourly-billed loads (no per-m³ rate): pay base = hours × hourly + wait + chain-ups, no cube.
+    // Hourly rate: a matching lane with an hourly rate and no per-m³ rate; else, for the office, the hourly rate charged on the
+    // ticket itself (special rates or locked at approval, basis hourly). Wait / chain-up come from that row, else the card. Never invented.
+    function hourlyBaseFor(t) {
+      var hours = qtyOf(t && t.hours);
+      if (hours == null) return null;
+      var lane = matchLane(t), card = payCard(t && t.customer, t && t.ticket_date), rate = null, own = null;
+      if (lane && lane.rate_hour != null && lane.rate_hour !== '' && +lane.rate_hour > 0 && !(+lane.rate_m3 > 0)) rate = +lane.rate_hour;
+      else {
+        var o = admin() && t && t.id ? S().get('load_ticket_rates', t.id) : null;
+        if (o && !o.deleted && (o.source === 'override' || o.source === 'approved') && o.basis === 'hourly' && o.rate_hour != null && +o.rate_hour > 0) { rate = +o.rate_hour; own = o; }
+      }
+      if (rate == null) return null;
+      function pick(k) { var v = own && own[k] != null && own[k] !== '' ? own[k] : (card && card[k] != null && card[k] !== '' ? card[k] : null); return v == null ? null : +v; }
+      var parts = { hourly: { qty: hours, rate: rate, amount: r2(rate * hours) } };
+      var waitRate = pick('rate_wait'), waitHrs = qtyOf(t.wait_hours);
+      if (waitRate != null && waitHrs != null) parts.wait = { qty: waitHrs, rate: waitRate, amount: r2(waitRate * waitHrs) };
+      var chainRate = pick('chainup_charge'), chains = qtyOf(t.chain_ups);
+      if (chainRate != null && chains != null) parts.chain = { qty: chains, rate: chainRate, amount: r2(chainRate * chains) };
+      var base = r2(parts.hourly.amount + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
+      return { lineHaul: null, parts: parts, base: base, lane: lane, card: card };
+    }
     function payBaseFor(t) {
       var lh = lineHaulFor(t);
-      if (!lh) return null;
+      if (!lh) return hourlyBaseFor(t);
       var lane = lh.lane, card = payCard(t && t.customer, t && t.ticket_date), parts = {
         cube: { qty: lh.volume, rate: lh.rate, amount: lh.amount }
       };
@@ -2247,13 +2269,13 @@
         if (info.pending) body = '<p class="muted" id="lt-pay-pending">Your pay for this ticket shows after it has synced.</p>';
         else if (!info.matched) body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>';
         else body = '<div class="lt-pay-rows"><div id="lt-pay-mine"><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div></div>' +
-          '<p class="muted">Company rates are not shown for your account. Example data — pay uses the saved pay %.</p>';
+          '<p class="muted">Company rates are not shown for your account. Pay uses the saved pay %.</p>';
       } else if (!info.matched) {
         body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>' +
-          '<p class="muted">No matching lane rate for this customer, lane and volume. Cube is the lane rate × m³ — a default rate is never used.</p>';
+          '<p class="muted">No matching lane rate for this customer, lane and volume. Cube is the lane rate × m³, and an hourly load needs an hourly lane rate — a default rate is never used.</p>';
       } else {
         body = payBreakdownHtml(info, { cube: 'lt-pay-linehaul', hourly: 'lt-pay-hourly', wait: 'lt-pay-wait', chain: 'lt-pay-chain', total: 'lt-pay-total', pay: 'lt-pay-mine' }) +
-          '<p class="muted">Example data — figures use the saved pay %.</p>';
+          '<p class="muted">Figures use the saved pay %.</p>';
       }
       if (pct == null) body += '<p class="muted">Set your pay % on Home or My pay. You can change it whenever.</p>';
       return body;
@@ -2350,7 +2372,7 @@
     // The card under the Home tiles. Same markup as before for a % contract driver with rates on.
     function payHomeCardHtml(s, uid) {
       if (s.type === 'hourly') {
-        return hourlyMonthRows(s) + '<p class="muted">Example data — your pay is your hourly wage × the hours and wait hours on your tickets.</p>' +
+        return hourlyMonthRows(s) + '<p class="muted">Your pay is your hourly wage × the hours and wait hours on your tickets.</p>' +
           (s.wage == null ? '<p class="muted">Your hourly wage has not been set yet. Ask the office.</p>' : '');
       }
       if (!s.rates) {
@@ -2358,7 +2380,7 @@
           '<p class="muted" id="lt-pay-rates-off">Rates are turned off for your account, so company rates and load totals are not shown. Your loads, m³, pay % and pay still are.</p>' + payPctEditor(uid);
       }
       return payPie(s.pay, s.truck) + payMonthBreakdown(s) +
-        '<p class="muted">Example data — your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' + payPctEditor(uid);
+        '<p class="muted">Your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' + payPctEditor(uid);
     }
     function payPie(driverAmt, truckAmt) {
       var d = Math.max(0, +driverAmt || 0), t = Math.max(0, +truckAmt || 0), tot = d + t;
@@ -2457,11 +2479,13 @@
         (s.wait ? '<div><span>Wait</span><b>' + money(s.wait) + '</b></div>' : '') +
         (s.chain ? '<div><span>Chain-ups</span><b>' + money(s.chain) + '</b></div>' : '') +
         '<div><span>Total</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
+      var nopay = s.type === 'hourly' || !s.rates ? 0 : rows.filter(function (r) { return !r.info.matched && !r.info.history && !r.info.unpaid; }).length;
+      if (nopay) totals += '<p class="muted" id="lt-pay-nomatch-note">' + nopay + ' ticket' + (nopay === 1 ? ' has' : 's have') + ' no rate yet and ' + (nopay === 1 ? 'is' : 'are') + ' not in the total. The others are.</p>';
       var lead = s.type === 'hourly'
         ? 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is the hourly wage × the hours and wait hours on each ticket.'
         : !s.rates
           ? 'Monthly statement. The current month resets on the 1st (America/Edmonton). Rates are turned off for this account, so company rates and load totals are not shown. Your pay is.'
-          : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket. Example data — figures use the saved pay %.';
+          : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket.';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
         '<p class="page-lead">' + lead + '</p>' +
         '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
