@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v68'; // keep in step with sw.js cache VERSION fleet-sync-v68
+  var APP_VERSION = 'v69'; // keep in step with sw.js cache VERSION fleet-sync-v69
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -35,6 +35,22 @@
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'fleet-sync-auth' }
     });
   }
+
+  // Reset / sign-in links land with the result in the address (#access_token=…&type=recovery, or #error=…&error_code=otp_expired).
+  // The sign-in listener is attached here, at once, and its events are held until the local store is ready — attaching it
+  // later missed the event, so the link was used up and the person landed on the login screen with no word of why.
+  var authEvents = [], authReady = false, authHandler = null, linkError = '';
+  try {
+    var _lh = String(location.hash || '') + '&' + String(location.search || '');
+    var _lc = /[#?&]error_code=([a-zA-Z0-9_]+)/.exec(_lh), _ld = /[#?&]error_description=([^&]*)/.exec(_lh);
+    if (_lc || /[#?&]error=/.test(_lh)) {
+      var _code = _lc ? _lc[1] : '';
+      linkError = _code === 'otp_expired' || /expired|invalid/i.test(_ld ? decodeURIComponent(_ld[1].replace(/\+/g, ' ')) : '')
+        ? 'That link has expired or was already used. Tap “Forgot password?” to get a new one, or ask Chad for a new sign-in link.'
+        : 'That link did not work' + (_ld ? ' (' + decodeURIComponent(_ld[1].replace(/\+/g, ' ')) + ')' : '') + '. Tap “Forgot password?” to get a new one, or ask Chad for a new sign-in link.';
+    }
+  } catch (e) { }
+  if (sb) sb.auth.onAuthStateChange(function (ev) { if (authReady && authHandler) authHandler(ev); else authEvents.push(ev); });
 
   // data views over the local store
   var DB = {
@@ -597,7 +613,7 @@
     layout('Reset password', '<div class="card">' + brandBlock() + '<h2 style="margin-top:0">Forgot password</h2>' +
       '<form data-form="forgot" class="grid" style="grid-template-columns:1fr">' + field('Email', 'email', '', { type: 'email', required: true, extra: 'autocomplete="username" autocapitalize="none"' }) +
       '<button>Email me a reset link</button></form>' +
-      '<p class="muted">You will get a link to this app. Open it and tap the button — a chat preview will not use it up.</p>' +
+      '<p class="muted">You will get an email with a link. Open it on this phone and choose a new password — a chat preview will not use it up. The link works once and expires, so use the newest email. No email after a few minutes? Check Junk or Spam, or ask Chad (admin) for a sign-in link.</p>' +
       '<p><a href="#/">Back to log in</a></p></div>', true);
   };
   pages.pending = function (q) {
@@ -986,7 +1002,7 @@
       inviteLinkBox() +
       '<div class="card" id="user-login-box"><h2 style="margin-top:0">Create login / Send sign-in email</h2>' +
       (u.email
-        ? ('<p class="muted">This creates their login if they do not have one yet, then sends a sign-in email (or you can copy a link if the email cannot be delivered). The built-in mailer only sends to project team members unless custom SMTP is set up.</p>' +
+        ? ('<p class="muted">This creates their login if they do not have one yet and makes a one-time sign-in link. Tap “Copy sign-in link” and text it to them: it works even when email cannot be delivered (the built-in mailer only sends to project team members unless custom SMTP is set up). When they open it they are signed in, and they can set a new password under My account.</p>' +
            '<div class="actions"><button type="button" class="btn" data-act="resend-invite" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '" data-profile-id="' + u.id + '">Send sign-in email</button>' +
            '<button type="button" class="btn sec" data-act="copy-invite-link" data-email="' + esc(u.email) + '" data-name="' + esc(u.name) + '" data-role="' + esc(u.role) + '" data-profile-id="' + u.id + '">Copy sign-in link</button></div>')
         : '<p class="muted">No email on file yet. Enter their email above, tap Save, then come back here to send a sign-in email or copy a sign-in link.</p>') +
@@ -1909,23 +1925,33 @@
       return afterSignIn(r.data.user);
     }).catch(function (e) { flash('err', errText(e)); render(); });
   };
+  function resetFailText(e) {
+    var code = String((e && (e.code || e.error_code)) || ''), msg = String((e && e.message) || e || ''), st = e && e.status;
+    var ask = ' Ask Chad for a sign-in link instead: he opens Users, taps your name, then “Copy sign-in link”.';
+    if (code === 'email_address_not_authorized' || /not authorized/i.test(msg)) return 'The app\'s email service is not set up to send to this address yet, so no email went out.' + ask;
+    if (code === 'over_email_send_rate_limit' || st === 429 || /rate limit|only request this after/i.test(msg)) return 'Too many reset emails were requested just now. Wait a few minutes and try once more.' + ask.replace('Ask Chad for a sign-in link instead:', 'Or ask Chad for a sign-in link:');
+    if (/fetch|network|failed to load/i.test(msg)) return 'Could not reach the server. Check your connection and try again.';
+    return 'The reset email could not be sent' + (msg ? ' (' + msg + ')' : '') + '.' + ask;
+  }
   forms.forgot = function (f, d) {
     if (needOnline()) return;
     var email = String(d.email || '').trim();
     if (!email) { flash('err', 'Enter your email.'); return render(); }
-    // Sends a recovery email. The link in that email must be the in-app
-    // click-through page (see supabase/email-templates/recovery.html).
+    var btn = f.querySelector('button'); if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    // Sends a recovery email. The link in that email either opens the in-app click-through page
+    // (supabase/email-templates/recovery.html) or comes back with the session in the address; both end on the new-password screen.
     sb.auth.resetPasswordForEmail(email, { redirectTo: appRedirect() }).then(function (r) {
-      flash(r.error ? 'err' : 'ok', r.error ? r.error.message : 'If that email has an account, a reset link is on its way. Open it and tap the button — a chat preview will not use up the link.');
+      if (r.error) { flash('err', resetFailText(r.error)); return render(); }   // stay here so the message is not missed
+      flash('ok', 'If that email has an account, a reset link is on its way. It can take a few minutes, so check Junk or Spam too. Open it on this phone and choose a new password. No email? Ask Chad for a sign-in link.');
       go('#/');
-    }).catch(function (e) { flash('err', errText(e)); render(); });
+    }).catch(function (e) { flash('err', resetFailText(e)); render(); });
   };
   forms.password = function (f, d) {
     if (needOnline()) return;
     if (!d.password || d.password.length < 8 || d.password !== d.confirm) { flash('err', 'New password must be 8+ characters and match the confirmation.'); return render(); }
     sb.auth.updateUser({ password: d.password }).then(function (r) {
       if (r.error) { flash('err', r.error.message); return render(); }
-      recovery = false; flash('ok', 'Password changed.'); go('#/');
+      recovery = false; authLinkType = ''; flash('ok', 'Password changed.'); go('#/');
     });
   };
   forms['unit-filter'] = function (f, d) {
@@ -2628,7 +2654,7 @@
     // signed in before on this device: open straight away, even with no service
     if (configured && id) { user = { id: id.id, email: id.email, name: id.full_name || id.email, role: id.role, lease_operator: !!id.lease_operator, lease_admin: !!id.lease_admin }; startAutoSync(); }
     if (sb) {
-      sb.auth.onAuthStateChange(function (ev) {
+      authHandler = function (ev) {
         var typ = authLinkType;
         try {
           var h = location.hash || '';
@@ -2636,17 +2662,21 @@
           var live = new URLSearchParams(q).get('type');
           if (live) typ = live.toLowerCase();
         } catch (e) { }
-        var fromInvite = ev === 'SIGNED_IN' && (typ === 'invite' || typ === 'recovery');
-        if (ev !== 'PASSWORD_RECOVERY' && !fromInvite) return;
-        recovery = true;
+        var fromLink = ev === 'SIGNED_IN' && (typ === 'invite' || typ === 'recovery' || typ === 'magiclink');
+        if (ev !== 'PASSWORD_RECOVERY' && !fromLink) return;
+        if (ev === 'PASSWORD_RECOVERY' || typ === 'invite' || typ === 'recovery') recovery = true;
+        authLinkType = '';   // handle the link once; a later tab-focus SIGNED_IN must not send them back to the password screen
         setTimeout(function () {
           // The tap button on #/signin-link owns sign-in; do not auto-verify or double afterSignIn.
           if (/^#\/signin-link/.test(location.hash || '')) return;
           if (user) return go('#/account');
-          sb.auth.getUser().then(function (r) { if (r.data.user) afterSignIn(r.data.user).then(function () { recovery = true; go('#/account'); }); });
+          sb.auth.getUser().then(function (r) { if (r.data.user) afterSignIn(r.data.user).then(function () { if (recovery) go('#/account'); }); });
         }, 0);
-      });
+      };
+      authReady = true;
+      authEvents.splice(0).forEach(function (ev) { authHandler(ev); });
     }
+    if (linkError && !user) { flash('err', linkError); try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch (e) { } }
     render();
     if (user) S.sync();
   }).catch(function (e) {
