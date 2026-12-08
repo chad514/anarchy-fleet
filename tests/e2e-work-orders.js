@@ -16,11 +16,12 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
 const shot = async (p, name, full) => {
   await p.evaluate((full) => {
     document.querySelectorAll('.toast').forEach(t => t.remove());
+    document.querySelectorAll('.tabbar').forEach(el => { el.dataset.wasDisp = el.style.display; el.style.display = 'none'; });
     if (full) document.querySelectorAll('body *').forEach(el => { const ps = getComputedStyle(el).position; if (ps === 'fixed' || ps === 'sticky') { el.dataset.wasPos = ps; el.style.position = 'static'; } });
     if (!document.getElementById('example-ribbon')) { const r = document.createElement('div'); r.id = 'example-ribbon'; r.textContent = 'SAMPLE — EXAMPLE DATA, not the real fleet'; r.style.cssText = 'position:' + (full ? 'relative' : 'fixed') + ';top:0;left:0;right:0;z-index:99999;background:#7c3aed;color:#fff;font:700 12px/1 sans-serif;text-align:center;padding:5px;letter-spacing:.03em'; if (full) document.body.insertBefore(r, document.body.firstChild); else document.body.appendChild(r); }
   }, !!full);
   await wait(500); await p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full });
-  await p.evaluate(() => { const r = document.getElementById('example-ribbon'); if (r) r.remove(); document.querySelectorAll('[data-was-pos]').forEach(el => { el.style.position = ''; delete el.dataset.wasPos; }); });
+  await p.evaluate(() => { const r = document.getElementById('example-ribbon'); if (r) r.remove(); document.querySelectorAll('[data-was-pos]').forEach(el => { el.style.position = ''; delete el.dataset.wasPos; }); document.querySelectorAll('[data-was-disp]').forEach(el => { el.style.display = el.dataset.wasDisp; delete el.dataset.wasDisp; }); });
 };
 const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
@@ -28,7 +29,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   const PGHOST = process.env.PGHOST || '/tmp';
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:' + PGPORT + '/fleet?host=' + PGHOST }); await db.connect();
   const q = (s, a) => db.query(s, a).then(r => r.rows);
-  await db.query("delete from storage.objects; truncate public.work_orders, public.wallet_cards, public.tickets, public.worker_records, public.binder_docs, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', primary_color='#ac322e', header_color='#2b2b2b'");
+  await db.query("delete from storage.objects; truncate public.work_order_costs, public.work_orders, public.wallet_cards, public.tickets, public.worker_records, public.binder_docs, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', primary_color='#ac322e', header_color='#2b2b2b'");
   await ctl('up'); await ctl('appup');
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const errors = [];
@@ -60,6 +61,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
     ['mirror', 'T-101', null, 'Passenger mirror loose', 'minor', null], ['other102', 'T-102', null, 'Wipers streak', 'minor', null]]) {
     D[key] = (await q("insert into defects (inspection_id, unit_id, item_key, item_label, severity, note, status, reported_by) values ($1,$2,$3,$4,$5,$6,'open',$7) returning id", [inspId, U[unit], inspId ? 'x' : 'repair_sheet', label, sev, note, drv]))[0].id;
   }
+  await db.query("update units set driver_id=$1 where id=$2", [drv, U['T-102']]);
   await syncNow(A.p);
 
   // ---------- 1. the Start work order buttons ----------
@@ -113,7 +115,8 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   await P.p.setInputFiles('[data-wo-photo="' + woId + '"]', __dirname + '/fixtures/defect-photo.jpg'); await P.p.waitForSelector('#wo-new-thumbs img.thumb');
   await P.p.click('#wo-save'); await P.p.waitForFunction(() => /saved\./.test(document.body.innerText) && document.querySelectorAll('#wo-thumbs img').length >= 1); await synced(P.p);
   wo = (await q('select * from work_orders'))[0];
-  ok(Number(wo.parts_cost) === 1840.5 && Number(wo.labour_cost) === 960 && wo.file_paths.length === 1 && /^repairs\/.+\/wo-1\.jpg$/.test(wo.file_paths[0]), 'costs and the photo saved on the open work order');
+  const woc = (await q('select * from work_order_costs where id=$1', [wo.id]))[0];
+  ok(woc && Number(woc.parts_cost) === 1840.5 && Number(woc.labour_cost) === 960 && wo.file_paths.length === 1 && /^repairs\/.+\/wo-1\.jpg$/.test(wo.file_paths[0]), 'costs and the photo saved on the open work order');
   ok((await q("select count(*)::int n from storage.objects where name = $1", [wo.file_paths[0]]))[0].n === 1, 'the photo reached storage');
   // the list shows it, the unit page shows it
   await go(P.p, '#/workorders', '.wo-row'); ok(/WO-0001 · T-101/.test(await P.p.innerText('.wo-row')) && /Open/.test(await P.p.innerText('.wo-row')), 'Work orders list shows it as open');
@@ -168,18 +171,87 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   // ---------- 8. desktop view ----------
   await go(A.p, '#/workorders', 'h1'); await syncNow(A.p); await A.p.waitForSelector('.wo-row'); ok(await A.p.locator('.wo-row').count() === 1, 'the desktop (a second device) downloads the work order and lists WO-0001 as completed'); await shot(A.p, 'wo-08-list-desktop');
 
-  // ---------- 9. drivers get nothing ----------
+  // ---------- 9. drivers: available too, but never the dollar amounts ----------
   const E = await mk(phone);
   await go(E.p, '', 'form[data-form=login]'); await E.p.fill('form[data-form=login] [name=email]', 'driver@anarchy.test'); await E.p.fill('form[data-form=login] [name=password]', 'Driver123!');
   await E.p.click('form[data-form=login] button'); await E.p.waitForSelector('.todo-tile'); await synced(E.p);
-  ok(await E.p.evaluate(() => __fleet.store.list('work_orders').length) === 0, 'the driver\'s phone received no work orders (office only)');
-  await go(E.p, '#/workorders'); await E.p.waitForSelector('text=Admins only'); ok(true, 'a driver opening #/workorders gets "Admins only"');
-  await go(E.p, '#/workorder/new?unit=' + U['T-101']); await E.p.waitForSelector('text=Admins only'); ok(true, 'a driver opening Start work order gets "Admins only"');
-  await go(E.p, '#/unit/' + U['T-101'], 'h1'); ok(await E.p.locator('#unit-start-wo, #unit-workorders').count() === 0, 'the driver\'s unit page has no Start work order button and no Work orders list');
-  await go(E.p, '#/repairs', '.rp-tile'); ok(await E.p.locator('#wo-start-btn').count() === 0, 'the driver\'s Repairs needed page has no Start work order button');
-  ok(await E.p.evaluate(() => [...document.querySelectorAll('#nav a')].every(a => a.getAttribute('href') !== '#/workorders')), 'the driver\'s menu has no Work orders link');
-  // a driver can still close a repair the old way
-  await go(E.p, '#/defect/' + D.other102 + '?from=repairs', 'form[data-form=defect-repair]'); ok(true, 'drivers still get the existing "Mark repaired" form');
+  ok(await E.p.evaluate(() => __fleet.store.list('work_orders').length) >= 1, 'the driver\'s phone received the work orders');
+  ok(await E.p.evaluate(() => __fleet.store.list('work_order_costs').length) === 0, 'the driver\'s phone received NO work order costs');
+  ok(await E.p.evaluate(() => [...document.querySelectorAll('#nav a')].some(a => a.getAttribute('href') === '#/workorders')), 'the driver\'s menu has Work orders');
+  await go(E.p, '#/unit/' + U['T-101'], '#unit-start-wo'); ok(await E.p.locator('#unit-workorders').count() === 1, 'the driver\'s unit page has the Start work order button and the Work orders list');
+  await go(E.p, '#/repairs?unit=' + U['T-102'], '#rp-unit'); ok(await E.p.locator('#wo-start-btn').count() >= 1, 'the driver\'s Repairs needed page has a Start work order button');
+
+  // list: sees the office's work orders, no money
+  await go(E.p, '#/workorders', '.wo-row');
+  let dt = await E.p.innerText('main');
+  ok(/WO-0001/.test(dt) && /opened by Example Admin/.test(dt) && !/\$/.test(dt), 'the driver sees the office\'s WO-0001 with who opened it, and no dollar amounts');
+  await go(E.p, '#/workorder/' + woId, '#wo-done-msg');
+  dt = await E.p.innerText('main');
+  ok(!/\$/.test(dt) && await E.p.locator('#wo-cost-form').count() === 0 && !/Parts/.test(dt), 'the completed WO-0001 shows the driver no parts / labour / total and no cost form');
+
+  // start one: my unit first
+  await go(E.p, '#/workorder/new', '#wo-unit');
+  const groups = await E.p.evaluate(() => [...document.querySelectorAll('#wo-unit optgroup')].map(g => g.label + ': ' + [...g.children].map(o => o.textContent.split(' — ')[0]).join(',')));
+  ok(groups.length === 2 && /^My unit: T-102$/.test(groups[0]) && /Other units: .*T-101/.test(groups[1]), 'the unit picker lists the driver\'s own unit first: ' + JSON.stringify(groups));
+  await E.p.evaluate(() => { const s = document.getElementById('wo-unit'); s.size = s.querySelectorAll('option').length + s.querySelectorAll('optgroup').length; });
+  await shot(E.p, 'drv-01-start-unit-picker-phone');
+  await E.p.evaluate(() => { document.getElementById('wo-unit').size = 0; });
+  await E.p.selectOption('#wo-unit', U['T-102']); await E.p.waitForSelector('#wo-form');
+  ok(await E.p.locator('[name=parts_cost], [name=labour_cost], #wo-total').count() === 0, 'the driver\'s form has no cost fields');
+  ok(await E.p.locator('.wo-def input').count() === 1 && await E.p.locator('#wo-no-sched').count() === 0, 'T-102: its 1 open defect is listed and its one schedule is there');
+  await E.p.click('.wo-item:has(input[name="df_' + D.other102 + '"])');
+  await E.p.fill('[name=other_items]', 'Replace cabin air filter');
+  await E.p.fill('[name=odometer]', '288400'); await E.p.fill('[name=shop]', 'In-house');
+  await E.p.fill('[name=notes]', 'Wiper blades replaced, washer jets cleaned.');
+  await E.p.setInputFiles('[data-wo-photo="new"]', __dirname + '/fixtures/defect-photo.jpg'); await E.p.waitForSelector('#wo-new-thumbs img.thumb');
+  await shot(E.p, 'drv-02-start-filled-phone', true);
+  await E.p.click('#wo-start'); await E.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash)); await E.p.waitForSelector('#wo-complete'); await synced(E.p);
+  const dwoId = (await E.p.evaluate(() => location.hash)).split('/')[2];
+  let dwo = (await q('select * from work_orders where id=$1', [dwoId]))[0];
+  ok(dwo.status === 'open' && dwo.created_by === drv && dwo.wo_number === 3 && dwo.unit_id === U['T-102'] && dwo.defect_ids.length === 1 && dwo.other_items.length === 1 && dwo.file_paths.length === 1, 'the driver started WO-0003 on T-102 (saved to the server, photo uploaded)');
+
+  // unit with no schedules: short hint, no admin link for the driver
+  await go(E.p, '#/workorder/new?unit=' + U['TR-301'], '#wo-form');
+  ok(/No maintenance schedules set up for this unit/.test(await E.p.innerText('#wo-no-sched')) && await E.p.locator('#wo-no-sched a').count() === 0, 'a unit with no maintenance schedules shows "No maintenance schedules set up for this unit" (driver: no add link)');
+  await shot(E.p, 'drv-03-no-schedules-phone', true);
+  await go(P.p, '#/workorder/new?unit=' + U['TR-301'], '#wo-form');
+  ok(/No maintenance schedules set up for this unit/.test(await P.p.innerText('#wo-no-sched')) && await P.p.locator('#wo-no-sched a').count() === 1, 'the office sees the same hint with a link to add schedules');
+
+  // driver completes own
+  await go(E.p, '#/workorder/' + dwoId, '#wo-complete');
+  await E.p.click('#wo-complete'); await E.p.waitForSelector('#wo-done-msg'); await synced(E.p);
+  dwo = (await q('select * from work_orders where id=$1', [dwoId]))[0];
+  ok(dwo.status === 'completed' && dwo.log_id, 'the driver completed their own work order');
+  ok((await q('select status from defects where id=$1', [D.other102]))[0].status === 'repaired', 'its picked defect is repaired');
+  const dlogs = await q('select * from maintenance_logs where id=$1', [dwo.log_id]);
+  ok(dlogs.length === 1 && /WO-0003/.test(dlogs[0].work_done) && dlogs[0].created_by === drv && dlogs[0].shop === 'In-house', 'one history entry was added to T-102 by the driver');
+  ok((await q('select count(*)::int n from work_order_costs where id=$1', [dwoId]))[0].n === 0 && (await q('select count(*)::int n from maintenance_log_costs where id=$1', [dwo.log_id]))[0].n === 0, 'no cost rows were created by the driver');
+  dt = await E.p.innerText('main');
+  ok(!/\$/.test(dt) && /by Example Driver/.test(dt), 'the driver\'s completed view shows who opened it and no dollar amounts');
+  await shot(E.p, 'drv-04-completed-phone', true);
+  await go(E.p, '#/unit/' + U['T-102'], '#unit-workorders'); dt = await E.p.innerText('main');
+  ok(/WO-0003/.test(dt) && !/\$/.test(dt), 'the driver\'s unit page lists WO-0003 without money');
+  await E.p.evaluate(() => document.getElementById('unit-workorders').scrollIntoView()); await shot(E.p, 'drv-05-unit-page-phone');
+
+  // a driver cannot change a work order someone else started (the office's open WO-0002 was cancelled; make an open admin one)
+  await go(A.p, '#/workorder/new?unit=' + U['TR-301'], '#wo-form');
+  await A.p.fill('[name=other_items]', 'Check trailer lights'); await A.p.click('#wo-start'); await A.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash)); await syncNow(A.p);
+  const awoId = (await A.p.evaluate(() => location.hash)).split('/')[2];
+  await syncNow(E.p); await go(E.p, '#/workorder/' + awoId, 'h1');
+  ok(await E.p.locator('#wo-form').count() === 0 && /started by Example Admin/.test(await E.p.innerText('#wo-others-note')), 'a driver opening an office-started open work order gets a read-only view');
+
+  // ---------- 10. office adds costs to the driver-completed work order ----------
+  await go(A.p, '#/workorder/' + dwoId, '#wo-cost-form'); await syncNow(A.p);
+  await A.p.fill('#wo-cost-form [name=parts_cost]', '45'); await A.p.fill('#wo-cost-form [name=labour_cost]', '60');
+  await A.p.click('#wo-cost-save'); await A.p.waitForFunction(() => /Costs saved/.test(document.body.innerText)); await syncNow(A.p);
+  const dc = (await q('select * from work_order_costs where id=$1', [dwoId]))[0];
+  ok(dc && Number(dc.parts_cost) === 45 && Number(dc.labour_cost) === 60, 'the office added costs ($45 parts + $60 labour) to the work order the driver completed');
+  ok(Number((await q('select cost from maintenance_log_costs where id=$1', [dwo.log_id]))[0].cost) === 105, 'the same total ($105) is on the unit\'s history entry');
+  ok(/\$105\.00/.test(await A.p.innerText('main')), 'the office view of the completed work order shows the total');
+  await A.p.setViewportSize({ width: 412, height: 915 }); await wait(400); await shot(A.p, 'adm-01-driver-completed-with-costs-phone', true);
+  await go(E.p, '#/workorder/' + dwoId, '#wo-done-msg'); await syncNow(E.p);
+  ok(!/\$/.test(await E.p.innerText('main')) && await E.p.evaluate(() => __fleet.store.list('work_order_costs').length) === 0, 'after the office added costs, the driver still sees none and their phone has no cost rows');
+  await shot(E.p, 'drv-06-completed-after-office-costs-phone', true);
 
   ok(errors.length === 0, 'no page errors ' + JSON.stringify(errors));
   console.log('ALL OK', passed);

@@ -1,4 +1,4 @@
-// SQL / RLS test for work orders (fleet_48, sample): the migration only ADDS one table and is safe to run twice; only an admin can read or
+// SQL / RLS test for work orders (fleet_48, sample): the migration only ADDS two tables and is safe to run twice; only an admin can read or
 // write it (it carries dollar amounts); a driver and a signed-out caller get nothing; status is limited to open / completed / cancelled.
 // Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-work-orders.js
 const { Client } = require('pg');
@@ -30,17 +30,58 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok((await q("select count(*)::int n from information_schema.tables where table_schema='public'")).rows[0].n === tablesBefore, 'fleet_48 run twice more adds no further table (schema.sql already includes it)');
   ok(/create table if not exists public\.work_orders/.test(mig) && !/drop table|alter table public\.(units|defects|maintenance)/i.test(mig), 'the migration only creates work_orders (no drops, no change to units / defects / logs)');
 
-  // admin can start, edit and complete
-  const wo = (await as(admin, () => q("insert into public.work_orders (wo_number, unit_id, shop, defect_ids, schedule_ids, other_items, parts_cost, labour_cost) values (1, $1, 'Example Shop', array[gen_random_uuid()], '{}', array['wipers'], 100.5, 50) returning *", [unit]))).rows[0];
-  ok(wo.status === 'open' && wo.opened_on && Number(wo.parts_cost) === 100.5 && wo.created_by === admin && wo.file_paths.length === 0, 'an admin can start a work order (defaults: open, today, created_by = the admin)');
-  await as(admin, () => q("update public.work_orders set status='completed', completed_on=current_date where id=$1", [wo.id]));
-  ok((await as(admin, () => q("select status from public.work_orders"))).rows[0].status === 'completed', 'an admin can complete it');
+  // admin and driver can both start; costs live in a separate admin-only table
+  ok(!(await q("select 1 from information_schema.columns where table_schema='public' and table_name='work_orders' and column_name in ('parts_cost','labour_cost')")).rowCount, 'work_orders itself has NO cost columns (a driver reading it cannot see money)');
+  ok((await q("select count(*)::int n from information_schema.tables where table_schema='public' and table_name='work_order_costs'")).rows[0].n === 1, 'work_order_costs exists');
+  const wo = (await as(admin, () => q("insert into public.work_orders (wo_number, unit_id, shop, other_items) values (1, $1, 'Example Shop', array['wipers']) returning *", [unit]))).rows[0];
+  ok(wo.status === 'open' && wo.opened_on && wo.created_by === admin && wo.file_paths.length === 0, 'an admin can start a work order (defaults: open, today, created_by = the admin)');
+  await as(admin, () => q("insert into public.work_order_costs (id, parts_cost, labour_cost) values ($1, 100.5, 50)", [wo.id]));
+  ok(Number((await as(admin, () => q("select parts_cost from public.work_order_costs where id=$1", [wo.id]))).rows[0].parts_cost) === 100.5, 'an admin can record costs');
+
+  // driver: start, read, edit own, complete own
+  const d1 = (await as(driver, () => q("insert into public.work_orders (unit_id, shop, other_items, created_by) values ($1, 'In-house', array['washer fluid'], $2) returning *", [unit, driver]))).rows[0];
+  ok(d1.status === 'open' && d1.created_by === driver && d1.wo_number === 2, 'a driver can start a work order; the server numbers it WO-0002');
+  ok((await as(driver, () => q("select * from public.work_orders"))).rowCount === 2, 'a driver can read all work orders (the admin\'s too)');
+  await as(driver, () => q("update public.work_orders set notes='edited by driver' where id=$1", [d1.id]));
+  ok((await q("select notes from public.work_orders where id=$1", [d1.id])).rows[0].notes === 'edited by driver', 'a driver can edit their own open work order');
+  await as(driver, () => q("update public.work_orders set status='completed', completed_on=current_date where id=$1", [d1.id]));
+  ok((await q("select status from public.work_orders where id=$1", [d1.id])).rows[0].status === 'completed', 'a driver can complete their own work order');
+  ok(await fails(driver, "update public.work_orders set notes='again' where id=$1", [d1.id]) === 'nochange', 'a driver cannot change a work order once it is completed');
+
+  // driver cannot touch someone else's / admin's
+  const adm2 = (await as(admin, () => q("insert into public.work_orders (unit_id) values ($1) returning id", [unit]))).rows[0].id;
+  ok(await fails(driver, "update public.work_orders set notes='x' where id=$1", [adm2]) === 'nochange', 'a driver cannot change a work order the office started');
+  ok(await fails(driver, "update public.work_orders set status='completed' where id=$1", [adm2]) === 'nochange', 'a driver cannot complete a work order the office started');
+  const other = await mkUser('other@anarchy.test', 'Other Driver'); await q("update public.profiles set role='employee', active=true where id=$1", [other]);
+  const spoof = (await as(other, () => q("insert into public.work_orders (unit_id, created_by) values ($1, $2) returning created_by", [unit, driver]))).rows[0];
+  ok(spoof.created_by === other, 'a work order is always recorded as opened by the person who saved it (a spoofed created_by is replaced)');
+  ok(await fails(driver, "update public.work_orders set created_by=$2 where id=$1", [adm2, driver]) === 'nochange' || (await q("select created_by from public.work_orders where id=$1", [adm2])).rows[0].created_by === admin, 'created_by cannot be taken over');
+
+  // costs: driver blocked at the DB
+  ok((await as(driver, () => q("select * from public.work_order_costs"))).rowCount === 0, 'a driver reads no work order costs');
+  ok(await fails(driver, "insert into public.work_order_costs (id, parts_cost) values ($1, 5)", [d1.id]) === '42501', 'a driver cannot add costs');
+  ok(await fails(driver, "update public.work_order_costs set parts_cost=1 where id=$1", [wo.id]) === 'nochange', 'a driver cannot change costs');
+  ok(await fails(null, "select * from public.work_order_costs") === '42501', 'a signed-out caller cannot read costs');
+  // office adds costs to a driver-completed work order afterwards
+  await as(admin, () => q("insert into public.work_order_costs (id, parts_cost, labour_cost) values ($1, 20, 30)", [d1.id]));
+  ok(Number((await as(admin, () => q("select labour_cost from public.work_order_costs where id=$1", [d1.id]))).rows[0].labour_cost) === 30, 'the office can add costs to a work order a driver completed');
+
+  // numbering: two devices both proposing the same number -> the server gives the second one the next free number
+  const dup = (await as(driver, () => q("insert into public.work_orders (unit_id, wo_number) values ($1, 2) returning wo_number", [unit]))).rows[0].wo_number;
+  ok(dup !== 2 && dup > 3, 'a duplicate proposed number is renumbered by the server (got ' + dup + ')');
+
+  // completing resets the picked services on the server (drivers may not update schedules directly)
+  const sc1 = (await q("insert into public.maintenance_schedules (unit_id, name, interval_days, last_done_date) values ($1, 'PM-A', 90, '2026-01-01') returning id", [unit])).rows[0].id;
+  const sc2 = (await q("insert into public.maintenance_schedules (unit_id, name, interval_days, last_done_date) values ($1, 'PM-B', 180, '2026-01-01') returning id", [unit])).rows[0].id;
+  const sc3 = (await q("insert into public.maintenance_schedules (unit_id, name, interval_days, last_done_date) values ($1, 'Not picked', 180, '2026-01-01') returning id", [unit])).rows[0].id;
+  const dw = (await as(driver, () => q("insert into public.work_orders (unit_id, schedule_ids, odometer) values ($1, array[$2,$3]::uuid[], 5000) returning id", [unit, sc1, sc2]))).rows[0].id;
+  await as(driver, () => q("update public.work_orders set status='completed', completed_on='2026-12-08' where id=$1", [dw]));
+  const sd = async id => (await q("select last_done_date::text d, last_done_km k from public.maintenance_schedules where id=$1", [id])).rows[0];
+  ok((await sd(sc1)).d === '2026-12-08' && (await sd(sc2)).d === '2026-12-08' && (await sd(sc1)).k === 5000, 'when a driver completes a work order the server resets every picked service (last done = completed date, km = odometer)');
+  ok((await sd(sc3)).d === '2026-01-01', 'a service that was not picked is untouched');
+
   ok(await fails(admin, "update public.work_orders set status='finished' where id=$1", [wo.id]) === '23514', 'a status other than open / completed / cancelled is refused');
-  // a driver gets nothing
-  ok((await as(driver, () => q("select * from public.work_orders"))).rowCount === 0, 'a driver reads no work orders');
-  ok(await fails(driver, "insert into public.work_orders (unit_id) values ($1)", [unit]) === '42501', 'a driver cannot start one');
-  ok(await fails(driver, "update public.work_orders set notes='x' where id=$1", [wo.id]) === 'nochange', 'a driver cannot change one');
-  ok(await fails(admin, "delete from public.work_orders where id=$1", [wo.id]) === '42501', 'nobody can hard-delete one (cancel it instead)');
+  ok(await fails(admin, "delete from public.work_orders where id=$1", [wo.id]) === '42501', 'nobody can hard-delete a work order (cancel it instead)');
   ok(await fails(null, "select * from public.work_orders") === '42501', 'a signed-out caller is refused');
   console.log('ALL OK', passed); await db.end();
 })().catch(e => { console.error(e); process.exit(1); });
