@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v70'; // keep in step with sw.js cache VERSION fleet-sync-v70
+  var APP_VERSION = 'v71'; // keep in step with sw.js cache VERSION fleet-sync-v71
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -22,7 +22,7 @@
   }
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, DS = null, FL = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, DS = null, FL = null, WO = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
   try {
     var _linkBlob = String(location.hash || '') + String(location.search || '');
     var _linkType = /(?:^|[?#&])type=([a-zA-Z0-9_]+)/.exec(_linkBlob);
@@ -178,6 +178,8 @@
     if ((m = p.match(new RegExp('^/inspection/' + U + '$'))) || p === '/inspections') return p === '/inspections' ? '#/' : last('/inspections');
     if ((m = p.match(new RegExp('^/defect/' + U + '$')))) return /[?&]from=repairs/.test(h) ? '#/repairs' : '#/inspections?defects=1';
     if (p === '/repairs') return /[?&]unit=/.test(h) ? '#/repairs' : (adminView() ? '#/?cat=maintenance' : '#/');
+    if (p === '/workorders') return '#/repairs';
+    if (p === '/workorder/new' || new RegExp('^/workorder/' + U + '$').test(p)) return '#/workorders';
     if ((m = p.match(new RegExp('^/binder/' + U + '/item/')))) return '#/binder/' + m[1];
     if ((m = p.match(new RegExp('^/binder/' + U + '$'))) || p === '/binders') return p === '/binders' ? '#/' : '#/binders';
     if ((m = p.match(new RegExp('^/doc/' + U + '/edit$')))) return '#/doc/' + m[1];
@@ -567,7 +569,7 @@
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
       (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
       (!A && isLeaseAdmin() ? sec('My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
-      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
+      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
@@ -853,13 +855,13 @@
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
-      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
+      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button>' + (WO && admin ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + '<a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
       '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(u.notes || '—') + '</dd></dl></div>' +
       '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
-      (DS ? DS.unitCard(u) : '') +
+      (DS ? DS.unitCard(u) : '') + (WO && admin ? WO.unitCard(u) : '') +
       '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (scheds.map(function (s) {
         var n = nextDue(s, u.odometer), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
@@ -880,7 +882,7 @@
       (logs.map(function (l) {
         var sc = S.get('maintenance_schedules', l.schedule_id);
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
-          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">📄 ' + (l.file_paths.length > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') + '</a>';
+          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (l.file_paths.length > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
         return '<tr data-log="' + l.id + '"><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(l.work_done) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
@@ -1442,7 +1444,7 @@
         ((d.photo_paths || []).length ? '<span class="rp-i-photos">' + d.photo_paths.map(function (p) { return photoTag(p); }).join('') + '</span>' : '') + '</span>';
       return '<a class="rp-item" data-defect="' + d.id + '" href="#/defect/' + d.id + '?from=repairs">' + inner + '<span class="btn sm rp-go">Mark repaired</span></a>';
     };
-    return '<div class="card rp-panel" id="rp-unit"><div class="rp-panel-head"><h2 style="margin:0">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span> ' + dndBadge(u.id) + '</h2><a class="btn sm sec" href="#/repairs">Close</a></div>' +
+    return '<div class="card rp-panel" id="rp-unit"><div class="rp-panel-head"><h2 style="margin:0">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span> ' + dndBadge(u.id) + '</h2><span class="rp-panel-btns">' + (WO && adminView() && open.length ? WO.startButton(u.id, 'sm') : '') + '<a class="btn sm sec" href="#/repairs">Close</a></span></div>' +
       (open.length ? '<p class="muted" style="margin:.2rem 0 .6rem">' + 'Tap a repair to open the maintenance repair form. Saving it files the repair as done.' + '</p><div class="rp-items">' + open.map(row).join('') + '</div>' :
         '<p class="rp-allgood">✓ All good — nothing open on this unit.</p>') +
       (done.length ? '<details class="rp-done"><summary>Recently repaired (' + done.length + ')</summary>' + done.map(function (d) {
@@ -1454,7 +1456,7 @@
     var withRep = units.filter(function (u) { return openDefects(u.id).length; });
     var opt = function (u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.type !== 'truck' ? ' (' + typeLabel(u.type) + ')' : '')]; };
     var groups = [['truck', 'Trucks'], ['light', 'Light duty'], ['trailer', 'Trailers']];
-    layout('Repairs needed', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Repairs needed</h1></div></div>' +
+    layout('Repairs needed', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Repairs needed</h1></div>' + (WO && adminView() ? WO.startButton(sel ? sel.id : '', '') : '') + '</div>' +
       '<form data-form="repair-sheet" id="repair-sheet" class="card rp-sheet"><h2 style="margin-top:0">Repair sheet</h2><p class="muted" style="margin-top:0">Pick the unit, then list what is wrong. Each line becomes an open repair on that unit.</p>' +
       select('Unit *', 'unit_id', [['', '— choose a unit —']].concat(units.map(opt)), sel ? sel.id : '') +
       '<div class="rp-lines" id="rp-lines">' + repairLine(0) + repairLine(1) + repairLine(2) + '</div>' +
@@ -1674,6 +1676,7 @@
     if (p === '/bugs') return pages.bugs(r.q);
     if (p === '/bug/new') return pages.bugNew(r.q);
     if ((m = p.match(new RegExp('^/bug/' + UUID + '$')))) return pages.bug(r.q, m[1]);
+    if (WO && WO.route(p, r.q)) return;
     if (BD && BD.route(p, r.q)) return;
     if (DS && DS.route(p, r.q)) return;
     if (LT && LT.route(p, r.q)) return;
@@ -2635,7 +2638,8 @@
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
     parseHash: parseHash, setDirty: function (v) { dirty = v; }, isDirty: function () { return dirty; }, formDirty: formDirty, clearDraft: clearDraft, goBack: goBack, isTopScreen: isTopScreen, parentHash: parentHash, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
-    tileWhy: tileWhy, icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections
+    tileWhy: tileWhy, icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections,
+    byUnitType: byUnitType, typeLabel: typeLabel, saveLogCost: saveLogCost
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
   if (window.FleetBinder) BD = window.FleetBinder(CTX);
@@ -2643,6 +2647,7 @@
   if (window.FleetWallet) WC = window.FleetWallet(CTX);
   if (window.FleetDocSlots && BD) DS = window.FleetDocSlots(CTX, BD);
   if (window.FleetLease) FL = window.FleetLease(CTX, LT);
+  if (window.FleetWorkOrders) WO = window.FleetWorkOrders(CTX);
   S.on(function (what) {
     if (what === 'status') updateSyncBar();
     else if (what === 'local') { updateSyncBar(); soonSync(); }

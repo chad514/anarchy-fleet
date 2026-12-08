@@ -842,3 +842,20 @@ td,th{padding:.6rem .7rem}
   #binders-table td:last-child .btn{padding:.4rem .6rem;min-height:44px}
   #binders-table th{font-size:.625rem;letter-spacing:.04em}
 }
+
+/* ---- work orders (sample) ---- */
+.rp-panel-btns{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.page-head .btn{align-self:center}
+.wo-sec{margin-top:1rem}.wo-sec h2{margin:.2rem 0 .5rem;font-size:1.05rem}
+.wo-list{display:grid;gap:.5rem}
+.wo-item{flex-direction:row;align-items:flex-start;gap:.7rem;padding:.65rem .75rem;border:1px solid var(--line);border-radius:var(--radius,10px);background:#fff;font-weight:400;color:inherit;cursor:pointer}
+.wo-item input[type=checkbox]{width:26px;height:26px;flex:none;margin:0;padding:0}
+.wo-item:has(input:checked){border-color:var(--primary);background:#eff6ff;box-shadow:0 0 0 1px var(--primary) inset}
+.wo-def{border-left:5px solid #b45309}.wo-def:has(.b-dnd){border-left-color:#b91c1c}
+.wo-sch{border-left:5px solid var(--primary)}
+.wo-i-main{display:flex;flex-direction:column;gap:.15rem;min-width:0;flex:1}
+.wo-more{margin-top:.6rem}.wo-more summary{cursor:pointer;color:var(--muted);margin-bottom:.5rem}
+.wo-total{display:flex;flex-direction:column;justify-content:flex-end;font-size:1.2rem}
+.wo-photos{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.6rem}
+.wo-done-list{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+.wo-row .rp-i-main b{font-size:1.02rem}
