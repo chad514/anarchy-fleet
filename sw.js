@@ -6,7 +6,7 @@
    cache (fleet-ocr-1), which a version bump does not wipe, so it downloads once and then works with no connection. */
 var VERSION = 'fleet-sync-v71', OCR_CACHE = 'fleet-ocr-1';
 var SHELL = ['./', './index.html', './css/style.css', './js/config.js', './js/vendor/supabase.js', './js/sync.js', './js/icons.js', './js/safety.js', './js/binder.js', './js/doc-slots.js', './js/lease.js', './js/ocr.js', './js/timer.js', './js/tickets.js', './js/nordic-export.js', './templates/Nordic_ContractorInvoice_TEMPLATE.xlsx', './js/vendor/pdf-lib.min.js', './js/wallet-cards.js', './js/vendor/xlsx.mini.min.js', './js/app.js',
-  './img/logo.jpg', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
+  './img/logo.jpg', './img/logo-bg.png', './img/logo-bg-dark.png', './img/icon-192.png', './img/icon-512.png', './img/icon-maskable-512.png', './img/apple-touch-icon.png', './manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }));

@@ -13,6 +13,8 @@
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="img/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
+<script>/* SAMPLE dark mode: apply this device's saved choice before the page paints (no flash of light) */
+try { var m = localStorage.getItem('fleet-colour-mode'); if (m === 'dark' || (m === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) { document.documentElement.setAttribute('data-theme', 'dark'); document.documentElement.style.colorScheme = 'dark'; } } catch (e) { }</script>
 <style id="theme">:root{--primary:#ac322e;--header:#2b2b2b}</style>
 </head>
 <body>
