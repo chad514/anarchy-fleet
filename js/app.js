@@ -6,6 +6,8 @@
   var CFG = window.FLEET_CONFIG || {};
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
+  var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
+  var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
   var APP_VERSION = 'v70'; // keep in step with sw.js cache VERSION fleet-sync-v70
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
@@ -198,10 +200,14 @@
     return '#/';
   }
   function urlFor(h) { return location.href.replace(/#.*$/, '') + normHash(h); }
+  // SAMPLE logo background: the page itself does not scroll; #page-scroll (main + footer) is the only scrolling area.
+  function pageScroller() { return document.getElementById('page-scroll'); }
+  function pageScrollY() { var el = pageScroller(); return el ? el.scrollTop : window.scrollY; }
+  function pageScrollTo(x, y) { var el = pageScroller(); if (el) { el.scrollLeft = x || 0; el.scrollTop = y || 0; } else window.scrollTo(x || 0, y || 0); }
   function saveScroll(h) {
     h = normHash(h);
     try {
-      scrollMem[h] = { x: window.scrollX, y: window.scrollY, t: Date.now() };
+      scrollMem[h] = { x: window.scrollX, y: pageScrollY(), t: Date.now() };
       var keys = Object.keys(scrollMem);
       if (keys.length > 40) keys.sort(function (a, b) { return (scrollMem[a].t || 0) - (scrollMem[b].t || 0); }).slice(0, keys.length - 40).forEach(function (k) { delete scrollMem[k]; });
       sessionStorage.setItem('fleet-scroll-mem', JSON.stringify(scrollMem));
@@ -210,15 +216,16 @@
   function restoreSavedScroll(h) {
     var m = scrollMem[normHash(h)];
     if (!m) return false;
-    window.scrollTo(m.x, m.y);
+    pageScrollTo(m.x, m.y);
     return true;
   }
   function headerOffset() { var t = document.querySelector('.topbar'), s = document.getElementById('syncbar'); return (t ? t.getBoundingClientRect().bottom : 0) + (s ? 4 : 0) + 8; }
   function scrollToForm() {
     var el = document.querySelector('main form.card, main form, main h1');
-    if (!el) { window.scrollTo(0, 0); return; }
-    var y = el.getBoundingClientRect().top + window.scrollY - headerOffset();
-    window.scrollTo(0, Math.max(0, y));
+    if (!el) { pageScrollTo(0, 0); return; }
+    var ps = pageScroller();
+    var y = ps ? el.getBoundingClientRect().top - ps.getBoundingClientRect().top + ps.scrollTop - 8 : el.getBoundingClientRect().top + pageScrollY() - headerOffset();
+    pageScrollTo(0, Math.max(0, y));
   }
   function afterPaint(fn) { requestAnimationFrame(function () { requestAnimationFrame(fn); }); }
   function isBareHome(h) {
@@ -396,12 +403,34 @@
           '<td>' + badge(i.level, w) + '</td><td class="hide-sm">' + esc(i.detail) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
+  // ---------- SAMPLE: light / dark mode (saved on this device only) ----------
+  var THEME_KEY = 'fleet-colour-mode', COLOUR_MODES = ['light', 'dark', 'system'];
+  function colourMode() { var m; try { m = localStorage.getItem(THEME_KEY); } catch (e) { } return COLOUR_MODES.indexOf(m) >= 0 ? m : 'light'; }
+  function systemDark() { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+  function isDarkTheme() { var m = colourMode(); return m === 'dark' || (m === 'system' && systemDark()); }
+  function applyColourMode() {
+    var dark = isDarkTheme(), r = document.documentElement;
+    if (dark) r.setAttribute('data-theme', 'dark'); else r.removeAttribute('data-theme');
+    r.style.colorScheme = dark ? 'dark' : 'light';
+    if (DB && DB.settings) applyTheme();
+  }
+  function setColourMode(m) { try { localStorage.setItem(THEME_KEY, m); } catch (e) { } applyColourMode(); }
+  if (window.matchMedia) { try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (colourMode() === 'system') applyColourMode(); }); } catch (e) { } }
+  applyColourMode();
+  function colourModeCard() {
+    var m = colourMode();
+    var opt = function (v, label) { return '<label class="seg-opt' + (m === v ? ' on' : '') + '"><input type="radio" name="colour_mode" value="' + v + '"' + (m === v ? ' checked' : '') + ' data-colour-mode="' + v + '"> ' + label + '</label>'; };
+    return '<div class="card" id="colour-mode-card"><h2 style="margin-top:0">Light / dark mode</h2><p class="muted">Changes how the app looks on this phone or computer only. Everyone else keeps their own choice.</p>' +
+      '<div class="seg colour-mode-seg" id="colour-mode-seg">' + opt('light', 'Light') + opt('dark', 'Dark') + opt('system', 'Match phone') + '</div></div>';
+  }
+
   function applyTheme() {
     var s = DB.settings, hex = /^#[0-9a-fA-F]{6}$/, c = hex.test(s.primary_color) ? s.primary_color : DEFAULT_SETTINGS.primary_color;
     var hc = hex.test(s.header_color) ? s.header_color : c;
     document.getElementById('theme').textContent = ':root{--primary:' + c + ';--header:' + hc + '}';
     var wm = document.getElementById('watermark');
-    wm.style.backgroundImage = logoSrc() && (s.logo_mode === 'watermark' || s.logo_mode === 'both') ? 'url("' + logoSrc() + '")' : 'none';
+    var bg = logoSrc() === DEFAULT_LOGO ? (isDarkTheme() ? DEFAULT_BG_LOGO_DARK : DEFAULT_BG_LOGO) : logoSrc();   // SAMPLE logo background: built-in logo without its grey square (light-ink copy in dark mode); an uploaded logo is used as is
+    wm.style.backgroundImage = bg && (s.logo_mode === 'watermark' || s.logo_mode === 'both') ? 'url("' + bg + '")' : 'none';
     document.title = s.company_name + ' · Fleet Manager';
     var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.setAttribute('content', hc);
   }
@@ -447,8 +476,8 @@
       (user ? '<div class="top-right">' + viewAsHtml() + '<span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
       (nav ? '<button type="button" id="nav-scrim" hidden aria-label="Close menu" data-act="menu-close"></button>' : '') +
       (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
-      '<main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
-      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ') · <a href="#/bug/new" id="footer-bug">Report a bug</a>' : '') + '</footer>') +
+      '<div class="page-scroll" id="page-scroll"><main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
+      (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ') · <a href="#/bug/new" id="footer-bug">Report a bug</a>' : '') + '</footer>') + '</div>' +
       (nav ? tabBar() : '');
     if (S) hydrateFiles();
     if (window.FleetTimer) { FleetTimer.attach(user && !bare ? user.id : null, toast); timerLabels(); }
@@ -1041,10 +1070,12 @@
       '<div class="actions"><button>Save settings</button><span class="muted">Shared with everyone.</span></div></form>' +
       '<div class="card"><h2 style="margin-top:0">Logo</h2>' + (logoSrc() ? '<p><img src="' + esc(logoSrc()) + '" style="max-height:80px;max-width:240px" alt="current logo"> <span class="muted">' + (s.logo ? 'Uploaded logo' : 'Built-in company logo') + '</span></p>' : '<p class="muted">Logo hidden.</p>') +
       '<div class="actions"><input type="file" id="logo-file" accept="image/*" style="max-width:320px">' + (s.logo ? '<button class="sm sec" data-act="default-logo">Use built-in logo</button>' : '') + (s.logo !== 'none' ? '<button class="sm sec" data-act="remove-logo">Hide logo</button>' : '') + '</div><p class="muted">Resized to about 300 px and shared with everyone.</p></div>' +
+      bgLogoCard(s) +
       '<div class="card"><h2 style="margin-top:0">Download a copy</h2><p class="muted">Your data is stored in Supabase and on each device. You can also download a JSON copy (units, schedules, logs, settings) for your records, or CSV lists from the Dashboard and Units pages.</p>' +
       '<div class="actions"><button data-act="export-json">⬇ Download JSON copy</button></div></div>' +
       '<div class="card"><h2 style="margin-top:0">EXAMPLE data</h2><p class="muted">Adds 3 trucks and 2 trailers labelled EXAMPLE (unit numbers EX-…) with dates relative to today so every reminder colour shows. Everyone will see them until you remove them.</p>' +
       '<div class="actions"><button class="sec" data-act="load-examples">Load EXAMPLE data</button><button class="sec" data-act="clear-examples">Remove EXAMPLE data</button></div></div>' +
+      colourModeCard() +
       '<div class="card"><b>This device</b><p class="muted">Clear the copy stored on this phone/computer and download it again. Shared data is not affected.</p><button class="sec" data-act="clear-device">Clear this device’s copy</button></div>');
   };
   // =====================================================================
@@ -1391,7 +1422,7 @@
       (i.repair_note ? '<h2>Carrier repair note</h2><p>' + esc(i.repair_note) + '</p>' : '') +
       '<h2>Driver certification</h2><p>' + esc(CERT_TEXT) + '</p><div class="print-sig">' + (i.signature_path ? photoTag(i.signature_path, 'sig-img') : '') + '<div>' + esc(i.driver_name) + ' — ' + esc(fmtDT(i.inspected_at)) + '</div></div>' +
       '<p class="muted print-foot">Report ID ' + esc(i.id) + ' · printed ' + esc(fmtDT(new Date().toISOString())) + '</p></div>';
-    window.scrollTo(0, 0); hydrateFiles();
+    pageScrollTo(0, 0); hydrateFiles();
   };
   function unitLine(id) { var u = (S.data.units || {})[id]; return u ? u.unit_number + ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') + (u.plate ? ' · plate ' + u.plate + ' (' + u.province + ')' : '') + (u.vin ? ' · VIN ' + u.vin : '') : '(deleted unit)'; }
   pages.defect = function (q, id) {
@@ -1841,13 +1872,13 @@
       try { if (typeof a.selectionStart === 'number') { focus.s = a.selectionStart; focus.e = a.selectionEnd; } } catch (e) { }
     }
     var inner = toArr(app.querySelectorAll('*')).filter(function (el) { return el.scrollTop > 0 || el.scrollLeft > 0; }).map(function (el) { return [elKey(el), el.scrollTop, el.scrollLeft]; });
-    return { hash: location.hash, x: window.scrollX, y: window.scrollY, inner: inner, focus: focus, open: toArr(app.querySelectorAll('main details[open]')).map(elKey), menu: menuOpen() };
+    return { hash: location.hash, x: window.scrollX, y: pageScrollY(), inner: inner, focus: focus, open: toArr(app.querySelectorAll('main details[open]')).map(elKey), menu: menuOpen() };
   }
   function restoreView(v) {
     v.open.forEach(function (k) { var d = byKey(k); if (d && d.tagName === 'DETAILS') d.open = true; });
     if (v.menu) setMenuVisual(true);
     v.inner.forEach(function (x) { var el = byKey(x[0]); if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } });
-    window.scrollTo(v.x, v.y);
+    pageScrollTo(v.x, v.y);
     if (v.focus) {
       var el = null;
       if (v.focus.form) { var f = formByKey(v.focus.form); if (f) el = toArr(f.elements).filter(function (x) { return x.name === v.focus.name; })[v.focus.i]; }
@@ -1856,7 +1887,7 @@
         try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
         try { if (v.focus.s != null && el.setSelectionRange) el.setSelectionRange(v.focus.s, v.focus.e); } catch (e) { }
       }
-      if (window.scrollY !== v.y) window.scrollTo(v.x, v.y);
+      if (pageScrollY() !== v.y) pageScrollTo(v.x, v.y);
     }
   }
   function render() {
@@ -1872,12 +1903,12 @@
       restoreView(v);
     } else {
       // do not keep the previous page's scroll for even one frame (that is the jump-to-top / stuck-mid-list bug)
-      if (!restoreSavedScroll(location.hash)) window.scrollTo(0, 0);
-      var placedX = window.scrollX, placedY = window.scrollY;
+      if (!restoreSavedScroll(location.hash)) pageScrollTo(0, 0);
+      var placedX = window.scrollX, placedY = pageScrollY();
       afterPaint(function () {
         if (normHash(location.hash) !== lastHash) return;
         // A later scroll (the user, or a same-hash restore) already moved us — don't yank back to 0 / stale memory.
-        if (Math.abs(window.scrollY - placedY) > 2 || Math.abs(window.scrollX - placedX) > 2) return;
+        if (Math.abs(pageScrollY() - placedY) > 2 || Math.abs(window.scrollX - placedX) > 2) return;
         if (scrollMem[normHash(location.hash)]) { restoreSavedScroll(location.hash); return; }
         if (!isTopScreen(location.hash)) scrollToForm();
       });
@@ -2509,6 +2540,47 @@
       render();
     }).catch(function (e) { fail('Could not save: ' + errText(e)); });
   };
+  // ---------- SAMPLE: background logo (Settings) ----------
+  function bgLogoOn(s) { return !!logoSrc() && (s.logo_mode === 'watermark' || s.logo_mode === 'both'); }
+  function bgLogoCard(s) {
+    var on = bgLogoOn(s), src = logoSrc() === DEFAULT_LOGO ? DEFAULT_BG_LOGO : logoSrc();
+    return '<div class="card" id="bg-logo-card"><h2 style="margin-top:0">Background logo</h2>' +
+      '<p class="muted">Shows the company logo faded behind every page. It stays in place while the tiles and page content scroll over it.</p>' +
+      '<div class="bg-logo-preview"><div class="bg-logo-swatch" id="bg-logo-swatch"' + ' style="background-image:url(&quot;' + esc(src) + '&quot;)"' + (on ? '' : ' data-off="1"') + '></div>' +
+      '<div><b id="bg-logo-state">Background logo: ' + (on ? 'on' : 'off') + '</b><div class="muted">' + (s.logo === 'none' && !on ? 'The logo is hidden. Upload a logo to use it in the background.' : (s.logo ? 'Uploaded logo' : 'Built-in company logo')) + '</div></div></div>' +
+      '<div class="actions"><label class="btn sec" for="bg-logo-file" style="cursor:pointer">⬆ Upload background logo</label><input type="file" id="bg-logo-file" accept="image/*" hidden>' +
+      (on ? '<button class="sm sec" data-act="bg-logo-off" id="bg-logo-remove">Remove background</button>' : '<button class="sm" data-act="bg-logo-on" id="bg-logo-show">Use logo as background</button>') +
+      '</div><p class="muted">Uses the company logo and is shared with everyone, like the logo above.</p></div>';
+  }
+  acts['bg-logo-on'] = function () {
+    var s = DB.settings;
+    if (s.logo === 'none') s.logo = '';
+    s.logo_mode = 'both';
+    saveSettings(s, 'Background logo is on.');
+  };
+  acts['bg-logo-off'] = function () {
+    var s = DB.settings;
+    s.logo_mode = 'header';
+    saveSettings(s, 'Background logo removed.');
+  };
+  function handleBgLogo(file) {
+    if (!file || !/^image\//.test(file.type)) { flash('err', 'Please choose an image file.'); return render(); }
+    var r = new FileReader();
+    r.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var max = 600, sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * sc)); c.height = Math.max(1, Math.round(img.height * sc));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        var s = DB.settings; s.logo = c.toDataURL('image/png'); s.logo_mode = 'both';
+        saveSettings(s, 'Background logo updated (' + c.width + '×' + c.height + ' px).');
+      };
+      img.onerror = function () { flash('err', 'Could not read that image.'); render(); };
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  }
+
   // ---------- logo (file input) ----------
   function handleLogo(file) {
     if (!file || !/^image\//.test(file.type)) { flash('err', 'Please choose an image file.'); return render(); }
@@ -2552,6 +2624,8 @@
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.id === 'logo-file') handleLogo(t.files[0]);
+    else if (t.id === 'bg-logo-file') handleBgLogo(t.files[0]);
+    else if (t.hasAttribute('data-colour-mode')) { setColourMode(t.value); render(); }
     else if (t.hasAttribute('data-bug-photo')) { bugAddPhoto(t.files[0]); t.value = ''; }
     else if (t.hasAttribute('data-cvip-date') && isDate(t.value)) {
       var exp = t.form.elements.cvip_expiry; if (exp && (!exp.value || exp.dataset.suggested === exp.value)) { exp.value = addYear(t.value); exp.dataset.suggested = exp.value; }
@@ -2595,7 +2669,7 @@
     e.preventDefault();
     go(href);
   }, true);
-  window.addEventListener('scroll', function () { clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true });
+  document.addEventListener('scroll', function (e) { if (e.target !== document && !(e.target && e.target.id === 'page-scroll')) return; clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true, capture: true });
 
   window.addEventListener('online', function () { updateSyncBar(); if (user) S.sync(); });
   window.addEventListener('offline', function () { if (S) S.setPhase('offline'); });
