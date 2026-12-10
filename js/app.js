@@ -7,7 +7,7 @@
   var DEFAULT_SETTINGS = { id: 'company', company_name: 'Anarchy Logistics Ltd', primary_color: '#ac322e', header_color: '#2b2b2b', logo: '', logo_mode: 'header',
     window_1_days: 30, window_2_days: 60, km_window_1: 1000, km_window_2: 3000, hide_no_pretrip: false };
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v70'; // keep in step with sw.js cache VERSION fleet-sync-v70
+  var APP_VERSION = 'v71'; // keep in step with sw.js cache VERSION fleet-sync-v71
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -290,30 +290,51 @@
     if (can && !isTopScreen()) { history.back(); return; }
     go(parentHash(location.hash) || '#/');
   }
-  function go(h, replace) {
+  // How deep a screen is: 0 Home, 1 a main page (Units, Loads, a Home tile list...), 2 an item, 3 something opened from an item.
+  // The history is kept at most MAX_DEPTH entries above Home, so Back is never more than 3 presses from the main menu
+  // however many tabs, filters or sibling items were clicked on the way.
+  var MAX_DEPTH = 3, pendingGo = null, skipHashchange = false;
+  function navLevel(h) {
+    h = normHash(h);
+    if (isBareHome(h)) return 0;
+    var n = 0, guard = 0;
+    while (!isMainPage(h) && guard++ < 8) {
+      var p = parentHash(h);
+      if (!p || p === h) break;
+      h = p; n++;
+    }
+    return Math.min(MAX_DEPTH, isBareHome(h) ? Math.max(n, 1) : n + 1);
+  }
+  function finishGo() {
+    var g = pendingGo; if (!g) return;
+    pendingGo = null; clearTimeout(g.timer);
+    try { history.replaceState({ fleet: 1, depth: g.depth, hash: g.hash }, '', urlFor(g.hash)); } catch (e) { location.hash = g.hash; }
+    skipHashchange = true; setTimeout(function () { skipHashchange = false; }, 150);   // the pop also raises a hashchange for the page we just replaced
+    rememberNav();
+    render();
+  }
+  function go(h, replace, deeper) {
     h = normHash(h);
     saveScroll(location.hash);
     if (menuOpen()) closeMenu();
+    if (pendingGo) finishGo();
     if (normHash(location.hash) === h) { render(); return; }
     var cur = normHash(location.hash);
-    var curMain = isMainPage(cur), destMain = isMainPage(h);
-    var curKey = sectionKey(cur), destKey = sectionKey(h);
-    var depth = (history.state && history.state.depth) || 0;
-    // Returning from an item to its own list: pop the item instead of pushing another list entry
-    if (!replace && !curMain && destMain && curKey === destKey && !isHomeSection(curKey) && depth >= 2 && hashPath(h) === hashPath(sectionRoot(cur))) {
-      history.back();
-      return;
-    }
-    if (!replace) {
-      // Switching between items / details under the same list tab: keep one detail entry so Back returns to that tab
-      if (!curMain && !destMain && curKey === destKey && !isHomeSection(destKey)) replace = true;
-      // Switching from one main tab to another (not Home): Back from the new tab goes to Home
-      if (curMain && destMain && !isBareHome(cur) && !isBareHome(h) && curKey !== destKey) replace = true;
+    var depth = (history.state && history.state.fleet && history.state.depth) || 0;
+    var lc = navLevel(cur), L = navLevel(h), target;
+    if (deeper && L <= lc) L = Math.min(lc + 1, MAX_DEPTH);   // a summary tile opening its list on the same page counts as one level deeper
+    if (replace) target = depth;
+    else if (L > lc) target = Math.min(depth + 1, MAX_DEPTH); // going one level deeper: the only thing that adds an entry
+    else target = Math.min(L, depth);                         // a tab, filter or sibling item replaces this entry; going up to a main page or Home drops the entries above it
+    if (target < depth) {
+      // step back to the entry at that level, then show the new page in it (Back from there is the level above)
+      pendingGo = { hash: h, depth: target, timer: setTimeout(finishGo, 700) };
+      try { history.go(target - depth); return; } catch (e) { clearTimeout(pendingGo.timer); pendingGo = null; target = depth; }
     }
     ignoreHash = true;
     try {
-      if (replace) history.replaceState({ fleet: 1, depth: depth, hash: h }, '', urlFor(h));
-      else history.pushState({ fleet: 1, depth: depth + 1, hash: h }, '', urlFor(h));
+      if (target === depth) history.replaceState({ fleet: 1, depth: depth, hash: h }, '', urlFor(h));
+      else history.pushState({ fleet: 1, depth: target, hash: h }, '', urlFor(h));
     } catch (e) { location.hash = h; ignoreHash = false; return; }
     rememberNav();
     render();
@@ -1860,6 +1881,7 @@
     }
   }
   function render() {
+    if (pendingGo) return;   // moving back through history: the new page is drawn once, when that finishes
     var v = snapshot(), same = !!user && v.hash === lastHash;
     if (!same && lastSubmit && lastSubmit.hash === lastHash && Date.now() - lastSubmit.t < 60000) { clearDraft(lastHash); lastSubmit = null; }   // a form was sent and the app moved on: its draft is done
     if (same && !(flashMsg && flashMsg.type === 'ok')) saveDrafts();   // what is on screen now wins over an older draft (not after a successful save)
@@ -2558,6 +2580,7 @@
     }
   });
   window.addEventListener('popstate', function () {
+    if (pendingGo) { finishGo(); return; }
     if (menuOpen()) {
       closeMenu();
       if (lastNav) {
@@ -2571,6 +2594,8 @@
   });
   window.addEventListener('hashchange', function () {
     if (ignoreHash) { ignoreHash = false; return; }
+    if (skipHashchange) { skipHashchange = false; return; }
+    if (pendingGo) return;
     if (!history.state || !history.state.fleet) {
       try { history.replaceState({ fleet: 1, depth: ((history.state && history.state.depth) || 0) + 1, hash: location.hash }, '', location.href); } catch (e) { }
     }
@@ -2593,7 +2618,7 @@
     var href = a.getAttribute('href');
     if (!href || href.charAt(0) !== '#' || a.target === '_blank' || a.hasAttribute('download')) return;
     e.preventDefault();
-    go(href);
+    go(href, false, a.hasAttribute('data-drill'));
   }, true);
   window.addEventListener('scroll', function () { clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true });
 
@@ -2683,5 +2708,5 @@
     app.innerHTML = '<main class="bare"><div class="card"><h1>Storage problem</h1><p>This browser blocked offline storage (IndexedDB). Private/incognito mode can cause this.</p><p class="muted">' + esc(errText(e)) + '</p></div></main>';
   });
   window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; }, get binder() { return BD; },
-    get updateReady() { return updateReady; }, get pendingRefresh() { return pendingData; }, busy: function () { return isBusy(); }, render: function () { render(); }, swCheck: function () { return swReg ? swReg.update() : Promise.resolve(); } }; // for debugging / tests
+    get updateReady() { return updateReady; }, get pendingRefresh() { return pendingData; }, busy: function () { return isBusy(); }, go: function (h, r) { go(h, r); }, render: function () { render(); }, swCheck: function () { return swReg ? swReg.update() : Promise.resolve(); } }; // for debugging / tests
 })();

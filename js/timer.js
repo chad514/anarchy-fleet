@@ -116,7 +116,7 @@
       toast('Hours set to ' + val + ' from the timer.'); return true;
     }
     if (fill()) return;
-    toast('Opening a new load ticket…'); location.hash = '#/load/new';
+    toast('Opening a new load ticket…'); if (window.__fleet && window.__fleet.go) window.__fleet.go('#/load/new'); else location.hash = '#/load/new';
     var tries = 0, t = setInterval(function () { if (fill() || ++tries > 20) clearInterval(t); }, 150);
   }
   /* ---- drag (header). A tap on the minimized pill expands it ---- */

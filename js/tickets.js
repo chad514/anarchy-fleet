@@ -581,7 +581,7 @@
       var statTile = function (id, cls, ic, value, label, href) {
         var inner = icon(ic, 'stat-ic') + '<b>' + value + '</b>' + label;
         if (!href) return '<div class="stat ' + cls + '" id="' + id + '">' + inner + '</div>';
-        return '<a class="stat ' + cls + '" id="' + id + '" href="' + href + '" aria-label="' + label + ': open in ticket overview">' + inner + '</a>';
+        return '<a class="stat ' + cls + '" id="' + id + '" href="' + href + '" data-drill="1" aria-label="' + label + ': open in ticket overview">' + inner + '</a>';
       };
       var stats = '<div class="stats lt-stats" id="lt-stats">' +
         statTile('lt-stat-tickets', 's-units', 'fileText', tot.n, 'Tickets', ovFromTiles) +
