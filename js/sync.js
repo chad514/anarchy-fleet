@@ -344,7 +344,9 @@
     this.syncing = this.ensureSession()
       .then(function () { return self.pushFiles(); })
       .then(function () { return self.push(); })
+      .then(function () { return self.flushLeaves(); }) // SAMPLE leave unit: office assignments the driver left (offline leaves wait here)
       .then(function () { return self.pull(opts.full); })
+      .then(function (changed) { return self.reapplyLeaves().then(function () { return changed; }); })
       .then(function (changed) {
         var now = new Date().toISOString(); self.state.lastSync = now;
         return self.setMeta('lastSync', now).then(function () { self.setPhase('synced'); if (changed) self.emit('change'); return true; });
@@ -357,6 +359,38 @@
       })
       .then(function (r) { self.syncing = null; return r; });
     return this.syncing;
+  };
+  // SAMPLE leave unit: queued calls to leave_unit(unit, left_at). Kept in meta so they survive closing the app.
+  SyncStore.prototype.queueLeave = function (unitId, at) {
+    var list = (this.meta.leaveUnits || []).filter(function (x) { return x.id !== unitId; }).concat([{ id: unitId, at: at }]);
+    return this.setMeta('leaveUnits', list);
+  };
+  SyncStore.prototype.pendingLeaves = function () { return this.meta.leaveUnits || []; };
+  SyncStore.prototype.flushLeaves = function () {
+    var self = this, list = (this.meta.leaveUnits || []).slice();
+    return list.reduce(function (p, item) {
+      return p.then(function () {
+        return self.client.rpc('leave_unit', { p_unit_id: item.id, p_left_at: item.at }).then(function (res) {
+          var c = classify(res);
+          if (c && c.kind !== 'rejected') throw SyncError(c); // offline / server down: keep it and try next sync
+          if (c && (c.code === 'PGRST202' || c.code === '42883')) return; // leave_unit not on the server yet: keep it and try next sync
+          if (c) self.problem('rejected', 'The server refused leaving a unit: ' + c.message, 'leave_unit · code ' + (c.code || '—'));
+          var left = (self.meta.leaveUnits || []).filter(function (x) { return !(x.id === item.id && x.at === item.at); });
+          return self.setMeta('leaveUnits', left);
+        });
+      });
+    }, Promise.resolve());
+  };
+  // a pull brings the server copy back; while a leave is still waiting to upload, keep showing the unit as left
+  SyncStore.prototype.reapplyLeaves = function () {
+    var self = this, uid = this.keepProfileId(), jobs = Promise.resolve();
+    (this.meta.leaveUnits || []).forEach(function (item) {
+      jobs = jobs.then(function () {
+        var u = self.data.units && self.data.units[item.id];
+        if (u && uid && u.driver_id === uid) return self.saveLocal('units', Object.assign({}, u, { driver_id: null }));
+      });
+    });
+    return jobs;
   };
   SyncStore.prototype.ensureSession = function () {
     var c = this.client;
