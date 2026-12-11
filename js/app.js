@@ -586,7 +586,7 @@
     return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
-      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
+      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), L('#/my-income', 'My income', 0, 'nav-my-income', 'chart')]) : '') +
       (!A && isLeaseAdmin() ? sec('My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]

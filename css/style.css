@@ -842,3 +842,15 @@ td,th{padding:.6rem .7rem}
   #binders-table td:last-child .btn{padding:.4rem .6rem;min-height:44px}
   #binders-table th{font-size:.625rem;letter-spacing:.04em}
 }
+
+/* SAMPLE My income (calendar year): own pay by month */
+.lt-income-totals .lt-income-big{grid-column:1/-1}
+.lt-income-totals .lt-income-big b{font-size:1.9rem;display:block}
+.lt-income-totals .lt-income-big small{display:block;margin-top:.15rem}
+#lt-income-months table{min-width:0 !important;width:100%}
+#lt-income-months td,#lt-income-months th{padding:.55rem .5rem}
+#lt-income-months .lt-income-note{font-size:.72rem;font-weight:400;white-space:normal;text-align:right}
+#lt-income-months tr.lt-income-empty td{opacity:.6}
+#lt-income-months tfoot th{border-top:2px solid var(--line,#e5e7eb)}
+.lt-income-notes p{margin:.2rem 0}
+.lt-income-link{margin:.2rem 0 1rem}
