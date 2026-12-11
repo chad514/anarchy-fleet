@@ -12,16 +12,20 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const errors = [];
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept());
-  await p.goto(APP); await p.waitForSelector('form[data-form=login]');
-  if (await p.$('text=Create an account')) {
-    await p.click('text=Create an account');
+  // sign in as an admin of the local test database: the first account if it is empty, otherwise the admin an earlier test created
+  const users = (await db.query('select u.email, p.role from auth.users u join public.profiles p on p.id = u.id')).rows;
+  const login = async (email, pw) => {
+    await p.goto(APP); await p.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) { } }); await p.goto(APP);
+    await p.waitForSelector('form[data-form=login]');
+    await p.fill('form[data-form=login] [name=email]', email); await p.fill('form[data-form=login] [name=password]', pw); await p.click('form[data-form=login] button');
+  };
+  if (!users.length) {
+    await p.goto(APP); await p.waitForSelector('form[data-form=login]'); await p.click('text=Create an account');
     await p.fill('form[data-form=signup] [name=name]', 'Sample Admin'); await p.fill('form[data-form=signup] [name=email]', 'sample@anarchy.test'); await p.fill('form[data-form=signup] [name=password]', 'SamplePass1!');
     await p.click('form[data-form=signup] button');
-    try { await p.waitForSelector('#tile-expired', { timeout: 8000 }); } catch (e) {
-      await p.goto(APP); await p.waitForSelector('form[data-form=login]');
-      await p.fill('form[data-form=login] [name=email]', 'sample@anarchy.test'); await p.fill('form[data-form=login] [name=password]', 'SamplePass1!'); await p.click('form[data-form=login] button');
-    }
-  }
+  } else if (users.some(u => u.email === 'sample@anarchy.test' && u.role === 'admin')) await login('sample@anarchy.test', 'SamplePass1!');
+  else if (users.some(u => u.email === 'owner@anarchy.test' && u.role === 'admin')) await login('owner@anarchy.test', 'OwnerPass1!');
+  else throw new Error('no admin test account to sign in with: ' + JSON.stringify(users));
   await p.waitForSelector('#tile-expired', { timeout: 20000 }); await wait(1500);
   await p.goto(APP + '#/settings'); await p.click('[data-act=load-examples]').catch(() => {}); await wait(1500);
 
