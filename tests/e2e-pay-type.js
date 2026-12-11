@@ -170,7 +170,7 @@ const hasDollar = t => /\$\s?\d/.test(t);
   ok(await Ph.p.evaluate(() => !document.getElementById('user-can-see-rates').checked), 'admin Edit user shows Dan\'s switch OFF');
   await Ph.p.click('#user-rates-switch'); await Ph.p.click('#user-save'); await Ph.p.waitForSelector('text=User saved'); await syncNow(Ph.p);
   await syncNow(D.p); await go(D.p, '#/', '#lt-pay-pie');
-  ok(await D.p.evaluate(() => /\$672\.00/.test(document.getElementById('tile-pay-linehaul').textContent) && /\$201\.60/.test(document.getElementById('tile-pay-mine').textContent) && __fleet.store.list('driver_line_haul_lanes').length === 1 && __fleet.store.list('driver_ticket_pay').length === 0), 'switching rates back ON restores Dan\'s lanes, pay tiles ($672.00 / $201.60) and pie, and drops the per-ticket pay rows');
+  ok(await D.p.evaluate(() => /\$672\.00/.test(document.getElementById('tile-pay-linehaul').textContent) && /\$201\.60/.test(document.getElementById('tile-pay-mine').textContent) && __fleet.store.list('driver_line_haul_lanes').length === 1 && __fleet.store.list('driver_ticket_pay').every(x => !('rate_m3' in x) && !('pay_base' in x))), 'switching rates back ON restores Dan\'s lanes, pay tiles ($672.00 / $201.60) and pie; own-pay rows carry no rate fields (fleet_50)');
 
   // ---- office side ----
   const Ap = await mk();

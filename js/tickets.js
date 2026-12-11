@@ -2190,6 +2190,18 @@
       return { history: true, hourly: payType(uid) === 'hourly', matched: false, hours: h, waitHours: w, paidHours: r2(h + w), wage: null, pay: null, percent: null,
         lineHaul: null, parts: null, base: null, truck: null };
     }
+    // fleet_50 (bug 347118c5): an hourly ticket whose hourly rate is saved on the ticket itself (special / locked hourly rates,
+    // load_ticket_rates) is priced by the office, but a driver cannot read that table. When the phone's own lane match finds no
+    // pay base, the driver's own pay worked out on the server (view driver_ticket_pay: own pay, pay % and matched only, no rates,
+    // no FSC) is used for the driver's own tickets. Only fills a gap: a ticket the phone already prices is unchanged.
+    function ownTicketPay(t, uid) {
+      if (!t || !t.id || !me() || uid !== me().id) return null;
+      var row = (S().list('driver_ticket_pay') || []).filter(function (r) { return r && r.id === t.id; })[0];
+      if (!row || !row.matched) return null;
+      var pct = row.pay_percent != null && row.pay_percent !== '' ? +row.pay_percent : payPercent(uid);
+      return { matched: true, ownPay: true, lineHaul: null, parts: null, base: null, percent: pct,
+        pay: row.driver_pay != null && row.driver_pay !== '' ? +row.driver_pay : null, truck: null };
+    }
     function payFor(t, uid) {
       uid = uid || (t && t.driver_id) || (me() && me().id);
       if (isHistory(t)) return historyPay(t, uid);
@@ -2198,7 +2210,7 @@
       if (!ratesOn() && me() && uid === me().id) return hiddenRatePay(t, uid);
       var base = payBaseFor(t);
       var pct = payPercent(uid);
-      if (!base) return { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
+      if (!base) return ownTicketPay(t, uid) || { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
       var pay = pct == null ? null : r2(base.base * pct / 100);
       return { matched: true, lineHaul: base.lineHaul, parts: base.parts, base: base.base, percent: pct, pay: pay, truck: pay == null ? null : r2(base.base - pay) };
     }
@@ -2270,6 +2282,9 @@
         else if (!info.matched) body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>';
         else body = '<div class="lt-pay-rows"><div id="lt-pay-mine"><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div></div>' +
           '<p class="muted">Company rates are not shown for your account. Pay uses the saved pay %.</p>';
+      } else if (info.ownPay) {
+        body = '<div class="lt-pay-rows"><div id="lt-pay-mine"><span>My pay (' + esc(pctLbl) + ')</span><b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></div></div>' +
+          '<p class="muted">Hourly ticket priced by the office. Figures use the saved pay %.</p>';
       } else if (!info.matched) {
         body = '<div class="lt-pay-status" id="lt-pay-status">no rate</div>' +
           '<p class="muted">No matching lane rate for this customer, lane and volume. Cube is the lane rate × m³, and an hourly load needs an hourly lane rate — a default rate is never used.</p>';
@@ -2290,7 +2305,10 @@
       var box = document.getElementById('lt-driver-pay');
       if (!box) return;
       var head = box.querySelector('.card-h');
-      box.innerHTML = (head ? head.outerHTML : '') + driverPayHtml(ticketFromForm() || {});
+      var ft = ticketFromForm() || {};
+      var hid = /^#\/load\/([0-9a-f-]{36})/i.exec(location.hash || ''); // fleet_50: the saved ticket's id, so its own server pay can be found
+      if (!ft.id && hid) ft.id = hid[1];
+      box.innerHTML = (head ? head.outerHTML : '') + driverPayHtml(ft);
     }
     function canEditPay(uid) {
       if (!uid || !me()) return false;
@@ -2343,7 +2361,9 @@
       }
       rows.forEach(function (r) {
         m3 += +r.t.volume_m3 || 0;
-        if (r.info.matched) {
+        if (r.info.matched && r.info.ownPay) {
+          if (r.info.pay != null) pay += r.info.pay; // fleet_50: own pay from the server; the office's rates are not on the phone
+        } else if (r.info.matched) {
           line += r.info.base;
           cube += r.info.parts.cube ? r.info.parts.cube.amount : 0;
           hourly += r.info.parts.hourly ? r.info.parts.hourly.amount : 0;
@@ -2352,7 +2372,8 @@
           if (r.info.pay != null) pay += r.info.pay;
         }
       });
-      return { type: 'percent', rates: ratesOn(), ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay) };
+      return { type: 'percent', rates: ratesOn(), ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay),
+        ownN: rows.filter(function (r) { return r.info.matched && r.info.ownPay; }).length };
     }
     function payMonthBreakdown(s) {
       if (!s || !s.line) return '';
@@ -2362,7 +2383,7 @@
       if (s.wait) rows += '<div><span>Wait</span><b id="lt-pay-home-wait">' + money(s.wait) + '</b></div>';
       if (s.chain) rows += '<div><span>Chain-ups</span><b id="lt-pay-home-chain">' + money(s.chain) + '</b></div>';
       rows += '<div class="lt-pay-total"><span>Total</span><b id="lt-pay-home-total">' + money(s.line) + '</b></div>';
-      rows += '<div><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div>';
+      rows += '<div><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + (((s.line || s.ownN) && s.percent != null) ? money(s.pay) : '—') + '</b></div>';
       return '<div class="lt-pay-rows" id="lt-pay-month-breakdown">' + rows + '</div>';
     }
     function hourlyMonthRows(s) {
@@ -2379,7 +2400,9 @@
         return '<div class="lt-pay-rows" id="lt-pay-month-breakdown"><div class="lt-pay-total"><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + (s.percent != null ? money(s.pay) : '—') + '</b></div></div>' +
           '<p class="muted" id="lt-pay-rates-off">Rates are turned off for your account, so company rates and load totals are not shown. Your loads, m³, pay % and pay still are.</p>' + payPctEditor(uid);
       }
-      return payPie(s.pay, s.truck) + payMonthBreakdown(s) +
+      if (!s.line && s.ownN) return '<div class="lt-pay-rows" id="lt-pay-month-breakdown"><div class="lt-pay-total"><span>My pay' + (s.percent != null ? ' (' + r2(s.percent) + '%)' : '') + '</span><b id="lt-pay-home-mine">' + (s.percent != null ? money(s.pay) : '—') + '</b></div></div>' +
+        '<p class="muted">Your pay is your % of the loads priced for you, including hourly tickets priced by the office.</p>' + payPctEditor(uid);
+      return (s.ownN ? '' : payPie(s.pay, s.truck)) + payMonthBreakdown(s) +
         '<p class="muted">Your pay is your % of cube + hourly + wait + chain-ups that are on the ticket.</p>' + payPctEditor(uid);
     }
     function payPie(driverAmt, truckAmt) {
@@ -2429,7 +2452,7 @@
           { id: 'tile-pay-loads', ic: 'fileText', cls: 's-loads', val: s.n, title: 'Loads this month', sub: monthLabel(s.ym), href: href },
           { id: 'tile-pay-m3', ic: 'fileText', cls: 's-units', val: n2(s.m3) || '0', title: 'm³ this month', sub: 'Volume on your tickets', href: href },
           { id: 'tile-pay-linehaul', ic: 'fileText', cls: 's-loads', val: s.line ? money(s.line) : '—', title: 'Pay base', sub: 'Cube + hourly + wait + chain-ups', href: href },
-          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: (s.line && s.percent != null) ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of pay base'), href: href },
+          { id: 'tile-pay-mine', ic: 'fileText', cls: 's-ok', val: ((s.line || s.ownN) && s.percent != null) ? money(s.pay) : '—', title: 'My pay', sub: s.percent == null ? 'Set your pay %' : (r2(s.percent) + '% of pay base'), href: href },
           { id: 'tile-pay-pct', ic: 'settings', cls: 's-window2', val: pctLbl, title: 'My %', sub: 'Change this whenever', href: href }
         ]
       };
@@ -2459,6 +2482,8 @@
             ? ('<div class="lt-pay-item-amt"><span>Hours ' + n2(info.hours) + ' h' + (info.waitHours ? ' + wait ' + n2(info.waitHours) + ' h' : '') + ' = ' + n2(info.paidHours) + ' h × ' + (info.wage == null ? 'wage not set' : money(info.wage) + '/h') + ' = <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></span></div>')
             : !s.rates
               ? ('<div class="lt-pay-item-amt"><span>' + n2(t.volume_m3) + ' m³' + (+t.hours ? ' · ' + n2(t.hours) + ' h' : '') + (info.pending ? ' · pay shows after sync' : (!info.matched ? ' · <span class="lt-pay-status">no rate</span>' : ' · My pay <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b>')) + '</span></div>')
+              : info.matched && info.ownPay
+                ? ('<div class="lt-pay-item-amt"><span>' + n2(t.hours) + ' h' + (+t.wait_hours ? ' + wait ' + n2(t.wait_hours) + ' h' : '') + ' · My pay <b>' + (info.pay == null ? '—' : money(info.pay)) + '</b></span></div>')
               : info.matched
                 ? ('<div class="lt-pay-item-amt">' + payStatementLines(info) + '</div>')
                 : '<div class="lt-pay-item-amt"><span class="lt-pay-status">no rate</span></div>';
@@ -2478,7 +2503,7 @@
         (s.hourly ? '<div><span>Hourly</span><b>' + money(s.hourly) + '</b></div>' : '') +
         (s.wait ? '<div><span>Wait</span><b>' + money(s.wait) + '</b></div>' : '') +
         (s.chain ? '<div><span>Chain-ups</span><b>' + money(s.chain) + '</b></div>' : '') +
-        '<div><span>Total</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + ((s.line && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
+        '<div><span>Total</span><b>' + (s.line ? money(s.line) : '—') + '</b></div><div><span>Pay (' + (s.percent == null ? 'not set' : r2(s.percent) + '%') + ')</span><b>' + (((s.line || s.ownN) && s.percent != null) ? money(s.pay) : '—') + '</b></div></div>';
       var nopay = s.type === 'hourly' || !s.rates ? 0 : rows.filter(function (r) { return !r.info.matched && !r.info.history && !r.info.unpaid; }).length;
       if (nopay) totals += '<p class="muted" id="lt-pay-nomatch-note">' + nopay + ' ticket' + (nopay === 1 ? ' has' : 's have') + ' no rate yet and ' + (nopay === 1 ? 'is' : 'are') + ' not in the total. The others are.</p>';
       var lead = s.type === 'hourly'

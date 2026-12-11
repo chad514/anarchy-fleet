@@ -80,15 +80,30 @@ const phoneShot = async (p, name) => {
   ok(!/FSC|fuel surcharge/i.test(st.main), 'no FSC on the statement');
   await phoneShot(A.p, 'brandon-pay-statement');
 
-  // Driver phone: hourly lane works for the driver too, special-rate ticket needs the office rates, so it is unpriced there
+  // Driver phone: hourly lane works for the driver, and (fleet_50, bug 347118c5) so does the special-rate hourly ticket,
+  // through the driver's own pay worked out on the server. The driver still holds no raw ticket rates and sees no FSC.
   const B = await mk();
   await go(B.p, '', 'form[data-form=login]');
   await B.p.fill('form[data-form=login] [name=email]', 'brandon@anarchy.test'); await B.p.fill('form[data-form=login] [name=password]', 'Driver123!');
   await B.p.click('form[data-form=login] button'); await B.p.waitForSelector('#tile-pretrip'); await synced(B.p);
   await go(B.p, '#/my-pay', '#lt-pay-statement');
   const dst = await B.p.evaluate(() => document.getElementById('lt-pay-totals').textContent);
-  ok(/\$860\.00/.test(dst) && /\$232\.20/.test(dst), 'driver sees the hourly lane ticket: $860 base, $232.20 pay at 27%');
+  const dmain = await B.p.evaluate(() => document.getElementById('lt-pay-statement').textContent);
+  ok(/\$860\.00/.test(dmain) && /\$232\.20/.test(dmain), 'driver sees the hourly lane ticket: $860 base, $232.20 pay at 27%');
+  const dlist = await B.p.evaluate(() => [...document.querySelectorAll('#lt-pay-statement .lt-pay-item')].map(li => li.textContent.replace(/\s+/g, ' ')));
+  const dov = dlist.find(x => /H-OVERRIDE/.test(x)) || '', dno = dlist.find(x => /H-NORATE/.test(x)) || '';
+  ok(/My pay \$237\.60/.test(dov) && !/no rate/.test(dov), 'driver sees own pay on the special-rate hourly ticket (override, no lane): $880.00 x 27% = $237.60 (' + dov + ')');
+  ok(/no rate/.test(dno), 'driver still sees no rate on the ticket with no lane and no saved hourly rate');
+  ok(/\$469\.80/.test(dst), 'driver month pay total $232.20 + $237.60 = $469.80');
+  ok(!/\$215\.00|\$150\.00|\$880\.00/.test(dov), 'driver is not shown the office hourly / wait rate or load value on that ticket');
+  await go(B.p, '#/load/' + t2, '#lt-driver-pay');
+  const dbox = await B.p.evaluate(() => document.getElementById('lt-driver-pay').textContent);
+  ok(/My pay \(27%\)\s*\$237\.60/.test(dbox) && !/no rate/.test(dbox) && !/\$215|\$150\.00|FSC/i.test(dbox), 'driver ticket page: My pay (27%) $237.60, no rates, no FSC');
+  await phoneShot(B.p, 'hourly-override-driver-ticket');
+  await go(B.p, '#/my-pay', '#lt-pay-statement');
   ok(await B.p.evaluate(() => !/FSC|fuel surcharge|Example data/i.test(document.querySelector('main').textContent) && __fleet.store.list('load_ticket_rates').length === 0), 'driver sees no FSC and holds no raw ticket rates');
+  ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length > 0 && r.every(x => !('rate_hour' in x) && !('rate_m3' in x) && !('pay_base' in x) && !('fsc_value' in x)); }), 'driver phone own-pay rows carry no rate, pay base or FSC fields');
+  await phoneShot(B.p, 'hourly-override-driver-mypay');
   await phoneShot(B.p, 'brandon-pay-driver');
 
   ok(errors.length === 0, 'no page JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

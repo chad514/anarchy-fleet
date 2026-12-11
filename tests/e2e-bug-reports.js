@@ -48,7 +48,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await go(D.p, '#/loads', 'h1');
   await D.p.click('#footer-bug'); await D.p.waitForSelector('#bug-form');
   const meta = await D.p.evaluate(() => document.getElementById('bug-meta').innerText.replace(/\s+/g, ' '));
-  ok(/Kyle Gross/.test(meta) && /v73/.test(meta), 'form auto-captures the driver name and app version');
+  ok(/Kyle Gross/.test(meta) && /v74/.test(meta), 'form auto-captures the driver name and app version');
   ok(/#\/loads/.test(meta), 'form auto-captures the page the driver was on (' + meta + ')');
   ok(/Mozilla|Chrome|Linux/.test(meta), 'form auto-captures the device / browser');
 
@@ -95,7 +95,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
 
   const rows = await q('select * from bug_reports');
   ok(rows.length === 1 && rows[0].reported_by === kyle && rows[0].status === 'open', 'one open report is stored for Kyle');
-  ok(rows[0].app_version === 'v73' && /#\/loads/.test(rows[0].page || ''), 'stored report has app version v73 and the Loads page');
+  ok(rows[0].app_version === 'v74' && /#\/loads/.test(rows[0].page || ''), 'stored report has app version v74 and the Loads page');
   ok(rows[0].screenshot_path && rows[0].screenshot_path.indexOf('bugs/' + kyle + '/') === 0, 'screenshot path is in the private bugs/ bucket folder');
   ok(!rows[0].emailed_at && !rows[0].email_error, 'no email was attempted (emailed_at and email_error stay empty)');
 
