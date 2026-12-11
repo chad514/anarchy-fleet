@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v72'; // keep in step with sw.js cache VERSION fleet-sync-v72
+  var APP_VERSION = 'v73'; // keep in step with sw.js cache VERSION fleet-sync-v73
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -903,7 +903,7 @@
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
-      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div>' +
+      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a>' + leaveBtn(u) + '</div>' + leaveConfirm(u) +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
@@ -1261,7 +1261,7 @@
       dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +
       payBlock +
       dashGroup('Things to do', todo).replace('class="dash-grid"', 'class="dash-grid" id="todo"') +
-      dashGroup('My work', work));
+      dashGroup('My work', work) + myUnitsLeaveCard());
   };
 
   // ---------- pre-trip / post-trip form ----------
@@ -1580,6 +1580,8 @@
     return '<div class="card eq-card" id="eq-card"><h2 style="margin-top:0">' + icon('truck') + ' My equipment today</h2>' + summary +
       '<form data-form="equip" id="eq-form">' + eqPicker('Truck or light duty *', 'eq_truck', 'truck', truck, '— choose your truck —') +
       '<div class="grid">' + eqPicker('Trailer 1', 'eq_trailer1', 'trailer', trs[0], '— no trailer —') + eqPicker('Trailer 2', 'eq_trailer2', 'trailer', trs[1], '— no 2nd trailer —') + '</div>' +
+      (function () { var ids = e ? equipUnits(e) : []; var mine = ids.map(function (id) { return S.get('units', id); }).concat(myUnitList().filter(leaveAssigned)); mine = mine.filter(function (u, n, a) { return u && a.indexOf(u) === n; });
+        return mine.length ? '<div class="leave-list" id="eq-leave-list">' + mine.map(function (u) { return '<div class="leave-row" data-leave-unit="' + u.id + '"><div><b>' + esc(u.unit_number) + '</b> <span class="muted">' + esc(typeLabel(u.type)) + '</span></div><div class="leave-act">' + leaveBtn(u, true) + '</div></div>' + leaveConfirm(u); }).join('') + '</div>' : ''; })() +
       '<div id="eq-warn"></div><div id="eq-err" class="flash err" hidden></div>' +
       '<div class="actions"><button class="eq-save">' + (t ? 'Update my equipment' : 'Save — I’m running this today') + '</button></div></form></div>';
   }
@@ -1614,8 +1616,8 @@
   function currentEquipCell(u) {
     return runners(u.id).map(function (e) { return '<div class="' + (isToday(e.selected_at) ? '' : 'muted') + '">' + esc(driverName(e.driver_id)) + ' <span class="muted">· ' + esc(whenPicked(e.selected_at)) + '</span></div>'; }).join('') || '<span class="muted">—</span>';
   }
-  pages.equipment = function () {
-    if (!adminView()) {
+  pages.equipment = function (q) {
+    if (!adminView() || (q && q.me === '1')) {
       layout('My equipment today', equipCard());
       eqRefresh();
       return;
@@ -1623,6 +1625,63 @@
     layout('Current equipment', '<h1>Current equipment</h1><p class="muted">The truck and trailers each driver picked. Today’s picks are in bold.</p><div class="card table-wrap" id="current-equipment">' + equipTable(equipRows()) + '</div>');
   };
   function denied() { layout('Forbidden', '<div class="card"><h1>Admins only</h1><p>You do not have permission for this page.</p><a href="#/">Back</a></div>'); }
+
+  // =====================================================================
+  // Leave unit: a driver takes himself off a unit he is running / assigned to.
+  //  - picked in "My equipment today" (driver_equipment): the unit is removed from his own pick (normal sync, works offline)
+  //  - assigned by the office (units.driver_id = him): cleared through leave_unit(), queued in sync meta so an offline leave uploads later
+  // Only the signed-in driver's own units; other drivers' units never show the button.
+  // =====================================================================
+  var LEAVE_ASK = null; // unit id waiting for the "Leave unit?" confirmation
+  function leaveAssigned(u) { return !!u && !!user && u.driver_id === user.id; }
+  function leavePicked(u) { return !!u && !!user && equipUnits(myEquip()).indexOf(u.id) >= 0; }
+  function canLeave(u) { return leaveAssigned(u) || leavePicked(u); }
+  function leavePending(id) { return !!(S.pendingLeaves && S.pendingLeaves().some(function (x) { return x.id === id; })); }
+  function leaveBtn(u, small) {
+    if (!canLeave(u)) return '';
+    return '<button type="button" class="btn sec leave-btn' + (small ? ' sm' : '') + '" data-act="leave-ask" data-id="' + u.id + '">Leave unit</button>' +
+      (leavePending(u.id) ? '<span class="pending-tag" title="Saved on this device, waiting to upload">not synced yet</span>' : '');
+  }
+  function leaveConfirm(u) {
+    if (!u || LEAVE_ASK !== u.id || !canLeave(u)) return '';
+    var picked = leavePicked(u), assigned = leaveAssigned(u), e = myEquip();
+    var others = picked && e && e.truck_id === u.id ? (e.trailer_ids || []).filter(function (id) { return S.get('units', id); }).map(unitNo) : [];
+    return '<div class="card leave-confirm" id="leave-confirm" role="alertdialog" aria-labelledby="leave-q"><b id="leave-q">Leave unit ' + esc(u.unit_number) + '?</b>' +
+      '<p class="muted" style="margin:.35rem 0 .6rem">It will no longer show as yours' + (assigned ? ' (the office assignment is cleared)' : '') + '. ' +
+      (others.length ? 'Your trailer' + (others.length > 1 ? 's ' : ' ') + esc(others.join(' + ')) + ' stay' + (others.length > 1 ? '' : 's') + ' picked. ' : '') +
+      'You can pick it again under My equipment today.</p>' +
+      '<div class="actions"><button type="button" class="danger" data-act="leave-yes" data-id="' + u.id + '" id="leave-yes">Yes, leave unit</button>' +
+      '<button type="button" class="sec" data-act="leave-no" id="leave-no">Cancel</button></div></div>';
+  }
+  // card on the driver Home and on My equipment today: the units that are mine, each with Leave unit
+  function myUnitsLeaveCard() {
+    if (!user) return '';
+    var mine = myUnitList().filter(canLeave), e = myEquip();
+    var rows = mine.map(function (u) {
+      var how = [leavePicked(u) ? (e && isToday(e.selected_at) ? 'picked today' : 'last picked') : '', leaveAssigned(u) ? 'assigned by the office' : ''].filter(Boolean).join(' · ');
+      return '<div class="leave-row" data-leave-unit="' + u.id + '"><div><a href="#/unit/' + u.id + '"><b>' + esc(u.unit_number) + '</b></a> <span class="muted">' + esc(typeLabel(u.type)) + (how ? ' · ' + how : '') + '</span></div>' +
+        '<div class="leave-act">' + leaveBtn(u, true) + '</div></div>' + leaveConfirm(u);
+    }).join('');
+    return '<div class="card my-units-card" id="my-units-card"><h2 style="margin-top:0">' + icon('trailer') + ' My units</h2>' +
+      (rows || '<p class="muted" id="my-units-none">You are not on a unit right now. <a href="#/equipment">Pick your equipment for today</a>.</p>') + '</div>';
+  }
+  function leaveUnit(id) {
+    var u = S.get('units', id); LEAVE_ASK = null;
+    if (!canLeave(u)) { flash('err', 'You can only leave a unit that is yours.'); render(); return; }
+    var at = new Date().toISOString(), jobs = Promise.resolve(), e = myEquip();
+    if (leavePicked(u)) {
+      var truck = e.truck_id === id ? null : e.truck_id, trs = (e.trailer_ids || []).filter(function (x) { return x !== id; });
+      jobs = jobs.then(function () { return S.save('driver_equipment', Object.assign({}, e, { truck_id: truck, trailer_ids: trs, selected_at: at, deleted: false }), 'upsert'); });
+    }
+    if (leaveAssigned(u)) {
+      jobs = jobs.then(function () { return S.saveLocal('units', Object.assign({}, u, { driver_id: null })); }).then(function () { return S.queueLeave(id, at); });
+    }
+    jobs.then(function () { return S.sync(); }).then(function () {
+      var waiting = !online() || leavePending(id) || !!S.outbox['driver_equipment:' + user.id];
+      flash('ok', 'You left unit ' + u.unit_number + '.' + (waiting ? ' Saved on this phone; it will upload when you have service.' : ''));
+      render();
+    }).catch(function (err) { flash('err', 'Could not leave the unit: ' + errText(err)); render(); });
+  }
 
   // ---------- router ----------
   function parseHash() {
@@ -1722,7 +1781,7 @@
     if (p === '/settings') return pages.settings();
     if (p === '/account') return pages.account();
     if (p === '/sync') return pages.sync();
-    if (p === '/equipment') return pages.equipment();
+    if (p === '/equipment') return pages.equipment(r.q);
     if (p === '/bugs') return pages.bugs(r.q);
     if (p === '/bug/new') return pages.bugNew(r.q);
     if ((m = p.match(new RegExp('^/bug/' + UUID + '$')))) return pages.bug(r.q, m[1]);
@@ -2166,6 +2225,9 @@
 
   // ---------- actions ----------
   var acts = {};
+  acts['leave-ask'] = function (el) { LEAVE_ASK = el.dataset.id; render(); var c = document.getElementById('leave-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); };
+  acts['leave-no'] = function () { LEAVE_ASK = null; render(); };
+  acts['leave-yes'] = function (el) { leaveUnit(el.dataset.id); };
   forms['repair-sheet'] = function (f, d) {
     var u = S.get('units', d.unit_id), lines = [];
     if (!u) { flash('err', 'Pick the unit first.'); return render(); }

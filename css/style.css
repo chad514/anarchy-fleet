@@ -964,3 +964,12 @@ html[data-theme=dark] .bg-logo-swatch{background-color:#11151c}
 /* printing is always on white paper */
 @media print{html[data-theme=dark] body,html[data-theme=dark] .card,html[data-theme=dark] table{background:#fff!important;color:#000!important}}
 .bg-logo-swatch[data-off]{opacity:.3}
+
+/* ===== Leave unit ===== */
+.leave-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line2,#e5e7eb)}
+.my-units-card .leave-row:first-of-type,.leave-list .leave-row:first-child{border-top:0}
+.leave-act{display:flex;align-items:center;gap:.4rem;flex:none}
+.leave-list{margin:.4rem 0 .6rem}
+.leave-confirm{border:2px solid #c62828;margin:.4rem 0 .6rem}
+.leave-confirm .actions{margin-bottom:0}
+html[data-theme=dark] .leave-confirm{border-color:#b3544e}
