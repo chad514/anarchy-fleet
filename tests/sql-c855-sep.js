@@ -96,6 +96,11 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await q('begin'); await q('set local role anon');
   let anonErr = null; try { await q('select public.ticket_on_separate_unit(null, null)'); } catch (e) { anonErr = e.code; } await q('rollback');
   ok(anonErr === '42501', 'the new helper is not callable by anon (' + anonErr + ')');
+  // This test re-applies fleet_44, whose my_ticket_pay predates the dated rate history (undated card lookup).
+  // Put the current schema (fleet_46 dated lookup and everything after it) back before later tests run.
+  await q(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8'));
+  ok((await q("select prosrc from pg_proc where proname='my_ticket_pay'")).rows[0].prosrc.includes('driver_pay_card_rates_on'), 'after this test, my_ticket_pay is back to the current dated-card version (schema.sql re-applied)');
+
   console.log('\n' + passed + ' checks passed');
   await db.end();
 })().catch(e => { console.error(e.message || e); process.exit(1); });

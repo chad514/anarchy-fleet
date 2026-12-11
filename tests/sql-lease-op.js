@@ -207,6 +207,12 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(await tryAs(braden, "update public.units set plate = 'X' where id = $1", [c855]) === 'nochange', 'and can no longer edit C855');
   ok((await rows(braden, 'select cost from public.maintenance_log_costs')).length === 0, 'and no longer reads maintenance costs');
 
+  // This test re-applies fleet_45, whose load_ticket_guard predates the dated rate history, which put the old
+  // undated customer-card lookup back and made e2e-rate-history fail later in the same run (Dateco, August).
+  // Put the current schema (fleet_46 dated lookup and everything after it) back before later tests run.
+  await q(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8'));
+  ok((await q("select prosrc from pg_proc where proname='load_ticket_guard'")).rows[0].prosrc.includes('customer_card_on'), 'after this test, load_ticket_guard is back to the current dated-card version (schema.sql re-applied)');
+
   console.log('\n' + passed + ' checks passed');
   await db.end();
 })().catch(e => { console.error(e.message || e); process.exit(1); });
