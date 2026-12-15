@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v74'; // keep in step with sw.js cache VERSION fleet-sync-v74
+  var APP_VERSION = 'v75'; // keep in step with sw.js cache VERSION fleet-sync-v75
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -941,7 +941,8 @@
       '<form data-form="password" class="card grid" style="max-width:420px;grid-template-columns:1fr"><h2 style="margin:0">' + (recovery ? 'Set a new password' : 'Change password') + '</h2>' +
       (recovery ? '<div class="flash warn">You opened a sign-in or password reset link. Choose a new password.</div>' : '') +
       field('New password (min 8 chars)', 'password', '', { type: 'password', required: true, extra: 'minlength="8" autocomplete="new-password"' }) +
-      field('Confirm new password', 'confirm', '', { type: 'password', required: true }) + '<button>Change password</button><span class="muted">Needs an internet connection.</span></form>');
+      field('Confirm new password', 'confirm', '', { type: 'password', required: true }) + '<button>Change password</button><span class="muted">Needs an internet connection.</span></form>' +
+      colourModeCard());
   };
   pages.sync = function () {
     var items = Object.keys(S.outbox).map(function (k) { return S.outbox[k]; }).sort(function (a, b) { return a.seq - b.seq; }), rej = S.rejected();
