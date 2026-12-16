@@ -974,3 +974,56 @@ html[data-theme=dark] .bg-logo-swatch{background-color:#11151c}
 .leave-confirm{border:2px solid #c62828;margin:.4rem 0 .6rem}
 .leave-confirm .actions{margin-bottom:0}
 html[data-theme=dark] .leave-confirm{border-color:#b3544e}
+
+/* ---- work orders (sample) ---- */
+.rp-panel-btns{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.page-head .btn{align-self:center}
+.wo-sec{margin-top:1rem}.wo-sec h2{margin:.2rem 0 .5rem;font-size:1.05rem}
+.wo-list{display:grid;gap:.5rem}
+.wo-item{flex-direction:row;align-items:flex-start;gap:.7rem;padding:.65rem .75rem;border:1px solid var(--line);border-radius:var(--radius,10px);background:#fff;font-weight:400;color:inherit;cursor:pointer}
+.wo-item input[type=checkbox]{width:26px;height:26px;flex:none;margin:0;padding:0}
+.wo-item:has(input:checked){border-color:var(--primary);background:#eff6ff;box-shadow:0 0 0 1px var(--primary) inset}
+.wo-def{border-left:5px solid #b45309}.wo-def:has(.b-dnd){border-left-color:#b91c1c}
+.wo-sch{border-left:5px solid var(--primary)}
+.wo-i-main{display:flex;flex-direction:column;gap:.15rem;min-width:0;flex:1}
+.wo-more{margin-top:.6rem}.wo-more summary{cursor:pointer;color:var(--muted);margin-bottom:.5rem}
+.wo-total{display:flex;flex-direction:column;justify-content:flex-end;font-size:1.2rem}
+.wo-photos{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.6rem}
+.wo-done-list{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+.wo-row .rp-i-main b{font-size:1.02rem}
+/* ---- work order shop invoice (sample) ---- */
+.wo-line{display:grid;gap:.35rem}
+.wo-line .wo-cost{display:none}
+.wo-line:has(input[type=checkbox]:checked) .wo-cost,.wo-other .wo-cost,.wo-priced .wo-cost{display:grid}
+.wo-cost{grid-template-columns:minmax(0,1fr) 4.2rem 5.6rem 4.6rem 5.6rem;gap:.4rem;align-items:end;margin:0 0 .2rem 2.2rem;padding:.5rem .6rem;border:1px dashed var(--line);border-radius:10px;background:var(--card, #fff)}
+.wo-cost label{font-size:.78rem;gap:.15rem;margin:0}
+.wo-cost input{padding:.4rem .45rem;min-height:2.2rem}
+.wo-c-amt{display:flex;flex-direction:column;align-items:flex-end;font-size:.78rem}.wo-c-amt b{font-size:.98rem}
+.wo-other{padding:.55rem .7rem;border:1px solid var(--line);border-radius:12px}
+.wo-other .wo-cost{margin-left:0}
+.wo-o-label{margin:0}
+.wo-priced{padding:.55rem .7rem;border:1px solid var(--line);border-radius:12px}.wo-priced .wo-cost{margin-left:0}
+.wo-totals{margin-top:.8rem;max-width:380px;margin-left:auto;display:grid;gap:.25rem}
+.wo-t-row{display:flex;justify-content:space-between;gap:1rem}
+.wo-t-total{border-top:2px solid var(--text, #111827);padding-top:.35rem;margin-top:.2rem;font-size:1.2rem}
+.wo-rate-note{margin:.3rem 0 0;font-size:.85rem}
+.wo-inv-file{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.7rem}
+tr.log-hit td{background:#eff6ff}
+html[data-theme=dark] tr.log-hit td{background:#1e2a44}
+html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
+@media (max-width:560px){
+  .wo-cost{grid-template-columns:1fr 1fr 1fr;margin-left:0}
+  .wo-c-part{grid-column:1/-1}
+  .wo-c-amt{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center}
+}
+.wo-cm-list{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.wo-cm-list .wo-line:has(input:checked){grid-column:1/-1}
+.wo-cm-list .wo-item{padding:.45rem .6rem;align-items:center}
+.wo-cm-list .wo-item input[type=checkbox]{width:22px;height:22px}
+/* ---- SAMPLE: 7-item bottom tab bar (Work orders added, Chad 2026-12-15) ---- */
+@media (max-width:999px){
+  .tabbar-7 .tab{font-size:min(.62rem,2.45vw);letter-spacing:-.01em;min-width:0;padding:0 1px}
+  .tabbar-7 .tab .ic{width:21px;height:21px}
+  .tabbar-7 .tab span{white-space:nowrap;max-width:100%;line-height:1.15;text-align:center}
+  .tabbar-7 .tab-n{left:calc(50% + 4px)}
+}
