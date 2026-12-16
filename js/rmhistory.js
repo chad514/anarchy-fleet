@@ -37,7 +37,7 @@
       var pdfs = files.filter(function (p) { return /\.pdf$/i.test(p); }).length, img = 0, pdf = 0;
       return '<div class="rmh-files">' + files.map(function (p) {
         var isPdf = /\.pdf$/i.test(p), n = invoiceNo(p), lab;
-        if (isPdf) { pdf++; lab = /\/invoice-WO-/i.test(p) ? 'Shop invoice PDF' : /\/receipt[-_]/i.test(p) ? 'Receipt PDF' + (n ? ' ' + n : '') : (n ? 'Invoice ' + n : 'Invoice PDF') + (pdfs > 1 && !n ? ' ' + pdf : ''); }
+        if (isPdf) { pdf++; lab = /\/invoice-WO-/i.test(p) ? (/^in[- ]?house\b/i.test(String(l.shop || '').trim()) ? 'Work order PDF' : 'Shop invoice PDF') : /\/receipt[-_]/i.test(p) ? 'Receipt PDF' + (n ? ' ' + n : '') : (n ? 'Invoice ' + n : 'Invoice PDF') + (pdfs > 1 && !n ? ' ' + pdf : ''); }
         else { img++; lab = 'Photo ' + img; }
         return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (isPdf ? '📄 ' : '📷 ') + esc(lab) + '</a>';
       }).join(' ') + '</div>';

@@ -1041,3 +1041,18 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .rmh-files{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
 .rmh-group{margin:.8rem 0 .2rem}
 #rmh-btn svg,#rmh-dash-btn svg{width:1em;height:1em;vertical-align:-.15em}
+
+/* Work orders from the Repairs needed page + Done by (in-house / outside shop) */
+.rp-row{display:flex;align-items:center;gap:.4rem}
+.rp-row>.rp-item{flex:1 1 auto;min-width:0;width:auto}
+.rp-pick{display:flex;align-items:center;padding:.2rem;cursor:pointer}
+.rp-pick input{width:1.25rem;height:1.25rem;margin:0}
+.rp-mkwo{flex:none;white-space:nowrap}
+.wo-doneby [hidden]{display:none!important}
+.rp-wo-bar{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.2rem 0 .6rem}
+.wo-doneby{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0 .2rem}
+.wo-db-label{font-weight:600}
+.wo-db-seg{display:flex;gap:.4rem;flex-wrap:wrap}
+.wo-db-seg label.seg-opt{display:inline-flex;align-items:center;gap:.35rem;padding:.45rem .8rem;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);cursor:pointer;font-weight:600}
+.wo-db-seg label.seg-opt:has(input:checked){background:var(--primary);border-color:var(--primary);color:#fff}
+@media (max-width:520px){.rp-row{flex-wrap:wrap}.rp-row>.rp-item{flex-basis:calc(100% - 2.2rem)}.rp-mkwo{margin-left:2rem}}

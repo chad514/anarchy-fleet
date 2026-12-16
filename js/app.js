@@ -953,7 +953,7 @@
         var sc = S.get('maintenance_schedules', l.schedule_id);
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
           var pdfs = l.file_paths.filter(function (x) { return /\.pdf$/i.test(x); }).length;
-          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? 'Shop invoice PDF' : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
+          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? (/^in[- ]?house\b/i.test(String(l.shop || '').trim()) ? 'Work order PDF' : 'Shop invoice PDF') : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
         return '<tr data-log="' + l.id + '"' + (q && q.log === l.id ? ' class="log-hit" id="log-hit"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
@@ -1519,10 +1519,15 @@
         (d.note ? '<span class="muted rp-i-note">' + esc(d.note) + '</span>' : '') +
         '<span class="muted rp-i-note">' + (d.inspection_id ? 'From pre-trip' : 'Repair sheet') + ' · ' + esc(fmtDT(d.reported_at)) + (driverName(d.reported_by, d.reported_by_name) ? ' · ' + esc(driverName(d.reported_by, d.reported_by_name)) : '') + '</span>' +
         ((d.photo_paths || []).length ? '<span class="rp-i-photos">' + d.photo_paths.map(function (p) { return photoTag(p); }).join('') + '</span>' : '') + '</span>';
-      return '<a class="rp-item" data-defect="' + d.id + '" href="#/defect/' + d.id + '?from=repairs">' + inner + '<span class="btn sm rp-go">Mark repaired</span></a>';
+      // in-house work orders: tick repairs on this unit and make one work order, or "Make work order" on one repair
+      var pick = WO && user ? '<label class="rp-pick" title="Tick to put this repair on one work order"><input type="checkbox" data-rp-pick="' + u.id + '" value="' + d.id + '" aria-label="Select ' + esc(d.item_label) + ' for a work order"></label>' : '';
+      var mk = WO && user ? '<a class="btn sm sec rp-mkwo" data-rp-mkwo="' + d.id + '" href="#/workorder/new?unit=' + u.id + '&defects=' + d.id + '">Make work order</a>' : '';
+      return '<div class="rp-row' + (pick ? ' rp-row-pick' : '') + '">' + pick + '<a class="rp-item" data-defect="' + d.id + '" href="#/defect/' + d.id + '?from=repairs">' + inner + '<span class="btn sm rp-go">Mark repaired</span></a>' + mk + '</div>';
     };
     return '<div class="card rp-panel" id="rp-unit"><div class="rp-panel-head"><h2 style="margin:0">' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + '</span> ' + dndBadge(u.id) + '</h2><span class="rp-panel-btns">' + (WO && open.length ? WO.startButton(u.id, 'sm') : '') + '<a class="btn sm sec" href="#/repairs">Close</a></span></div>' +
-      (open.length ? '<p class="muted" style="margin:.2rem 0 .6rem">' + 'Tap a repair to open the maintenance repair form. Saving it files the repair as done.' + '</p><div class="rp-items">' + open.map(row).join('') + '</div>' :
+      (open.length ? '<p class="muted" style="margin:.2rem 0 .6rem">' + 'Tap a repair to open the maintenance repair form. Saving it files the repair as done.' + (WO && user ? ' Or use “Make work order” to plan the work (tick several repairs on this unit for one work order).' : '') + '</p>' +
+        (WO && user && open.length ? '<div class="rp-wo-bar" id="rp-wo-bar"><button type="button" class="btn sm" id="rp-wo-selected" data-act="rp-wo-selected" data-unit="' + u.id + '">Make work order from ticked repairs</button><span class="muted" id="rp-wo-count">Tick one or more repairs on ' + esc(u.unit_number) + '.</span></div>' : '') +
+        '<div class="rp-items">' + open.map(row).join('') + '</div>' :
         '<p class="rp-allgood">✓ All good — nothing open on this unit.</p>') +
       (done.length ? '<details class="rp-done"><summary>Recently repaired (' + done.length + ')</summary>' + done.map(function (d) {
         return '<div class="rp-item rp-closed"><span class="rp-i-main"><b>' + esc(d.item_label) + '</b><span class="muted rp-i-note">Repaired ' + esc(d.repaired_at || '') + (driverName(d.repaired_by, d.repaired_by_name) ? ' by ' + esc(driverName(d.repaired_by, d.repaired_by_name)) : '') + (d.repair_note ? ' — ' + esc(d.repair_note) : '') + '</span></span>' + (d.log_id ? '<a class="btn sm sec" href="#/unit/' + u.id + '">Maintenance history</a>' : '') + '</div>'; }).join('') + '</details>' : '') + '</div>';
@@ -2258,6 +2263,11 @@
   var acts = {};
   acts['leave-ask'] = function (el) { LEAVE_ASK = el.dataset.id; render(); var c = document.getElementById('leave-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); };
   acts['leave-no'] = function () { LEAVE_ASK = null; render(); };
+  acts['rp-wo-selected'] = function (el) {
+    var uid = el.dataset.unit, ids = Array.prototype.map.call(document.querySelectorAll('input[data-rp-pick="' + uid + '"]:checked'), function (c) { return c.value; });
+    if (!ids.length) { toast('Tick the repairs to put on the work order first.'); return; }
+    go('#/workorder/new?unit=' + uid + '&defects=' + ids.join(','));
+  };
   acts['leave-yes'] = function (el) { leaveUnit(el.dataset.id); };
   forms['repair-sheet'] = function (f, d) {
     var u = S.get('units', d.unit_id), lines = [];
