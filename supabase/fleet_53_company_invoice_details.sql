@@ -10,7 +10,7 @@
 --   company_address  the company's mailing address (one or more lines)
 --
 -- Pre-fill (only from Anarchy Logistics Ltd's own invoices):
---   GST / business number  RT0001729736512                      -- as printed after "GST:" (cell G5) on Anarchy's
+--   GST / business number  729736512 RT0001                      -- the normal order; the Nordic invoices print it after "GST:" (cell G5) as "RT0001729736512" on Anarchy's
 --                                                                contractor invoices to Nordic Energy, e.g.
 --                                                                /workspace/nordic-export/templates/2026-10 ContractorInvoice_AnarchyLogisticsLtd_.xlsx
 --   company address        9716 62 Ave, Grande Prairie, AB, T8W 2J4  -- same invoices (cell B3), and the Nordic payment
@@ -21,7 +21,7 @@
 alter table public.settings add column if not exists gst_number text;
 alter table public.settings add column if not exists company_address text;
 
-update public.settings set gst_number = 'RT0001729736512'
+update public.settings set gst_number = '729736512 RT0001'
  where id = 'company' and (gst_number is null or btrim(gst_number) = '');
 
 update public.settings set company_address = E'9716 62 Ave\nGrande Prairie, AB, T8W 2J4'

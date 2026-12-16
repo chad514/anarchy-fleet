@@ -33,7 +33,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   await db.query("delete from storage.objects; truncate public.work_order_costs, public.work_orders, public.wallet_cards, public.tickets, public.worker_records, public.binder_docs, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', primary_color='#ac322e', header_color='#2b2b2b'");
   await ctl('up'); await ctl('appup');
   const set0 = (await q('select gst_number, company_address from settings'))[0];
-  ok(set0.gst_number === 'RT0001729736512' && set0.company_address === '9716 62 Ave\nGrande Prairie, AB, T8W 2J4', 'the migration pre-filled the GST number and address from Anarchy\'s own Nordic contractor invoices');
+  ok(set0.gst_number === '729736512 RT0001' && set0.company_address === '9716 62 Ave\nGrande Prairie, AB, T8W 2J4', 'the migration pre-filled the GST number and address from Anarchy\'s own Nordic contractor invoices');
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const errors = [];
   const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, DESK = { viewport: { width: 1280, height: 900 } };
@@ -84,13 +84,13 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
 
   // ---------- 2. Settings fields (admin only) ----------
   await go(A.p, '#/settings', 'form[data-form=settings]');
-  ok(await A.p.inputValue('[name=gst_number]') === 'RT0001729736512' && await A.p.inputValue('[name=company_address]') === '9716 62 Ave\nGrande Prairie, AB, T8W 2J4', 'Settings shows the GST / business number and company address');
+  ok(await A.p.inputValue('[name=gst_number]') === '729736512 RT0001' && await A.p.inputValue('[name=company_address]') === '9716 62 Ave\nGrande Prairie, AB, T8W 2J4', 'Settings shows the GST / business number and company address');
   const order = await A.p.evaluate(() => [...document.querySelectorAll('form[data-form=settings] [name]')].map(e => e.name));
   ok(order.indexOf('gst_number') > order.indexOf('company_name') && order.indexOf('gst_number') < order.indexOf('window_1_days'), 'the two fields sit in Company & branding, next to the company name');
   await A.p.evaluate(() => document.querySelector('[name=gst_number]').scrollIntoView({ block: 'center' }));
-  await shot(A.p, 'settings-gst-address-desktop-light', false);
-  await A.p.fill('[name=gst_number]', 'RT0001729736512 '); await A.p.click('form[data-form=settings] button[type=submit], form[data-form=settings] button:not([type])'); await A.p.waitForFunction(() => /Settings saved/.test(document.body.innerText)); await syncNow(A.p);
-  ok((await q('select gst_number from settings'))[0].gst_number === 'RT0001729736512', 'saving Settings keeps the GST number');
+  await shot(A.p, process.env.SETTINGS_SHOT || 'settings-gst-address-desktop-light', false);
+  await A.p.fill('[name=gst_number]', '729736512 RT0001 '); await A.p.click('form[data-form=settings] button[type=submit], form[data-form=settings] button:not([type])'); await A.p.waitForFunction(() => /Settings saved/.test(document.body.innerText)); await syncNow(A.p);
+  ok((await q('select gst_number from settings'))[0].gst_number === '729736512 RT0001', 'saving Settings keeps the GST number');
   const E = await mk(PHONE, false); await login(E, 'driver@anarchy.test', 'Driver123!');
   await go(E.p, '#/settings', 'main'); await wait(500);
   ok(await E.p.locator('[name=gst_number], [name=company_address]').count() === 0, 'a driver cannot open Settings, so cannot see or change the fields');
@@ -114,7 +114,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   ok(pdfPath === 'logs/' + log.id + '/invoice-WO-0001.pdf', 'completing filed the shop invoice at ' + pdfPath);
   fs.copyFileSync(path.join(STORE, 'safety-files', pdfPath), SHOTS + '/invoice-WO-0001.pdf');
   const txt = execFileSync('pdftotext', ['-layout', SHOTS + '/invoice-WO-0001.pdf', '-']).toString();
-  ok(/9716 62 Ave/.test(txt) && /Grande Prairie, AB, T8W 2J4/.test(txt) && /GST #: RT0001729736512/.test(txt), 'the invoice header prints the company address and GST number from Settings');
+  ok(/9716 62 Ave/.test(txt) && /Grande Prairie, AB, T8W 2J4/.test(txt) && /GST #: 729736512 RT0001/.test(txt), 'the invoice header prints the company address and GST number from Settings');
   execFileSync('pdftoppm', ['-r', '110', '-png', '-singlefile', '-f', '1', '-l', '1', SHOTS + '/invoice-WO-0001.pdf', '/tmp/r4/inv-page1']);
 
   // blank settings -> nothing printed (no made-up values)
@@ -125,7 +125,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   const pdf2 = log2.file_paths.find(p => /\/invoice-WO-/.test(p));
   const txt2 = execFileSync('pdftotext', ['-layout', path.join(STORE, 'safety-files', pdf2), '-']).toString();
   ok(!/GST #/.test(txt2) && !/9716/.test(txt2) && /Repairs & maintenance/.test(txt2), 'with the fields blank, the invoice header leaves the GST number and address off');
-  await db.query("update settings set gst_number = 'RT0001729736512', company_address = E'9716 62 Ave\\nGrande Prairie, AB, T8W 2J4'");
+  await db.query("update settings set gst_number = '729736512 RT0001', company_address = E'9716 62 Ave\\nGrande Prairie, AB, T8W 2J4'");
 
   // ---------- 4. repairs & maintenance history ----------
   const V = { 'phone-light': P['admin-light'], 'phone-dark': P['admin-dark'], 'desktop-light': A, 'desktop-dark': await mk(DESK, true) };
