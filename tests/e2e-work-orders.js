@@ -17,11 +17,12 @@ const shot = async (p, name, full) => {
   await p.evaluate((full) => {
     document.querySelectorAll('.toast').forEach(t => t.remove());
     document.querySelectorAll('.tabbar').forEach(el => { el.dataset.wasDisp = el.style.display; el.style.display = 'none'; });
+    if (full && !document.getElementById('shot-unframe')) { const st = document.createElement('style'); st.id = 'shot-unframe'; st.textContent = 'html,body{height:auto!important;overflow:visible!important}#app{height:auto!important;display:block!important;overflow:visible!important}.page-scroll{overflow:visible!important;display:block!important}'; document.head.appendChild(st); }
     if (full) document.querySelectorAll('body *').forEach(el => { const ps = getComputedStyle(el).position; if (ps === 'fixed' || ps === 'sticky') { el.dataset.wasPos = ps; el.style.position = 'static'; } });
     if (!document.getElementById('example-ribbon')) { const r = document.createElement('div'); r.id = 'example-ribbon'; r.textContent = 'SAMPLE — EXAMPLE DATA, not the real fleet'; r.style.cssText = 'position:' + (full ? 'relative' : 'fixed') + ';top:0;left:0;right:0;z-index:99999;background:#7c3aed;color:#fff;font:700 12px/1 sans-serif;text-align:center;padding:5px;letter-spacing:.03em'; if (full) document.body.insertBefore(r, document.body.firstChild); else document.body.appendChild(r); }
   }, !!full);
   await wait(500); await p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full });
-  await p.evaluate(() => { const r = document.getElementById('example-ribbon'); if (r) r.remove(); document.querySelectorAll('[data-was-pos]').forEach(el => { el.style.position = ''; delete el.dataset.wasPos; }); document.querySelectorAll('[data-was-disp]').forEach(el => { el.style.display = el.dataset.wasDisp; delete el.dataset.wasDisp; }); });
+  await p.evaluate(() => { const r = document.getElementById('example-ribbon'); if (r) r.remove(); document.querySelectorAll('[data-was-pos]').forEach(el => { el.style.position = ''; delete el.dataset.wasPos; }); const us = document.getElementById('shot-unframe'); if (us) us.remove(); document.querySelectorAll('[data-was-disp]').forEach(el => { el.style.display = el.dataset.wasDisp; delete el.dataset.wasDisp; }); });
 };
 const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
@@ -96,7 +97,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   // ---------- 3. tick items, fill it in, start ----------
   await P.p.click('.wo-item:has(input[name="df_' + D.brake + '"])'); await P.p.click('.wo-item:has(input[name="df_' + D.marker + '"])');
   await P.p.click('.wo-item:has(input[name="sc_' + sch.oil + '"])'); await P.p.click('.wo-item:has(input[name="sc_' + sch.grease + '"])');
-  await P.p.fill('[name=other_items]', 'Replace wiper blades\nTop up washer fluid');
+  await P.p.fill('[name=ot_0]', 'Replace wiper blades'); await P.p.click('#wo-add-other'); await P.p.fill('[name=ot_1]', 'Top up washer fluid');
   await P.p.fill('[name=odometer]', '412500'); await P.p.fill('[name=shop]', 'Example Truck Repair Ltd (example)');
   await P.p.fill('[name=notes]', 'Chamber replaced, lines checked for leaks. Drained and refilled with 15W-40.');
   await shot(P.p, 'wo-03-picker-ticked-phone', true);
@@ -110,13 +111,16 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   ok(/WO-0001/.test(await P.p.innerText('h1')) && /Open/.test(await P.p.innerText('h1')), 'the open work order page shows WO-0001 · Open');
 
   // ---------- 4. costs + photo, save ----------
-  await P.p.fill('[name=parts_cost]', '1840.50'); await P.p.fill('[name=labour_cost]', '960');
-  ok(/\$2,800\.50/.test(await P.p.innerText('#wo-total')), 'total updates as parts + labour are typed ($2,800.50)');
+  ok(await P.p.inputValue('[name=shop_rate]') === '', 'there is no default shop labour rate (blank until the office types one)');
+  await P.p.fill('[name="lp_d_' + D.brake + '"]', 'Brake chamber (example part)'); await P.p.fill('[name="lq_d_' + D.brake + '"]', '1'); await P.p.fill('[name="lu_d_' + D.brake + '"]', '1840.50'); await P.p.fill('[name="lh_d_' + D.brake + '"]', '8');
+  ok(/\$1,840\.50/.test(await P.p.innerText('#wo-sub')) && /rate not set/.test(await P.p.innerText('#wo-totals')), 'with no labour rate, the hours are not priced yet (subtotal = parts only, "rate not set")');
+  await P.p.fill('[name=shop_rate]', '120');
+  ok(/\$2,800\.50/.test(await P.p.innerText('#wo-sub')) && /\$140\.03/.test(await P.p.innerText('#wo-gst')) && /\$2,940\.53/.test(await P.p.innerText('#wo-total')) && /\$2,800\.50/.test(await P.p.innerText('#lt_d_' + D.brake)), 'line amount, subtotal ($2,800.50), GST 5% ($140.03) and total ($2,940.53) update live as parts / hours / rate are typed');
   await P.p.setInputFiles('[data-wo-photo="' + woId + '"]', __dirname + '/fixtures/defect-photo.jpg'); await P.p.waitForSelector('#wo-new-thumbs img.thumb');
   await P.p.click('#wo-save'); await P.p.waitForFunction(() => /saved\./.test(document.body.innerText) && document.querySelectorAll('#wo-thumbs img').length >= 1); await synced(P.p);
   wo = (await q('select * from work_orders'))[0];
   const woc = (await q('select * from work_order_costs where id=$1', [wo.id]))[0];
-  ok(woc && Number(woc.parts_cost) === 1840.5 && Number(woc.labour_cost) === 960 && wo.file_paths.length === 1 && /^repairs\/.+\/wo-1\.jpg$/.test(wo.file_paths[0]), 'costs and the photo saved on the open work order');
+  ok(woc && Number(woc.parts_cost) === 1840.5 && Number(woc.labour_cost) === 960 && Number(woc.shop_rate) === 120 && woc.lines.length === 6 && woc.lines.find(l => l.key === 'd:' + D.brake).hours === 8 && wo.file_paths.length === 1 && /^repairs\/.+\/wo-1\.jpg$/.test(wo.file_paths[0]), 'costs and the photo saved on the open work order');
   ok((await q("select count(*)::int n from storage.objects where name = $1", [wo.file_paths[0]]))[0].n === 1, 'the photo reached storage');
   // the list shows it, the unit page shows it
   await go(P.p, '#/workorders', '.wo-row'); ok(/WO-0001 · T-101/.test(await P.p.innerText('.wo-row')) && /Open/.test(await P.p.innerText('.wo-row')), 'Work orders list shows it as open');
@@ -129,8 +133,9 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   const logs = await q('select * from maintenance_logs');
   ok(logs.length === 1 && logs[0].id === wo.log_id && logs[0].entry_type === 'maintenance' && logs[0].unit_id === U['T-101'] && logs[0].odometer === 412500 && logs[0].shop === 'Example Truck Repair Ltd (example)', 'exactly ONE maintenance-history entry was made, on T-101, with the odometer and shop');
   ok(/WO-0001/.test(logs[0].work_done) && /Brake chamber/.test(logs[0].work_done) && /Lights and reflectors/.test(logs[0].work_done) && /Oil change/.test(logs[0].work_done) && /Replace wiper blades/.test(logs[0].work_done) && /Chamber replaced/.test(logs[0].work_done), 'the entry lists every item and the notes');
-  ok(Number((await q('select cost from maintenance_log_costs where id=$1', [logs[0].id]))[0].cost) === 2800.5, 'the total cost ($2,800.50) is on the history entry (private cost table, as before)');
-  ok(logs[0].file_paths.length === 1 && logs[0].file_paths[0] === wo.file_paths[0], 'the photo is on the history entry too');
+  ok(Number((await q('select cost from maintenance_log_costs where id=$1', [logs[0].id]))[0].cost) === 2940.53, 'the total incl. GST ($2,940.53) is on the history entry (private cost table, as before)');
+  ok(logs[0].file_paths.length === 2 && logs[0].file_paths[0] === wo.file_paths[0] && logs[0].file_paths[1] === 'logs/' + logs[0].id + '/invoice-WO-0001.pdf', 'the photo and the shop invoice PDF (logs/<log id>/invoice-WO-0001.pdf) are on the history entry');
+  ok((await q("select count(*)::int n from storage.objects where bucket_id='safety-files' and name=$1", [logs[0].file_paths[1]]))[0].n === 1, 'the invoice PDF reached the private safety-files bucket');
   const defs = await q('select id, status, repaired_at::text, repair_note, repaired_by, log_id from defects');
   const dd = k => defs.find(r => r.id === D[k]);
   ok(dd('brake').status === 'repaired' && dd('marker').status === 'repaired' && dd('brake').log_id === logs[0].id && dd('marker').log_id === logs[0].id && dd('brake').repaired_at === iso(0) && /WO-0001/.test(dd('brake').repair_note), 'both picked defects are now repaired, dated today, tied to the history entry');
@@ -142,7 +147,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   ok((await q('select odometer from units where id=$1', [U['T-101']]))[0].odometer === 412500, 'the unit odometer moved up to 412,500');
   ok((await q("select count(*)::int n from defect_repair_costs"))[0].n === 0, 'no per-defect cost rows were invented (the cost lives on the one history entry)');
   const body = await P.p.innerText('main');
-  ok(/Work order completed/.test(body) && /3 items done|4 items done|5 items done|6 items done/.test(body) && /\$2,800\.50/.test(body), 'the completed page says what happened and the total');
+  ok(/Work order completed/.test(body) && /3 items done|4 items done|5 items done|6 items done/.test(body) && /\$2,940\.53/.test(body) && await P.p.locator('#wo-inv-link').count() === 1, 'the completed page says what happened, the total and links the invoice PDF');
   ok(await P.p.locator('.wo-done-list li').count() === 6 && (await P.p.locator('.wo-done-list li').allInnerTexts()).filter(t => /^✅/.test(t)).length === 6, 'the completed page ticks all 6 items (2 defects, 2 services, 2 other)');
   ok(await P.p.locator('#wo-form').count() === 0, 'a completed work order is read-only (no form)');
   await shot(P.p, 'wo-05-completed-phone', true);
@@ -151,7 +156,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   await P.p.click('#wo-history'); await P.p.waitForSelector('#unit-workorders');
   const unitText = await P.p.innerText('main');
   ok(/Work orders\s*\(1\)/i.test(unitText) && /WO-0001/.test(unitText), 'T-101 now lists WO-0001 under Work orders');
-  ok(await P.p.locator('tr[data-log="' + logs[0].id + '"]').count() === 1 && /\$2,800\.50/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')), 'the unit\'s maintenance history has the entry with its cost');
+  ok(await P.p.locator('tr[data-log="' + logs[0].id + '"]').count() === 1 && /\$2,940\.53/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')) && /Shop invoice PDF/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')), 'the unit\'s repairs & maintenance history has the entry with its cost and the Shop invoice PDF');
   ok(await P.p.locator('.dnd-msg.big').count() === 0 && await P.p.locator('[data-defect="' + D.mirror + '"]').count() === 1, 'T-101 is no longer flagged do-not-drive; only the un-picked mirror defect is still listed open');
   await P.p.evaluate(() => document.getElementById('unit-workorders').scrollIntoView()); await shot(P.p, 'wo-06-unit-page-phone');
   await P.p.evaluate(() => document.querySelector('tr[data-log]').scrollIntoView()); await shot(P.p, 'wo-07-unit-history-phone');
@@ -197,10 +202,11 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   await shot(E.p, 'drv-01-start-unit-picker-phone');
   await E.p.evaluate(() => { document.getElementById('wo-unit').size = 0; });
   await E.p.selectOption('#wo-unit', U['T-102']); await E.p.waitForSelector('#wo-form');
-  ok(await E.p.locator('[name=parts_cost], [name=labour_cost], #wo-total').count() === 0, 'the driver\'s form has no cost fields');
+  ok(await E.p.locator('[name=shop_rate], [name^=lq_], [name^=lu_], [name^=lh_], .wo-cost, #wo-total').count() === 0, 'the driver\'s form has no cost fields (no rate, qty, price, hours or totals)');
+  ok(await E.p.locator('.wo-cm input').count() === 12, 'the driver can tick common repairs too');
   ok(await E.p.locator('.wo-def input').count() === 1 && await E.p.locator('#wo-no-sched').count() === 0, 'T-102: its 1 open defect is listed and its one schedule is there');
   await E.p.click('.wo-item:has(input[name="df_' + D.other102 + '"])');
-  await E.p.fill('[name=other_items]', 'Replace cabin air filter');
+  await E.p.fill('[name=ot_0]', 'Replace cabin air filter');
   await E.p.fill('[name=odometer]', '288400'); await E.p.fill('[name=shop]', 'In-house');
   await E.p.fill('[name=notes]', 'Wiper blades replaced, washer jets cleaned.');
   await E.p.setInputFiles('[data-wo-photo="new"]', __dirname + '/fixtures/defect-photo.jpg'); await E.p.waitForSelector('#wo-new-thumbs img.thumb');
@@ -235,19 +241,23 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
 
   // a driver cannot change a work order someone else started (the office's open WO-0002 was cancelled; make an open admin one)
   await go(A.p, '#/workorder/new?unit=' + U['TR-301'], '#wo-form');
-  await A.p.fill('[name=other_items]', 'Check trailer lights'); await A.p.click('#wo-start'); await A.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash)); await syncNow(A.p);
+  await A.p.fill('[name=ot_0]', 'Check trailer lights'); await A.p.click('#wo-start'); await A.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash)); await syncNow(A.p);
   const awoId = (await A.p.evaluate(() => location.hash)).split('/')[2];
   await syncNow(E.p); await go(E.p, '#/workorder/' + awoId, 'h1');
   ok(await E.p.locator('#wo-form').count() === 0 && /started by Example Admin/.test(await E.p.innerText('#wo-others-note')), 'a driver opening an office-started open work order gets a read-only view');
 
   // ---------- 10. office adds costs to the driver-completed work order ----------
   await go(A.p, '#/workorder/' + dwoId, '#wo-cost-form'); await syncNow(A.p);
-  await A.p.fill('#wo-cost-form [name=parts_cost]', '45'); await A.p.fill('#wo-cost-form [name=labour_cost]', '60');
+  ok(await A.p.locator('#wo-inv-none').count() === 1 && await A.p.inputValue('#wo-cost-form [name=shop_rate]') === '120', 'a driver-completed work order has no invoice yet; the rate field offers the last rate the office typed ($120)');
+  await A.p.fill('#wo-cost-form [name=lq_x0]', '1'); await A.p.fill('#wo-cost-form [name=lu_x0]', '45'); await A.p.fill('#wo-cost-form [name=lh_x1]', '0.5');
+  ok(/\$110\.25/.test(await A.p.innerText('#wo-total')), 'live total on the office cost form ($105 + GST = $110.25)');
   await A.p.click('#wo-cost-save'); await A.p.waitForFunction(() => /Costs saved/.test(document.body.innerText)); await syncNow(A.p);
   const dc = (await q('select * from work_order_costs where id=$1', [dwoId]))[0];
-  ok(dc && Number(dc.parts_cost) === 45 && Number(dc.labour_cost) === 60, 'the office added costs ($45 parts + $60 labour) to the work order the driver completed');
-  ok(Number((await q('select cost from maintenance_log_costs where id=$1', [dwo.log_id]))[0].cost) === 105, 'the same total ($105) is on the unit\'s history entry');
-  ok(/\$105\.00/.test(await A.p.innerText('main')), 'the office view of the completed work order shows the total');
+  ok(dc && Number(dc.parts_cost) === 45 && Number(dc.labour_cost) === 60, 'the office added costs ($45 parts + 0.5 h x $120 labour) to the work order the driver completed');
+  ok(Number((await q('select cost from maintenance_log_costs where id=$1', [dwo.log_id]))[0].cost) === 110.25, 'the total incl. GST ($110.25) is on the unit\'s history entry');
+  const dlog2 = (await q('select file_paths from maintenance_logs where id=$1', [dwo.log_id]))[0];
+  ok(dlog2.file_paths.some(p => p === 'logs/' + dwo.log_id + '/invoice-WO-0003.pdf'), 'saving the costs filed the shop invoice PDF on the driver\'s history entry');
+  ok(/\$110\.25/.test(await A.p.innerText('main')) && await A.p.locator('#wo-inv-link').count() === 1, 'the office view of the completed work order shows the total and the invoice');
   await A.p.setViewportSize({ width: 412, height: 915 }); await wait(400); await shot(A.p, 'adm-01-driver-completed-with-costs-phone', true);
   await go(E.p, '#/workorder/' + dwoId, '#wo-done-msg'); await syncNow(E.p);
   ok(!/\$/.test(await E.p.innerText('main')) && await E.p.evaluate(() => __fleet.store.list('work_order_costs').length) === 0, 'after the office added costs, the driver still sees none and their phone has no cost rows');

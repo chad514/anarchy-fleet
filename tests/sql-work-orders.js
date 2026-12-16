@@ -1,4 +1,4 @@
-// SQL / RLS test for work orders (fleet_48, sample): the migration only ADDS two tables and is safe to run twice; only an admin can read or
+// SQL / RLS test for work orders + shop invoice lines (fleet_52, sample): the migration only ADDS two tables and is safe to run twice; only an admin can read or
 // write it (it carries dollar amounts); a driver and a signed-out caller get nothing; status is limited to open / completed / cancelled.
 // Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-work-orders.js
 const { Client } = require('pg');
@@ -23,11 +23,14 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await q("update public.profiles set role='admin', active=true where id=$1", [admin]); await q("update public.profiles set role='employee', active=true where id=$1", [driver]);
   const unit = (await q("insert into public.units (unit_number, type) values ('T-101','truck') returning id")).rows[0].id;
 
-  // the migration alone (as written in supabase/fleet_48_work_orders.sql) is safe to run twice and adds only the table
-  const mig = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_48_work_orders.sql'), 'utf8');
+  // the migration alone (as written in supabase/fleet_52_work_orders.sql) is safe to run twice and adds only the table
+  const mig = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_52_work_orders.sql'), 'utf8');
   const tablesBefore = (await q("select count(*)::int n from information_schema.tables where table_schema='public'")).rows[0].n;
+  const polSnap = async () => JSON.stringify((await q("select tablename, policyname, cmd, roles::text, qual, with_check from pg_policies where tablename in ('load_ticket_rates','maintenance_logs','maintenance_log_costs') or (schemaname='storage') order by 1,2")).rows);
+  const polBefore = await polSnap();
   await q(mig); await q(mig);
-  ok((await q("select count(*)::int n from information_schema.tables where table_schema='public'")).rows[0].n === tablesBefore, 'fleet_48 run twice more adds no further table (schema.sql already includes it)');
+  ok(await polSnap() === polBefore && !/load_ticket_rates|storage\.objects|create policy[^;]*maintenance_log/i.test(mig), 'the migration leaves load_ticket_rates (admin-only), maintenance_logs / maintenance_log_costs and the storage policies exactly as they were');
+  ok((await q("select count(*)::int n from information_schema.tables where table_schema='public'")).rows[0].n === tablesBefore, 'fleet_52 run twice more adds no further table (schema.sql already includes it)');
   ok(/create table if not exists public\.work_orders/.test(mig) && !/drop table|alter table public\.(units|defects|maintenance)/i.test(mig), 'the migration only creates work_orders (no drops, no change to units / defects / logs)');
 
   // admin and driver can both start; costs live in a separate admin-only table
@@ -65,6 +68,19 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   // office adds costs to a driver-completed work order afterwards
   await as(admin, () => q("insert into public.work_order_costs (id, parts_cost, labour_cost) values ($1, 20, 30)", [d1.id]));
   ok(Number((await as(admin, () => q("select labour_cost from public.work_order_costs where id=$1", [d1.id]))).rows[0].labour_cost) === 30, 'the office can add costs to a work order a driver completed');
+
+  // shop invoice lines (admin-only, like the totals)
+  const cols = (await q("select column_name, column_default from information_schema.columns where table_schema='public' and table_name='work_order_costs' and column_name in ('lines','shop_rate','gst_rate')")).rows;
+  ok(cols.length === 3 && /0\.05/.test(cols.find(c => c.column_name === 'gst_rate').column_default) && cols.find(c => c.column_name === 'shop_rate').column_default == null, 'work_order_costs has lines, shop_rate (no default rate) and gst_rate (5%)');
+  await as(admin, () => q("update public.work_order_costs set lines=$2::jsonb, shop_rate=120 where id=$1", [d1.id, JSON.stringify([{ key: 'o:washer fluid', label: 'washer fluid', part: 'Washer fluid (example)', qty: 2, price: 10, hours: 0.25 }])]));
+  ok((await as(admin, () => q("select lines from public.work_order_costs where id=$1", [d1.id]))).rows[0].lines[0].qty === 2, 'the office can save priced repair lines');
+  ok((await as(driver, () => q("select * from public.work_order_costs where id=$1", [d1.id]))).rowCount === 0, 'a driver cannot read the priced lines or the labour rate');
+  // the invoice PDF goes to safety-files logs/<log id>/ — office only (existing storage policies)
+  const sp = 'logs/00000000-0000-4000-8000-000000000001/invoice-WO-0002.pdf';
+  ok(await fails(driver, "insert into storage.objects (bucket_id, name) values ('safety-files', $1)", [sp]) === '42501', 'a driver cannot upload into safety-files logs/');
+  await as(admin, () => q("insert into storage.objects (bucket_id, name) values ('safety-files', $1)", [sp]));
+  ok((await as(driver, () => q("select 1 from storage.objects where bucket_id='safety-files' and name=$1", [sp]))).rowCount === 0 && (await as(admin, () => q("select 1 from storage.objects where bucket_id='safety-files' and name=$1", [sp]))).rowCount === 1, 'the office can file an invoice PDF under logs/; a driver cannot see it');
+  await q("delete from storage.objects where name=$1", [sp]);
 
   // numbering: two devices both proposing the same number -> the server gives the second one the next free number
   const dup = (await as(driver, () => q("insert into public.work_orders (unit_id, wo_number) values ($1, 2) returning wo_number", [unit]))).rows[0].wo_number;
