@@ -850,6 +850,7 @@ body{overflow:hidden}
 #app>.topbar,#app>.syncbar{flex:none;position:relative;top:auto}
 .page-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;position:relative;z-index:1;display:flex;flex-direction:column}
 .page-scroll>main{width:100%}
+@media (min-width:1000px){body.has-nav .page-scroll>main{width:calc(100% - 240px);box-sizing:border-box}} /* fix: with the side menu, main (100% + 240px margin) ran ~160px past the right edge on 1000-1440px screens and the right side of pages was cut off */
 .page-scroll>footer{margin-top:auto}
 @media (max-width:999px){body.has-nav{padding-bottom:0}.page-scroll{padding-bottom:calc(64px + env(safe-area-inset-bottom))}}
 #watermark{background-position:center center;background-size:min(78vw,560px);opacity:.2}
