@@ -116,7 +116,13 @@
       // header: logo + company, SHOP INVOICE + number
       var lx = M;
       if (logo) { var sc = Math.min(62 / logo.height, 150 / logo.width); page.drawImage(logo, { x: M, y: y - logo.height * sc, width: logo.width * sc, height: logo.height * sc }); lx = M + logo.width * sc + 14; }
-      T(co, lx, y - 22, { bold: 1, size: 15 }); T('Repairs & maintenance', lx, y - 37, { color: mute });
+      T(co, lx, y - 22, { bold: 1, size: 15 });
+      // GST / business number and company address from Settings (only printed when filled in)
+      var st = C.DB.settings || {}, info = [];
+      String(st.company_address || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (x) { info.push(x); });
+      if (st.gst_number && String(st.gst_number).trim()) info.push('GST #: ' + String(st.gst_number).trim());
+      if (!info.length) T('Repairs & maintenance', lx, y - 37, { color: mute });
+      else { info.forEach(function (x, k) { T(x, lx, y - 36 - k * 11, { size: 8.5, color: mute }); }); y -= 11 * (info.length - 1); }
       TR('SHOP INVOICE', W - M, y - 20, { bold: 1, size: 20, color: acc }); TR(woNo(w), W - M, y - 38, { bold: 1, size: 12 });
       TR('Date: ' + (w.completed_on || w.opened_on || ''), W - M, y - 53, { color: mute });
       y -= 76; HR(y, acc); y -= 18;

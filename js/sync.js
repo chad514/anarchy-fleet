@@ -36,7 +36,7 @@
     maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
-    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'required_tickets', 'binder_defaults', 'axle_options', 'deleted', 'updated_at'],
+    settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'gst_number', 'company_address', 'required_tickets', 'binder_defaults', 'axle_options', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
     defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',

@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v76'; // keep in step with sw.js cache VERSION fleet-sync-v76
+  var APP_VERSION = 'v77'; // keep in step with sw.js cache VERSION fleet-sync-v77
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -632,9 +632,9 @@
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
   function tabBar() {
     var A = adminView(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
-    var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text) + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
-    return '<div class="tabbar no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield')
-      : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/flha', 'Safety', 'hardhat')) +
+    var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0) || (base === '#/workorders' && (h.indexOf('#/workorder') === 0)); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text).replace('\n', '<br>') + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
+    return '<div class="tabbar tabbar-7 no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')
+      : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/flha', 'Safety', 'hardhat') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')) +
       '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
 
@@ -1088,7 +1088,9 @@
     layout('Settings', '<h1>Settings</h1><form data-form="settings" class="card"><h2 style="margin-top:0">Company &amp; branding</h2><div class="grid">' + field('Company name', 'company_name', s.company_name, { required: true }) +
       '<label>Primary colour (buttons, links)<input type="color" name="primary_color" value="' + esc(s.primary_color) + '" style="height:2.6rem;padding:.2rem"></label>' +
       '<label>Header colour<input type="color" name="header_color" value="' + esc(s.header_color || s.primary_color) + '" style="height:2.6rem;padding:.2rem"></label>' +
-      select('Logo display', 'logo_mode', [['header', 'In header'], ['watermark', 'Background watermark'], ['both', 'Header + watermark']], s.logo_mode) + '</div>' +
+      select('Logo display', 'logo_mode', [['header', 'In header'], ['watermark', 'Background watermark'], ['both', 'Header + watermark']], s.logo_mode) +
+      field('GST / business number', 'gst_number', s.gst_number || '', { hint: 'Printed on shop invoices from work orders. Leave blank to leave it off.', placeholder: '' }) +
+      '<label>Company address <span class="hint">printed on shop invoices; one line per line</span><textarea name="company_address" rows="3" placeholder="">' + esc(s.company_address || '') + '</textarea></label></div>' +
       '<h2>Reminder windows</h2><div class="grid">' + field('First window (days)', 'window_1_days', s.window_1_days, { type: 'number', extra: 'min="1"' }) + field('Second window (days)', 'window_2_days', s.window_2_days, { type: 'number', extra: 'min="1"' }) +
       field('Maintenance: first km window', 'km_window_1', s.km_window_1, { type: 'number', extra: 'min="0"' }) + field('Maintenance: second km window', 'km_window_2', s.km_window_2, { type: 'number', extra: 'min="0"' }) + '</div>' +
       '<h2>Dashboard</h2><label class="confirm"><input type="checkbox" name="show_no_pretrip" value="1"' + (s.hide_no_pretrip ? '' : ' checked') + '> Show the “No pre-trip today” list on the dashboard</label>' +
@@ -2221,6 +2223,8 @@
     if (/^#[0-9a-fA-F]{6}$/.test(d.primary_color)) s.primary_color = d.primary_color;
     if (/^#[0-9a-fA-F]{6}$/.test(d.header_color)) s.header_color = d.header_color;
     s.logo_mode = ['header', 'watermark', 'both'].indexOf(d.logo_mode) >= 0 ? d.logo_mode : 'header';
+    if ('gst_number' in d) s.gst_number = String(d.gst_number || '').trim() || null;
+    if ('company_address' in d) s.company_address = String(d.company_address || '').replace(/\r/g, '').trim() || null;
     ['window_1_days', 'window_2_days', 'km_window_1', 'km_window_2'].forEach(function (k) { var n = int(d[k]); if (n != null && n >= 0) s[k] = n; });
     s.hide_no_pretrip = !d.show_no_pretrip;
     var ax = String(d.axle_options || '').split(/[,\s]+/).map(function (x) { return parseInt(x, 10); }).filter(function (n, i, a) { return n >= 1 && n <= 20 && a.indexOf(n) === i; }).sort(function (a, b) { return a - b; });

@@ -1020,3 +1020,10 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .wo-cm-list .wo-line:has(input:checked){grid-column:1/-1}
 .wo-cm-list .wo-item{padding:.45rem .6rem;align-items:center}
 .wo-cm-list .wo-item input[type=checkbox]{width:22px;height:22px}
+/* ---- SAMPLE: 7-item bottom tab bar (Work orders added, Chad 2026-12-15) ---- */
+@media (max-width:999px){
+  .tabbar-7 .tab{font-size:min(.62rem,2.45vw);letter-spacing:-.01em;min-width:0;padding:0 1px}
+  .tabbar-7 .tab .ic{width:21px;height:21px}
+  .tabbar-7 .tab span{white-space:nowrap;max-width:100%;line-height:1.15;text-align:center}
+  .tabbar-7 .tab-n{left:calc(50% + 4px)}
+}
