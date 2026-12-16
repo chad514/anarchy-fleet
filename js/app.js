@@ -928,15 +928,17 @@
       field('Work done / notes *', 'work_done', '', { type: 'textarea', required: true }) +
       (admin ? '<label style="flex-direction:row;align-items:center;gap:.5rem;font-weight:400"><input type="checkbox" name="is_cvip" style="width:auto"> This was a CVIP inspection — set CVIP expiry to date + 1 year</label>' : '') +
       '<div class="actions"><button>Save entry</button><span class="muted">Works offline. Picking a schedule resets its “last done”. A higher odometer updates the unit.</span></div></form>' +
-      '<h2>History <span class="muted">(' + logs.length + ' entries' + (showPay ? ' · total ' + cad(total) : '') + ')</span></h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Work</th><th class="hide-sm">Odometer</th>' + (showPay ? '<th>Cost</th>' : '') + '<th class="hide-sm">Shop / by</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      '<h2 id="log-history">Repairs &amp; maintenance history <span class="muted">(' + logs.length + ' entries' + (showPay ? ' · total ' + cad(total) : '') + ')</span></h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Work</th><th class="hide-sm">Odometer</th>' + (showPay ? '<th>Cost</th>' : '') + '<th class="hide-sm">Shop / by</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (logs.map(function (l) {
         var sc = S.get('maintenance_schedules', l.schedule_id);
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
-          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (l.file_paths.length > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
+          var pdfs = l.file_paths.filter(function (x) { return /\.pdf$/i.test(x); }).length;
+          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? 'Shop invoice PDF' : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
-        return '<tr data-log="' + l.id + '"><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(l.work_done) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
+        return '<tr data-log="' + l.id + '"' + (q && q.log === l.id ? ' class="log-hit" id="log-hit"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(l.work_done) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="' + (5 + (showPay ? 1 : 0) + (admin ? 1 : 0)) + '" class="muted">No entries yet.</td></tr>') + '</tbody></table></div>');
+    if (q && q.log) { var hit = document.getElementById('log-hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' }); }
   };
   pages.account = function () {
     layout('My account', '<h1>My account</h1><div class="card"><b>' + esc(user.name) + '</b> <span class="muted">' + esc(user.email) + ' · ' + esc(user.role) + '</span></div>' +
@@ -2801,7 +2803,7 @@
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
     parseHash: parseHash, setDirty: function (v) { dirty = v; }, isDirty: function () { return dirty; }, formDirty: formDirty, clearDraft: clearDraft, goBack: goBack, isTopScreen: isTopScreen, parentHash: parentHash, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
     tileWhy: tileWhy, icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections,
-    byUnitType: byUnitType, typeLabel: typeLabel, saveLogCost: saveLogCost, myUnitList: function () { return myUnitList(); }
+    byUnitType: byUnitType, typeLabel: typeLabel, saveLogCost: saveLogCost, myUnitList: function () { return myUnitList(); }, logoSrc: logoSrc
   };
   if (window.FleetSafety) SF = window.FleetSafety(CTX);
   if (window.FleetBinder) BD = window.FleetBinder(CTX);

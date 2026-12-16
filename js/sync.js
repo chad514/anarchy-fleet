@@ -42,7 +42,7 @@
     defects: ['id', 'inspection_id', 'unit_id', 'item_key', 'item_label', 'severity', 'note', 'photo_paths', 'status', 'reported_by', 'reported_at', 'repaired_at', 'repair_note',
       'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at'],
     defect_repair_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
-    work_order_costs: ['id', 'parts_cost', 'labour_cost', 'deleted', 'created_at', 'updated_at'],
+    work_order_costs: ['id', 'parts_cost', 'labour_cost', 'shop_rate', 'gst_rate', 'lines', 'deleted', 'created_at', 'updated_at'],
     work_orders: ['id', 'wo_number', 'unit_id', 'status', 'opened_on', 'completed_on', 'odometer', 'shop', 'notes', 'defect_ids', 'schedule_ids', 'other_items', 'file_paths', 'log_id', 'created_by', 'created_by_name', 'deleted', 'created_at', 'updated_at'],
     // ---- safety & compliance ----
     worker_records: ['id', 'worker_id', 'position', 'phone', 'emergency_contact', 'emergency_phone', 'hire_date', 'licence_number', 'licence_class', 'licence_province',
@@ -125,7 +125,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 19; // work_orders + work_order_costs (fleet_48); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
+  var IDB_VERSION = 18; // work_orders + work_order_costs (fleet_52, sample); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }

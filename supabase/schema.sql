@@ -6266,11 +6266,13 @@ cross join lateral public.my_ticket_pay(m.ym) p;
 revoke all on public.driver_ticket_pay from anon, public, authenticated;
 grant select on public.driver_ticket_pay to authenticated;
 
--- ---- fleet_48_work_orders (also in supabase/fleet_48_work_orders.sql) ----
--- fleet_48_work_orders
--- NOT APPLIED. Sample only (branch sample/work-orders), prepared for Chad's approval.
+-- ---- fleet_52_work_orders (also in supabase/fleet_52_work_orders.sql) ----
+-- fleet_52_work_orders
+-- NOT APPLIED. Sample only (branch sample/work-orders-invoice), prepared for Chad's approval.
 --
 -- Chad 2026-12-08: "Work orders need to be available on both sides driver and admin".
+-- Chad 2026-12-15: "make a work order tab that you can select the repairs you are going to do and it make a shop
+--                   invoice kinda and file it under repairs and maintenance".
 --
 -- ONLY ADDS two tables (nothing existing changes):
 --   1. public.work_orders        a repair/maintenance job on one unit: the open defects and maintenance items picked for it,
@@ -6280,7 +6282,13 @@ grant select on public.driver_ticket_pay to authenticated;
 --                                (edit it, complete it, cancel it). Admins can change any.
 --   2. public.work_order_costs   parts and labour for a work order (id = the work order id). Admin-only, the same way
 --                                maintenance_log_costs is kept away from drivers. The office can add costs to a work order a
---                                driver completed.
+--                                driver completed. Per repair line: part description, qty, unit price and labour hours
+--                                (lines jsonb), the shop labour rate used (shop_rate, no default: the office types it) and the
+--                                GST rate (5%). parts_cost / labour_cost hold the totals before GST.
+-- Shop invoice: when the office completes a work order (or saves costs on one a driver completed) the app makes a PDF shop
+-- invoice and files it like the Streamline invoices: one maintenance_logs row for the unit, the total incl. GST in
+-- maintenance_log_costs, and the PDF in the private safety-files bucket at logs/<log id>/invoice-WO-0001.pdf
+-- (maintenance_logs.file_paths). Only admins can write or read logs/ files (existing policies), so no new storage policy.
 -- Completing a work order is done by the app with the tables that already exist:
 --   * the picked defects  -> defects.status = 'repaired' (+ repaired_at, repair_note, log_id)   (drivers may close repairs, fleet_38)
 --   * the picked services -> maintenance_schedules.last_done_date / last_done_km, done by the server (section 3) because
@@ -6352,11 +6360,17 @@ create table if not exists public.work_order_costs (
   id            uuid primary key references public.work_orders (id) on delete cascade,
   parts_cost    numeric(12, 2),
   labour_cost   numeric(12, 2),
+  shop_rate     numeric(10, 2),                                            -- labour $/hour used on this work order (no default)
+  gst_rate      numeric(5, 4) not null default 0.05,
+  lines         jsonb not null default '[]'::jsonb,                        -- [{key,label,part,qty,price,hours}]
   deleted       boolean not null default false,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
   synced_at     timestamptz not null default now()
 );
+alter table public.work_order_costs add column if not exists shop_rate numeric(10, 2);
+alter table public.work_order_costs add column if not exists gst_rate numeric(5, 4) not null default 0.05;
+alter table public.work_order_costs add column if not exists lines jsonb not null default '[]'::jsonb;
 create index if not exists work_order_costs_synced_idx on public.work_order_costs (synced_at);
 
 drop trigger if exists fleet_stamp on public.work_order_costs;
