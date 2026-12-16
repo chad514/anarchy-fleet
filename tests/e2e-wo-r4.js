@@ -103,7 +103,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   await A.p.click('.wo-item:has(input[name="sc_' + pmA + '"])'); await price('s_' + pmA, 'Oil 15W-40 38 L + filters (example)', '1', '310', '1.5');
   await A.p.click('.wo-item:has(input[name="cm_1"])'); await price('c1', 'Chassis grease (example)', '1', '12', '0.5');
   await A.p.fill('[name=ot_0]', 'Replace mud flap'); await price('o0', 'Mud flap + hardware (example)', '1', '64.80', '0.5');
-  await A.p.fill('[name=shop_rate]', '125'); await A.p.fill('[name=odometer]', '412610'); await A.p.fill('[name=shop]', 'In-house');
+  await A.p.fill('[name=shop_rate]', '125'); await A.p.fill('[name=odometer]', '412610'); await A.p.click('#wo-doneby label:has(input[value=outside])'); await A.p.fill('[name=shop]', 'In-house');   // v79: typed shop names are Outside shop (In-house is the Done by default)
   await A.p.fill('[name=notes]', 'EXAMPLE: chamber and slack adjuster checked, brakes adjusted. Marker lights replaced both sides.');
   await A.p.click('#wo-start'); await A.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash)); await A.p.waitForSelector('#wo-complete'); await synced(A.p);
   const woId = (await A.p.evaluate(() => location.hash)).split('/')[2];

@@ -79,7 +79,7 @@ const shot = async (p, name, full) => {
   await A.p.click('.wo-item:has(input[name="cm_1"])'); await price('c1', 'Chassis grease (example)', '1', '12', '0.5');
   await A.p.fill('[name=ot_0]', 'Replace mud flap'); await price('o0', 'Mud flap + hardware (example)', '1', '64.80', '0.5');
   await A.p.fill('[name=shop_rate]', '125');
-  await A.p.fill('[name=odometer]', '412610'); await A.p.fill('[name=shop]', 'In-house');
+  await A.p.fill('[name=odometer]', '412610'); await A.p.click('#wo-doneby label:has(input[value=outside])'); await A.p.fill('[name=shop]', 'In-house');   // v79: typed shop names are Outside shop (In-house is the Done by default)
   await A.p.fill('[name=notes]', 'EXAMPLE: chamber and slack adjuster checked, brakes adjusted. Marker lights replaced both sides.');
   // parts 189.95 + 29 + 310 + 12 + 64.80 = 605.75; labour 4.5 h x 125 = 562.50; sub 1168.25; GST 58.41; total 1226.66
   const tot = await A.p.evaluate(() => ['wo-parts', 'wo-labour', 'wo-sub', 'wo-gst', 'wo-total'].map(i => document.getElementById(i).textContent));

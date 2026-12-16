@@ -98,7 +98,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   await P.p.click('.wo-item:has(input[name="df_' + D.brake + '"])'); await P.p.click('.wo-item:has(input[name="df_' + D.marker + '"])');
   await P.p.click('.wo-item:has(input[name="sc_' + sch.oil + '"])'); await P.p.click('.wo-item:has(input[name="sc_' + sch.grease + '"])');
   await P.p.fill('[name=ot_0]', 'Replace wiper blades'); await P.p.click('#wo-add-other'); await P.p.fill('[name=ot_1]', 'Top up washer fluid');
-  await P.p.fill('[name=odometer]', '412500'); await P.p.fill('[name=shop]', 'Example Truck Repair Ltd (example)');
+  await P.p.fill('[name=odometer]', '412500'); await P.p.click('#wo-doneby label:has(input[value=outside])'); await P.p.fill('[name=shop]', 'Example Truck Repair Ltd (example)');
   await P.p.fill('[name=notes]', 'Chamber replaced, lines checked for leaks. Drained and refilled with 15W-40.');
   await shot(P.p, 'wo-03-picker-ticked-phone', true);
   await P.p.click('#wo-start'); await P.p.waitForFunction(() => /^#\/workorder\/[0-9a-f-]{36}$/.test(location.hash));
@@ -207,7 +207,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   ok(await E.p.locator('.wo-def input').count() === 1 && await E.p.locator('#wo-no-sched').count() === 0, 'T-102: its 1 open defect is listed and its one schedule is there');
   await E.p.click('.wo-item:has(input[name="df_' + D.other102 + '"])');
   await E.p.fill('[name=ot_0]', 'Replace cabin air filter');
-  await E.p.fill('[name=odometer]', '288400'); await E.p.fill('[name=shop]', 'In-house');
+  await E.p.fill('[name=odometer]', '288400'); await E.p.click('#wo-doneby label:has(input[value=outside])'); await E.p.fill('[name=shop]', 'In-house');   // v79: typed shop names are Outside shop (In-house is the Done by default)
   await E.p.fill('[name=notes]', 'Wiper blades replaced, washer jets cleaned.');
   await E.p.setInputFiles('[data-wo-photo="new"]', __dirname + '/fixtures/defect-photo.jpg'); await E.p.waitForSelector('#wo-new-thumbs img.thumb');
   await shot(E.p, 'drv-02-start-filled-phone', true);

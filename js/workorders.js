@@ -70,11 +70,11 @@
     function unitSchedules(uid) { return C.DB.schedules.filter(function (s) { return s.unit_id === uid; }).sort(function (a, b) { return a.name.localeCompare(b.name); }); }
     function maintItems(uid) { var m = {}; C.reminders(uid).forEach(function (i) { if (i.cat === 'maintenance' && i.schedule) m[i.schedule.id] = i; }); return m; }
     // Done by (Chad 2026-12-16: work orders for repairs "that don't have someone else do the work").
-    // Stored in the existing work_orders.shop text, so no migration: in-house = "In-house" or "In-house - <crew member>".
+    // Stored in the existing work_orders.shop text, so no migration: in-house = "In-house (our crew)" or "In-house (our crew) - <crew member>".
     // A new work order defaults to In-house; an older work order with no shop stays "not recorded".
-    var IH = 'In-house';
-    function isInHouse(shop) { return /^in[- ]?house\b/i.test(String(shop || '').trim()); }
-    function ihName(shop) { var m = String(shop || '').trim().match(/^in[- ]?house\b\s*(?:[-–—:]\s*)?(.*)$/i); return m ? m[1].trim() : ''; }
+    var IH = 'In-house', IH_MARK = 'In-house (our crew)';   // stored marker: an outside shop typed as just "In-house" (older work orders) stays an outside shop
+    function isInHouse(shop) { return /^in-house \(our crew\)/i.test(String(shop || '').trim()); }
+    function ihName(shop) { var m = String(shop || '').trim().match(/^in-house \(our crew\)\s*(?:[-–—:]\s*)?(.*)$/i); return m ? m[1].trim() : ''; }
     function doneByText(w) { if (!w.shop) return '—'; return isInHouse(w.shop) ? IH + (ihName(w.shop) ? ' (' + ihName(w.shop) + ')' : '') + ' - our crew' : w.shop; }
     function shops() { var seen = {}, out = []; C.DB.logs.forEach(function (l) { var s = l.shop && String(l.shop).trim(); if (s && !seen[s.toLowerCase()]) { seen[s.toLowerCase()] = 1; out.push(s); } }); return out.sort(); }
     function statusPill(w) { return '<span class="badge ' + (w.status === 'open' ? 'b-window1' : w.status === 'completed' ? 'b-ok' : 'b-unknown') + '">' + (w.status === 'open' ? 'Open' : w.status === 'completed' ? 'Completed' : 'Cancelled') + '</span>'; }
@@ -396,7 +396,7 @@
       return (PH[key] || []).reduce(function (p, ph) { return p.then(function () { n++; var path = 'repairs/' + id + '/wo-' + n + '.jpg'; paths.push(path); return S().putFile(path, ph.blob); }); }, Promise.resolve()).then(function () { return paths; });
     }
     function shopFrom(d, w) {
-      if (d.done_by === 'inhouse') { var n = C.str(d.crew); return n ? IH + ' - ' + n : IH; }
+      if (d.done_by === 'inhouse') { var n = C.str(d.crew); return n ? IH_MARK + ' - ' + n : IH_MARK; }
       if (d.done_by === 'outside') return C.str(d.shop);
       return w ? (w.shop || null) : IH;   // nothing picked: keep what was recorded (older work orders), new ones are in-house
     }
