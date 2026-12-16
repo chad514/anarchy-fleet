@@ -1027,3 +1027,17 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .tabbar-7 .tab span{white-space:nowrap;max-width:100%;line-height:1.15;text-align:center}
   .tabbar-7 .tab-n{left:calc(50% + 4px)}
 }
+
+/* Repairs & maintenance history (sample) */
+.rmh-filters label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;font-weight:600}
+.rmh-item{padding:.6rem 0;border-bottom:1px solid var(--line, #ddd)}
+.rmh-item:last-child{border-bottom:0}
+.rmh-top{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.rmh-unit{font-weight:700}
+.rmh-date{font-variant-numeric:tabular-nums}
+.rmh-cost{margin-left:auto}
+.rmh-work{margin:.25rem 0;white-space:pre-line}
+.rmh-meta{font-size:.85rem}
+.rmh-files{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+.rmh-group{margin:.8rem 0 .2rem}
+#rmh-btn svg,#rmh-dash-btn svg{width:1em;height:1em;vertical-align:-.15em}
