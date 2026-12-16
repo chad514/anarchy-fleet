@@ -1028,7 +1028,7 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .tabbar-7 .tab-n{left:calc(50% + 4px)}
 }
 
-/* Repairs & maintenance history (sample) */
+/* Repairs & maintenance history */
 .rmh-filters label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;font-weight:600}
 .rmh-item{padding:.6rem 0;border-bottom:1px solid var(--line, #ddd)}
 .rmh-item:last-child{border-bottom:0}

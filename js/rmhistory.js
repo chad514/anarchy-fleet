@@ -1,4 +1,4 @@
-/* Fleet Manager — Repairs & maintenance history (sample).
+/* Fleet Manager — Repairs & maintenance history.
    One list of every maintenance / repair history entry (maintenance_logs) across all units, newest first, with the unit picker
    ("All units" or one unit), sort by date or by unit, search (work done, shop, invoice number) and an entry-type filter.
    Each entry shows the unit, date, work done, shop, and the attached invoices / photos as buttons.
