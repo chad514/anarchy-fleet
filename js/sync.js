@@ -125,7 +125,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 18; // work_orders + work_order_costs (fleet_52, sample); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
+  var IDB_VERSION = 18; // work_orders + work_order_costs (fleet_52); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }

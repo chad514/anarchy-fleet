@@ -1,4 +1,4 @@
-/* Fleet Manager — Work orders (sample).
+/* Fleet Manager — Work orders.
    Start a work order on ONE unit, tick the open defects and due maintenance items being fixed right now (plus any "other" line),
    note who is doing it, the costs and photos, then complete it. Completing uses the tables that already exist:
      defects -> repaired (log_id set) · maintenance_schedules -> last done date/km moved forward · one maintenance_logs entry

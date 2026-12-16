@@ -1,5 +1,5 @@
 -- fleet_53_company_invoice_details
--- NOT APPLIED. Sample only (branch sample/work-orders-invoice), prepared for Chad's approval.
+-- Approved by Chad 2026-12-16 ("Put it live").
 --
 -- Chad 2026-12-15: add the GST number and company address (Settings, admin only) and print them on the
 -- work-order shop invoice header.

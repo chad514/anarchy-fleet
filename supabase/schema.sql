@@ -6268,7 +6268,7 @@ grant select on public.driver_ticket_pay to authenticated;
 
 -- ---- fleet_52_work_orders (also in supabase/fleet_52_work_orders.sql) ----
 -- fleet_52_work_orders
--- NOT APPLIED. Sample only (branch sample/work-orders-invoice), prepared for Chad's approval.
+-- Approved by Chad 2026-12-16 ("Put it live").
 --
 -- Chad 2026-12-08: "Work orders need to be available on both sides driver and admin".
 -- Chad 2026-12-15: "make a work order tab that you can select the repairs you are going to do and it make a shop
@@ -6462,7 +6462,7 @@ create trigger work_order_completed_effects after insert or update on public.wor
 
 -- ---- fleet_53_company_invoice_details (also in supabase/fleet_53_company_invoice_details.sql) ----
 -- fleet_53_company_invoice_details
--- NOT APPLIED. Sample only (branch sample/work-orders-invoice), prepared for Chad's approval.
+-- Approved by Chad 2026-12-16 ("Put it live").
 --
 -- Chad 2026-12-15: add the GST number and company address (Settings, admin only) and print them on the
 -- work-order shop invoice header.

@@ -1,5 +1,5 @@
 -- fleet_52_work_orders
--- NOT APPLIED. Sample only (branch sample/work-orders-invoice), prepared for Chad's approval.
+-- Approved by Chad 2026-12-16 ("Put it live").
 --
 -- Chad 2026-12-08: "Work orders need to be available on both sides driver and admin".
 -- Chad 2026-12-15: "make a work order tab that you can select the repairs you are going to do and it make a shop

@@ -975,7 +975,7 @@ html[data-theme=dark] .bg-logo-swatch{background-color:#11151c}
 .leave-confirm .actions{margin-bottom:0}
 html[data-theme=dark] .leave-confirm{border-color:#b3544e}
 
-/* ---- work orders (sample) ---- */
+/* ---- work orders ---- */
 .rp-panel-btns{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
 .page-head .btn{align-self:center}
 .wo-sec{margin-top:1rem}.wo-sec h2{margin:.2rem 0 .5rem;font-size:1.05rem}
@@ -991,7 +991,7 @@ html[data-theme=dark] .leave-confirm{border-color:#b3544e}
 .wo-photos{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.6rem}
 .wo-done-list{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
 .wo-row .rp-i-main b{font-size:1.02rem}
-/* ---- work order shop invoice (sample) ---- */
+/* ---- work order shop invoice ---- */
 .wo-line{display:grid;gap:.35rem}
 .wo-line .wo-cost{display:none}
 .wo-line:has(input[type=checkbox]:checked) .wo-cost,.wo-other .wo-cost,.wo-priced .wo-cost{display:grid}
@@ -1020,7 +1020,7 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .wo-cm-list .wo-line:has(input:checked){grid-column:1/-1}
 .wo-cm-list .wo-item{padding:.45rem .6rem;align-items:center}
 .wo-cm-list .wo-item input[type=checkbox]{width:22px;height:22px}
-/* ---- SAMPLE: 7-item bottom tab bar (Work orders added, Chad 2026-12-15) ---- */
+/* ---- 7-item bottom tab bar (Work orders added, Chad 2026-12-15) ---- */
 @media (max-width:999px){
   .tabbar-7 .tab{font-size:min(.62rem,2.45vw);letter-spacing:-.01em;min-width:0;padding:0 1px}
   .tabbar-7 .tab .ic{width:21px;height:21px}
