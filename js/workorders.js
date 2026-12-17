@@ -66,6 +66,9 @@
       return out;
     }
     function lineMap(w) { var m = {}, c = costOf(w); ((c && c.lines) || []).forEach(function (l) { m[l.key] = l; }); return m; }
+    // v81: extra part lines (e.g. from a Kenworth / Parts for Trucks / supplier invoice), office only, kept in work_order_costs.lines with key 'p:<n>'
+    function isPartLine(l) { return !!l && /^p:\d+$/.test(String(l.key || '')); }
+    function partLinesOf(w) { var c = w && costOf(w); return ((c && c.lines) || []).filter(isPartLine); }
     function unitDefects(uid) { return C.openDefects(uid).sort(function (a, b) { return (a.severity === 'major' ? 0 : 1) - (b.severity === 'major' ? 0 : 1) || String(a.reported_at).localeCompare(String(b.reported_at)); }); }
     function unitSchedules(uid) { return C.DB.schedules.filter(function (s) { return s.unit_id === uid; }).sort(function (a, b) { return a.name.localeCompare(b.name); }); }
     function maintItems(uid) { var m = {}; C.reminders(uid).forEach(function (i) { if (i.cat === 'maintenance' && i.schedule) m[i.schedule.id] = i; }); return m; }
@@ -103,7 +106,8 @@
       var L = window.PDFLib; if (!L) throw new Error('pdf-lib did not load');
       var u = S().get('units', w.unit_id) || {}, c = costOf(w) || {}, lm = lineMap(w), items = itemsOf(w), rate = c.shop_rate != null ? Number(c.shop_rate) : null;
       var co = (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
-      var lines = items.map(function (it) { var l = lm[it.key] || {}; return { label: it.label, kind: it.kind, part: l.part, qty: nz(l.qty), price: nz(l.price), hours: nz(l.hours) }; });
+      var lines = items.map(function (it) { var l = lm[it.key] || {}; return { label: it.label, kind: it.kind, part: l.part, qty: nz(l.qty), price: nz(l.price), hours: nz(l.hours) }; })
+        .concat(partLinesOf(w).map(function (l) { return { label: l.part || l.label || 'Part', kind: 'Part', part: null, qty: nz(l.qty), price: nz(l.price), hours: null }; }));
       var t = sums(lines, rate, c.gst_rate == null ? GST : c.gst_rate);
       // in-house work: the PDF is a "Work order" (not a shop invoice); priced columns only when the office entered parts / labour
       var ih = isInHouse(w.shop), pricedAny = lines.some(function (l) { return l.part || l.qty != null || l.price != null || l.hours != null; });   // the remembered labour rate alone is not a cost
@@ -217,6 +221,32 @@
     function otherRow(n, text, l) {
       return '<div class="wo-line wo-other"><label class="wo-o-label">' + (A() ? 'Repair' : 'Repair / job') + '<input type="text" name="ot_' + n + '" value="' + esc(text || '') + '" placeholder="e.g. Replace mud flap"></label>' + costRow('o' + n, l) + '</div>';
     }
+    function partRow(n, l) {
+      l = l || {};
+      return '<div class="wo-line wo-partline" data-pn="' + n + '"><label class="wo-c-part wo-pl-part">Part<input type="text" name="pp_' + n + '" value="' + esc(l.part || l.label || '') + '" placeholder="e.g. Accessory belt (from the parts invoice)"></label>' +
+        '<label class="wo-c-n">Qty<input type="number" step="any" min="0" inputmode="decimal" name="pq_' + n + '" value="' + v(l.qty) + '"></label>' +
+        '<label class="wo-c-n">Price $<input type="number" step="0.01" min="0" inputmode="decimal" name="pu_' + n + '" value="' + v(l.price) + '"></label>' +
+        '<span class="wo-c-amt"><span class="muted">Line</span><b id="pt_' + n + '">—</b></span>' +
+        '<button type="button" class="btn sm sec wo-pl-x" data-act="wo-part-remove" title="Remove this part" aria-label="Remove this part">✕</button></div>';
+    }
+    function partsBlock(w) {
+      if (!A()) return '';
+      var pl = partLinesOf(w);
+      return '<div class="wo-parts" id="wo-parts-block"><h3>Parts <span class="muted">(one line per part, with its price — e.g. from a Kenworth, Parts for Trucks or other parts invoice)</span></h3>' +
+        '<div class="wo-list" id="wo-part-lines">' + (pl.length ? pl : [null, null]).map(function (l, n) { return partRow(n, l); }).join('') + '</div>' +
+        '<button type="button" class="btn sm sec" id="wo-add-part" data-act="wo-add-part" style="margin-top:.5rem">+ Add a part</button></div>';
+    }
+    function readPartLines(d) {
+      var out = [];
+      Object.keys(d).filter(function (k) { return /^pp_\d+$/.test(k); }).sort(function (a, b) { return +a.slice(3) - +b.slice(3); }).forEach(function (k) {
+        var n = k.slice(3), g = function (p) { var x = d[p + n]; return x == null ? '' : String(x).trim(); };
+        var part = g('pp_'), qty = C.num(g('pq_')), price = C.num(g('pu_'));
+        if (!part && qty == null && price == null) return;
+        if (qty == null && price != null) qty = 1;
+        out.push({ key: 'p:' + out.length, label: part || 'Part', part: part || null, qty: qty, price: price, hours: null });
+      });
+      return out;
+    }
     function totalsHtml(rate) {
       var r = function (lab, id, big) { return '<div class="wo-t-row' + (big ? ' wo-t-total' : '') + '"><span>' + lab + '</span><b id="' + id + '">—</b></div>'; };
       return '<div class="wo-totals" id="wo-totals">' + r('Parts', 'wo-parts') + r('Labour <span class="muted" id="wo-hrs"></span>', 'wo-labour') + r('Subtotal', 'wo-sub') + r('GST 5%', 'wo-gst') + r('Total', 'wo-total', true) +
@@ -236,6 +266,13 @@
         var any = nz(l.qty) != null || nz(l.price) != null || nz(l.hours) != null;
         if (on) lines.push(l);
         if (out) out.textContent = on && any ? money(lineAmt(l, rate)) : '—';
+      });
+      Array.prototype.forEach.call(f.querySelectorAll('.wo-partline'), function (el) {
+        var n = el.getAttribute('data-pn'), g = function (k) { var x = f.elements[k + n]; return x ? x.value : ''; };
+        var l = { qty: g('pq_'), price: g('pu_'), hours: null }, out = document.getElementById('pt_' + n), any = nz(l.qty) != null || nz(l.price) != null;
+        if (nz(l.qty) == null && nz(l.price) != null) l.qty = 1;
+        if (any) lines.push(l);
+        if (out) out.textContent = any ? money(lineAmt(l, rate)) : '—';
       });
       var t = sums(lines, rate, GST), set = function (id, x) { var el = document.getElementById(id); if (el) el.textContent = x; };
       set('wo-parts', money(t.parts)); set('wo-labour', money(t.labour)); set('wo-hrs', t.hours ? '(' + t.hours + ' h × ' + (rate != null ? money(rate) + '/h' : 'rate not set') + ')' : '');
@@ -284,7 +321,7 @@
         '<div class="wo-sec"><h2>Common repairs</h2><div class="wo-list wo-cm-list">' + COMMON.map(cmRow).join('') + '</div></div>' +
         '<div class="wo-sec"><h2>Other repairs</h2><div class="wo-list" id="wo-others">' + typed.map(function (t, n) { return otherRow(n, t, t ? lm['o:' + t] : null); }).join('') + '</div>' +
         '<button type="button" class="btn sm sec" id="wo-add-other" data-act="wo-add-other" style="margin-top:.5rem">+ Add another repair</button></div>' +
-        (A() ? '<div class="wo-sec" id="wo-costs"><h2>' + (w ? (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') : 'Parts &amp; labour / shop invoice') + ' <span class="muted">(office only)</span></h2><div class="grid">' + rateField(rate) + '</div>' + totalsHtml(rate) + '<h2 style="margin-top:1rem">Notes &amp; photos</h2>' : '<div class="wo-sec"><h2>Notes &amp; photos</h2>') +
+        (A() ? '<div class="wo-sec" id="wo-costs"><h2>' + (w ? (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') : 'Parts &amp; labour / shop invoice') + ' <span class="muted">(office only)</span></h2>' + partsBlock(w) + '<div class="grid">' + rateField(rate) + '</div>' + totalsHtml(rate) + '<h2 style="margin-top:1rem">Notes &amp; photos</h2>' : '<div class="wo-sec"><h2>Notes &amp; photos</h2>') +
         C.field('Notes', 'notes', w ? w.notes : '', { type: 'textarea' }) + photoBlock(w ? w.id : 'new', w ? w.file_paths : []) + '</div>' +
         (open ? '<div class="wo-sec"><h2>Complete</h2><div class="grid">' + C.field('Completed on', 'completed_on', C.today(), { type: 'date' }) + '</div>' +
           '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date and odometer) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the shop invoice PDF and the total incl. GST' : '') + '.</p></div>' : '') +
@@ -330,7 +367,7 @@
         (inv ? '<div class="wo-inv-file" id="wo-inv-file"><a class="btn sm" id="wo-inv-link" data-file-link="' + esc(inv) + '">📄 ' + (isInHouse(w.shop) ? 'Work order PDF' : 'Invoice PDF') + '</a><span class="muted">Filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history (' + esc(log.date || '') + ').</span></div>'
           : w.status === 'completed' ? '<p class="muted" id="wo-inv-none">' + (isInHouse(w.shop) ? 'No work order PDF yet' : 'No invoice PDF yet') + (log ? '' : ' (no history entry is linked)') + '. ' + (isInHouse(w.shop) ? 'Save to make one (parts and labour are optional).' : 'Price the lines and save to make one.') + '</p>' : '') +
         '<div class="wo-list">' + itemsOf(w).map(function (it, i) { return '<div class="wo-line wo-priced"><div class="wo-p-label"><b>' + (i + 1) + '. ' + esc((it.kind ? it.kind + ': ' : '') + it.label) + '</b></div>' + costRow('x' + i, lm[it.key]) + '</div>'; }).join('') + '</div>' +
-        '<div class="grid" style="margin-top:.6rem">' + rateField(rate) + '</div>' + totalsHtml(rate) +
+        partsBlock(w) + '<div class="grid" style="margin-top:.6rem">' + rateField(rate) + '</div>' + totalsHtml(rate) +
         '<div class="actions"><button class="sm" id="wo-cost-save">' + (log ? (isInHouse(w.shop) ? 'Save &amp; ' + (inv ? 'update' : 'make') + ' work order PDF' : 'Save costs &amp; ' + (inv ? 'update' : 'make') + ' invoice') : 'Save costs') + '</button><span class="muted">' + (log ? 'Re-makes the PDF and puts the total incl. GST on the history entry.' : 'No history entry is linked to this work order.') + '</span></div></form>' : '';
       return '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + '</h1></div></div>' +
         (w.status === 'completed' ? '<div class="flash ok" id="wo-done-msg">Work order completed ' + esc(w.completed_on || '') + '. ' + (itemCount(w)) + (itemCount(w) === 1 ? ' item' : ' items') + ' done, filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history' + (total(w) != null ? ' (' + money(total(w)) + ' incl. GST)' : '') + '.</div>'
@@ -387,6 +424,7 @@
         dIds.forEach(function (i) { one('d:' + i, (S().get('defects', i) || {}).item_label || '', 'd_' + i); });
         sIds.forEach(function (i) { one('s:' + i, (S().get('maintenance_schedules', i) || {}).name || '', 's_' + i); });
         other.forEach(function (t) { one('o:' + t, t, sfxOf[t]); });
+        lines = lines.concat(readPartLines(d));
       }
       return { u: u, w: w, d: d, defect_ids: dIds, schedule_ids: sIds, other_items: other, lines: lines, rate: A() ? C.num(d.shop_rate) : null };
     }
@@ -480,7 +518,7 @@
     C.forms['wo-costs'] = function (f, d) {
       if (!A()) return;
       var w = S().get('work_orders', f.dataset.id); if (!w) return;
-      var rate = C.num(d.shop_rate), lines = itemsOf(w).map(function (it, i) { var g = function (p) { var x = d[p + 'x' + i]; return x == null ? '' : String(x).trim(); }; return { key: it.key, label: it.label, part: g('lp_') || null, qty: C.num(g('lq_')), price: C.num(g('lu_')), hours: C.num(g('lh_')) }; });
+      var rate = C.num(d.shop_rate), lines = itemsOf(w).map(function (it, i) { var g = function (p) { var x = d[p + 'x' + i]; return x == null ? '' : String(x).trim(); }; return { key: it.key, label: it.label, part: g('lp_') || null, qty: C.num(g('lq_')), price: C.num(g('lu_')), hours: C.num(g('lh_')) }; }).concat(readPartLines(d));
       if (isInHouse(w.shop) && !lines.some(function (l) { return l.part || l.qty != null || l.price != null || l.hours != null; })) rate = null;
       if (rate == null && lines.some(function (l) { return l.hours; })) { C.flash('err', 'Type the shop labour rate (or clear the labour hours) — the invoice needs it.'); return C.render(); }
       var log = w.log_id && S().get('maintenance_logs', w.log_id), made = false;
@@ -516,6 +554,16 @@
     function live(e) { var f = e.target && e.target.form; if (f && (f.id === 'wo-form' || f.id === 'wo-cost-form')) calc(f); }
     document.addEventListener('input', live);
     document.addEventListener('change', live);
+    C.acts['wo-add-part'] = function (el) {
+      var box = el.closest('form').querySelector('#wo-part-lines'); if (!box) return;
+      var n = Array.prototype.reduce.call(box.querySelectorAll('.wo-partline'), function (m, r) { return Math.max(m, +r.getAttribute('data-pn') + 1); }, 0);
+      box.insertAdjacentHTML('beforeend', partRow(n, null)); var inp = box.querySelector('input[name="pp_' + n + '"]'); if (inp) inp.focus(); C.setDirty(true);
+    };
+    C.acts['wo-part-remove'] = function (el) {
+      var row = el.closest('.wo-partline'), f = el.closest('form'); if (!row) return;
+      Array.prototype.forEach.call(row.querySelectorAll('input'), function (i) { i.value = ''; });
+      row.remove(); C.setDirty(true); if (f) calc(f);
+    };
     C.acts['wo-add-other'] = function () {
       var box = document.getElementById('wo-others'); if (!box) return;
       var n = Array.prototype.reduce.call(box.querySelectorAll('input[name^="ot_"]'), function (m, i) { return Math.max(m, +i.name.slice(3) + 1); }, 0);

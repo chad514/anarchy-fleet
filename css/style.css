@@ -1056,3 +1056,15 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .wo-db-seg label.seg-opt{display:inline-flex;align-items:center;gap:.35rem;padding:.45rem .8rem;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);cursor:pointer;font-weight:600}
 .wo-db-seg label.seg-opt:has(input:checked){background:var(--primary);border-color:var(--primary);color:#fff}
 @media (max-width:520px){.rp-row{flex-wrap:wrap}.rp-row>.rp-item{flex-basis:calc(100% - 2.2rem)}.rp-mkwo{margin-left:2rem}}
+/* ---- v81: extra part lines with prices on the work order (office only) ---- */
+.wo-parts{margin:.4rem 0 .8rem}
+.wo-parts h3{margin:.2rem 0 .45rem;font-size:1rem}
+.wo-partline{display:grid;grid-template-columns:minmax(0,1fr) 4.2rem 5.6rem 5.6rem auto;gap:.4rem;align-items:end;padding:.5rem .6rem;border:1px dashed var(--line);border-radius:10px}
+.wo-partline label{font-size:.78rem;gap:.15rem;margin:0}
+.wo-partline input{padding:.4rem .45rem;min-height:2.2rem}
+.wo-pl-x{min-height:2.2rem;padding:.3rem .55rem}
+@media (max-width:560px){
+  .wo-partline{grid-template-columns:1fr 1fr auto}
+  .wo-pl-part{grid-column:1/-1}
+  .wo-partline .wo-c-amt{grid-column:auto}
+}
