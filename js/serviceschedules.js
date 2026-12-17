@@ -1,4 +1,4 @@
-/* Fleet Manager — SAMPLE: Schedule 1 & Schedule 2 service schedules (v82 sample, not live).
+/* Fleet Manager — Schedule 1 & Schedule 2 service schedules (v82).
    Chad 2026-12-16: "Build a schedule 1 and 2 maintenance for the equipment ... where we can start a work order and select defects
    or a checklist of things for oil change and grease and just a grease service."
      Schedule 1 = oil change & grease service, power units (trucks and pickups / light units)

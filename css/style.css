@@ -1069,7 +1069,7 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .wo-partline .wo-c-amt{grid-column:auto}
 }
 
-/* SAMPLE v82: Schedule 1 / 2 service schedules */
+/* v82: Schedule 1 / 2 service schedules */
 .ss-cl-list { margin: .3rem 0 .6rem 1.2rem; padding: 0; }
 .ss-wo-cl { margin: .3rem 0 .4rem 1.8rem; padding: .4rem .6rem; border-left: 3px solid var(--primary, #ac322e); }
 .ss-wo-cl-h { font-size: .85rem; margin-bottom: .3rem; }

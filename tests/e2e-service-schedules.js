@@ -1,4 +1,4 @@
-// SAMPLE v82: Schedule 1 (oil change & grease) and Schedule 2 (grease) service schedules.
+// v82: Schedule 1 (oil change & grease) and Schedule 2 (grease) service schedules.
 // Checks: office sets up Schedule 1 / 2 on the existing maintenance_schedules table; due status from last done + latest odometer;
 // editable intervals (per unit and per unit type) and checklists; Schedule 1 / 2 never show in reminders / dashboard Maintenance (no nagging);
 // start a Schedule 1 work order with the checklist + an open defect, tick items, complete -> schedule marked serviced (date + odometer) and history entry;

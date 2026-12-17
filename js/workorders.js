@@ -409,7 +409,7 @@
       var key = (document.getElementById('wo-form') || {}).dataset ? (document.getElementById('wo-form').dataset.id || 'new') : 'new';
       el.innerHTML = (PH[key] || []).map(function (p, n) { return '<span class="thumb-wrap"><img class="thumb" src="' + p.url + '" alt="new photo ' + (n + 1) + '"><button type="button" class="thumb-x" data-act="wo-photo-remove" data-n="' + n + '">✕</button></span>'; }).join('');
     }
-    // SAMPLE v82: Schedule 1 / 2 picked on the form (creates a missing schedule row for the office), merged into read()
+    // v82: Schedule 1 / 2 picked on the form (creates a missing schedule row for the office), merged into read()
     var SVC = null;
     function svcPrep(f) {
       SVC = null;

@@ -6694,8 +6694,8 @@ insert into public.office_notes_full_text (source_table, row_id, unit_id, full_t
 update public.units set notes = public.notes_public(notes), updated_at = now() where position('$' in coalesce(notes, '')) > 0;
 update public.binder_docs set notes = public.notes_public(notes), updated_at = now() where position('$' in coalesce(notes, '')) > 0;
 
--- ===== fleet_56_service_schedules (SAMPLE) =====
--- fleet_56_service_schedules  (SAMPLE - not applied to the live database)
+-- ===== fleet_56_service_schedules =====
+-- fleet_56_service_schedules
 -- Schedule 1 (oil change & grease) and Schedule 2 (grease) service schedules, built on the existing maintenance_schedules table.
 --   maintenance_schedules.schedule_kind   's1' / 's2' marks a Schedule 1 / Schedule 2 row (null = an ordinary schedule, as before)
 --   maintenance_schedules.interval_months  interval in months (existing schedules keep interval_days)
