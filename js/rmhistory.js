@@ -19,10 +19,11 @@
     function canSeeMoney(unitId) { return C.adminView() || C.leaseOwns(unitId); }   // same rule as the unit page history
     function units() { return C.DB.units.filter(seesUnit).sort(C.byUnitType); }
     function unitNo(id) { var u = S().get('units', id); return u ? u.unit_number : '(deleted unit)'; }
+    function work(l) { return C.logWork ? C.logWork(l) : (l.work_done || ''); }   // office: full text incl. costs (fleet_54); drivers: the work description only
     function invoiceNo(p) { var m = String(p).split('/').pop().match(/^(?:invoice|receipt)[-_ ]?(.+?)(?:-\d+)?\.[a-z0-9]+$/i); return m ? m[1] : ''; }
     function entries() { return C.DB.logs.filter(function (l) { return seesUnit(S().get('units', l.unit_id)); }); }
     function haystack(l) {
-      return [l.work_done, l.shop, unitNo(l.unit_id), l.date, (l.file_paths || []).map(function (p) { var n = invoiceNo(p); return n + ' ' + (n ? 'invoice ' + n + ' #' + n : ''); }).join(' ')].join(' ').toLowerCase();
+      return [work(l), l.shop, unitNo(l.unit_id), l.date, (l.file_paths || []).map(function (p) { var n = invoiceNo(p); return n + ' ' + (n ? 'invoice ' + n + ' #' + n : ''); }).join(' ')].join(' ').toLowerCase();
     }
     function href(q, over) {
       var o = Object.assign({}, q, over || {}), s = Object.keys(o).filter(function (k) { return o[k] != null && o[k] !== '' && !(k === 'unit' && o[k] === 'all') && !(k === 'sort' && o[k] === 'date'); }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
@@ -48,7 +49,7 @@
         (showUnit ? '<a class="rmh-unit" href="' + href({}, { unit: l.unit_id }) + '">' + esc(u ? u.unit_number : '(deleted unit)') + '</a>' : '') +
         '<span class="rmh-date">' + esc(l.date || '') + '</span><span class="badge b-unknown rmh-type">' + esc(typeLabel(l.entry_type)) + (sc ? ' · ' + esc(sc.name) : '') + '</span>' + C.pending('maintenance_logs', l.id) +
         (cost != null ? '<b class="rmh-cost">' + money(cost) + '</b>' : '') + '</div>' +
-        '<div class="rmh-work">' + esc(l.work_done || '') + '</div>' +
+        '<div class="rmh-work">' + esc(work(l)) + '</div>' +
         '<div class="muted rmh-meta">' + [l.shop ? esc(l.shop) : '', l.odometer != null ? Number(l.odometer).toLocaleString('en-CA') + ' km' : '', l.created_by_name ? 'entered by ' + esc(l.created_by_name) : ''].filter(Boolean).join(' · ') + '</div>' +
         fileButtons(l) + '</div>';
     }
