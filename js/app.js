@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v79'; // keep in step with sw.js cache VERSION fleet-sync-v79
+  var APP_VERSION = 'v80'; // keep in step with sw.js cache VERSION fleet-sync-v80
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -93,6 +93,16 @@
     if (adminView() || leaseOwns(l.unit_id)) { var f = S.get('maintenance_log_full_text', l.id); if (f && !f.deleted && f.full_text) return f.full_text; }
     return l.work_done || '';
   }
+  // fleet_55: unit Notes and binder document notes keep everything except dollar amounts (what drivers get). The full text with the
+  // amounts is in office_notes_full_text, readable only by the office (and a lease operator for his own units).
+  function notesFull(table, rowId, unitId) {
+    if (!(adminView() || leaseOwns(unitId))) return null;
+    var rows = S.list('office_notes_full_text');
+    for (var i = 0; i < rows.length; i++) { var f = rows[i]; if (f.source_table === table && f.row_id === rowId && !f.deleted && f.full_text) return f.full_text; }
+    return null;
+  }
+  function unitNotes(u) { return (u && (notesFull('units', u.id, u.id) || u.notes)) || ''; }
+  function binderNotes(r) { return (r && (notesFull('binder_docs', r.id, r.unit_id) || r.notes)) || ''; }
   function saveLogCost(logId, cost) {
     if (cost == null || cost === '') {
       var cur = S.get('maintenance_log_costs', logId);
@@ -881,7 +891,7 @@
       (LA ? '<h2>Owner</h2><p class="muted" id="unit-owner-ro">Owned by you (lease operator). Reported separately from Anarchy\'s units. Only the office can change the owner, driver or report setting.</p>' :
       '<h2>Owner</h2><div class="grid" id="unit-owner-row">' + select('Owned by', 'owner_id', [['', 'Anarchy Logistics (company unit)']].concat(ops), u.owner_id || '') + '</div><p class="muted">A unit a lease operator owns is reported separately, gets no Anarchy % pay and is never on the Nordic invoice.' + (ops.length ? '' : ' Mark a person as a lease operator on their Users page first.') + '</p>' +
       '<h2>Reports</h2><label class="confirm" id="unit-sep-row"><input type="checkbox" name="report_separately" value="1" id="unit-report-separately"' + (u.report_separately ? ' checked' : '') + '> Report this unit separately <span class="muted">— keep its loads out of the company revenue and totals and show them in their own section. The driver still sees their own loads, rates, pay and statements as usual.</span></label>') +
-      '<h2>Notes</h2>' + field('', 'notes', u.notes, { type: 'textarea' }) +
+      '<h2>Notes</h2>' + field('', 'notes', isNew ? '' : unitNotes(u), { type: 'textarea' }) +
       '<div class="actions"><button>Save unit</button><a class="btn sec" href="' + (isNew ? '#/units' : '#/unit/' + u.id) + '">Cancel</a></div></form>' +
       (isNew || LA ? '' : '<div class="card"><b>Danger zone</b><p class="muted">Deleting removes the unit, its logs and schedules for everyone. For sold units, set status to “Sold” instead.</p><button class="danger" data-act="delete-unit" data-id="' + u.id + '">Delete unit</button></div>'));
   }
@@ -919,7 +929,7 @@
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
-      '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(u.notes || '—') + '</dd></dl></div>' +
+      '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(unitNotes(u) || '—') + '</dd></dl></div>' +
       '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
       (DS ? DS.unitCard(u) : '') + (WO ? WO.unitCard(u) : '') +
       '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
@@ -2403,7 +2413,7 @@
     download('units-' + today() + '.csv', csv(DB.units, [['Unit', function (u) { return u.unit_number; }], ['Type', function (u) { return typeLabel(u.type); }], ['Year', function (u) { return u.year; }], ['Make', function (u) { return u.make; }], ['Model', function (u) { return u.model; }],
       ['VIN', function (u) { return u.vin; }], ['Plate', function (u) { return u.plate; }], ['Province', function (u) { return u.province; }], ['Status', function (u) { return u.status; }], ['Driver', function (u) { return driverName(u.driver_id); }],
       ['Odometer (km)', function (u) { return u.odometer; }], ['Insurer', function (u) { return u.insurer; }], ['Policy #', function (u) { return u.insurance_policy; }], ['Insurance expiry', function (u) { return u.insurance_expiry; }],
-      ['Registration expiry', function (u) { return u.registration_expiry; }], ['CVIP inspection date', function (u) { return u.cvip_inspection_date; }], ['CVIP expiry', function (u) { return u.cvip_expiry; }], ['Notes', function (u) { return u.notes; }]]), 'text/csv;charset=utf-8');
+      ['Registration expiry', function (u) { return u.registration_expiry; }], ['CVIP inspection date', function (u) { return u.cvip_inspection_date; }], ['CVIP expiry', function (u) { return u.cvip_expiry; }], ['Notes', function (u) { return unitNotes(u); }]]), 'text/csv;charset=utf-8');
   };
   acts['csv-expiries'] = function () {
     var w = windows(), rows = reminders().filter(function (i) { return ['expired', 'window1', 'window2'].indexOf(i.level) >= 0; });
@@ -2812,7 +2822,7 @@
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
-    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); },
+    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,

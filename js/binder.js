@@ -279,7 +279,7 @@
           '<label>Photo or PDF (max 10 MB each)</label><div class="photo-row"><label class="btn sm sec photo-btn">' + icon('camera') + ' Add photo / PDF<input type="file" accept="application/pdf,image/*" data-bd-file hidden></label><span class="thumbs" id="bd-thumbs"></span></div>' +
           '<div id="bd-keep">' + keepHtml() + '</div>' +
           '<label class="confirm"><input type="checkbox" name="in_vehicle"' + (r.in_vehicle ? ' checked' : '') + '><span>The paper copy is in the unit\'s binder</span></label>' +
-          C.field('Notes', 'notes', r.notes || '', { type: 'textarea' }) +
+          C.field('Notes', 'notes', (C.binderNotes ? C.binderNotes(r) : r.notes) || '', { type: 'textarea' }) +
           (A ? '<label class="confirm"><input type="checkbox" name="na"' + (r.na ? ' checked' : '') + '><span>Not needed for this unit (N/A)</span></label>' : '') +
           '<div class="actions"><button>Save</button><a class="btn sec" href="#/binder/' + u.id + '">Cancel</a>' + (A && s.row ? '<button type="button" class="btn sec danger" data-act="bd-item-delete" id="bd-delete" data-unit="' + u.id + '" data-key="' + it.key + '" data-name="' + esc(it.title + ' · ' + u.unit_number) + '">Delete</button>' : '') + '<span class="muted">Works offline — uploads when you have service.</span></div></form>' : ''));
       if (DRAFT.files.length) draftThumbs();

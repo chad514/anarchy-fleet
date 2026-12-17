@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
-  var PUSH_ORDER = ['bug_reports', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
+  var TABLES = ['profiles', 'worker_names', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
+  var PUSH_ORDER = ['bug_reports', 'settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -37,6 +37,7 @@
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     maintenance_log_full_text: ['id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_54: admin-only full repair text (with costs); pulled only, written by the server trigger
+    office_notes_full_text: ['id', 'source_table', 'row_id', 'unit_id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_55: admin-only full unit / binder notes (with amounts); pulled only
     settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'gst_number', 'company_address', 'required_tickets', 'binder_defaults', 'axle_options', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],
@@ -126,7 +127,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 19; // maintenance_log_full_text (fleet_54); v18 // work_orders + work_order_costs (fleet_52); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
+  var IDB_VERSION = 20; // office_notes_full_text (fleet_55); v19 // maintenance_log_full_text (fleet_54); v18 // work_orders + work_order_costs (fleet_52); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }

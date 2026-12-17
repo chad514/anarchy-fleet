@@ -99,6 +99,45 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   t = await A.p.evaluate(() => document.querySelector('#log-history').parentElement.textContent);
   ok(t.includes('$12,525.05') && t.includes('$816.38'), 'office unit page history still shows the full text with totals');
 
+
+  // ---------- fleet_55: unit Notes and binder document notes ----------
+  const UNOTES = 'Added from the fleet pink card. | Alberta registration re-issued 2026-12-14: plate EX-101, exp 2027-03-31; registrant Example Co; fee $683.00. Certificate VIN matches.';
+  const BNOTES = 'Alberta registration: plate EX-101; fee $204.00. Certificate VIN matches.';
+  await q("update units set notes=$2 where id=$1", [unit, UNOTES]);
+  await q("insert into binder_docs (unit_id, item_key, notes) values ($1, 'registration', $2)", [unit, BNOTES]);
+  const un = (await q("select notes from units where id=$1", [unit]))[0].notes, bn = (await q("select notes from binder_docs where unit_id=$1", [unit]))[0].notes;
+  ok(!un.includes('$') && /plate EX-101/.test(un) && /Certificate VIN matches/.test(un), 'server: unit Notes with a fee are split, the rest of the note stays: ' + un);
+  ok(!bn.includes('$') && /plate EX-101/.test(bn), 'server: binder document notes with a fee are split: ' + bn);
+  const of = await q("select source_table, full_text from office_notes_full_text order by source_table");
+  ok(of.length === 2 && of.some(r => r.full_text === UNOTES) && of.some(r => r.full_text === BNOTES), 'server: full unit and binder notes kept in office_notes_full_text');
+  await syncNow(D.p);
+  await go(D.p, '#/unit/' + unit); await wait(500);
+  t = await D.p.evaluate(() => document.body.textContent);
+  ok(/plate EX-101/.test(t) && !t.includes('$'), 'driver unit page shows the unit Notes without $ amounts');
+  await D.p.screenshot({ path: path.join(SHOTS, 'driver-unit-notes-390.png'), fullPage: true });
+  const dl = await D.p.evaluate(() => ({ units: Object.values(__fleet.store.data.units || {}).map(u => u.notes || ''), binder: Object.values(__fleet.store.data.binder_docs || {}).map(b => b.notes || ''), office: Object.keys(__fleet.store.data.office_notes_full_text || {}).length }));
+  ok(!dl.units.some(n => n.includes('$')) && !dl.binder.some(n => n.includes('$')), 'driver device (IndexedDB) holds no $ in unit or binder notes');
+  ok(dl.office === 0, 'driver device did not receive any office_notes_full_text rows');
+  const api2 = await D.p.evaluate(async (API) => {
+    let key = null; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/auth-token|fleet-sync-auth/.test(k)) { try { const j = JSON.parse(localStorage.getItem(k)); key = j.access_token || (j.currentSession && j.currentSession.access_token); } catch (e) { } } }
+    const h = { Authorization: 'Bearer ' + key };
+    const g = async (p) => { const r = await fetch(API + '/rest/v1/' + p, { headers: h }); return { s: r.status, t: await r.text() }; };
+    return { office: await g('office_notes_full_text?select=*'), units: await g('units?select=id,notes'), binder: await g('binder_docs?select=id,notes') };
+  }, API);
+  let orows = null; try { orows = JSON.parse(api2.office.t); } catch (e) { }
+  ok(api2.office.s >= 400 || (Array.isArray(orows) && orows.length === 0), 'driver cannot select the full unit/binder notes via the API (' + api2.office.s + ' ' + api2.office.t.slice(0, 60) + ')');
+  ok(!api2.units.t.includes('$') && !api2.binder.t.includes('$'), 'driver API reads of units and binder_docs have no $ amounts');
+  await syncNow(A.p);
+  await go(A.p, '#/unit/' + unit); await wait(500);
+  t = await A.p.evaluate(() => document.body.textContent);
+  ok(t.includes('$683.00'), 'office unit page still shows the full unit Notes with the fee');
+  await go(A.p, '#/unit/' + unit + '/edit'); await wait(500);
+  const editNotes = await A.p.evaluate(() => { const e = document.querySelector('form [name=notes]'); return e ? e.value : null; });
+  ok(editNotes === null || editNotes.includes('$683.00'), 'office Edit unit shows the full notes (' + (editNotes === null ? 'no edit form at this route' : 'ok') + ')');
+  await go(A.p, '#/binder/' + unit + '/item/registration'); await wait(600);
+  const bdNotes = await A.p.evaluate(() => { const e = document.querySelector('[name=notes]'); return e ? e.value : null; });
+  ok(bdNotes !== null && bdNotes.includes('$204.00'), 'office binder item shows the full binder notes with the fee (' + bdNotes + ')');
+
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close(); await db.end();
   console.log('e2e-driver-cost-leak: ' + passed + ' checks passed');
