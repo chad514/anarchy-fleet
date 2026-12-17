@@ -225,7 +225,7 @@
       l = l || {};
       return '<div class="wo-line wo-partline" data-pn="' + n + '"><label class="wo-c-part wo-pl-part">Part<input type="text" name="pp_' + n + '" value="' + esc(l.part || l.label || '') + '" placeholder="e.g. Accessory belt (from the parts invoice)"></label>' +
         '<label class="wo-c-n">Qty<input type="number" step="any" min="0" inputmode="decimal" name="pq_' + n + '" value="' + v(l.qty) + '"></label>' +
-        '<label class="wo-c-n">Price $<input type="number" step="0.01" min="0" inputmode="decimal" name="pu_' + n + '" value="' + v(l.price) + '"></label>' +
+        '<label class="wo-c-n">Price $<input type="number" step="0.01" inputmode="decimal" name="pu_' + n + '" value="' + v(l.price) + '"></label>' +
         '<span class="wo-c-amt"><span class="muted">Line</span><b id="pt_' + n + '">—</b></span>' +
         '<button type="button" class="btn sm sec wo-pl-x" data-act="wo-part-remove" title="Remove this part" aria-label="Remove this part">✕</button></div>';
     }
