@@ -1068,3 +1068,23 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .wo-pl-part{grid-column:1/-1}
   .wo-partline .wo-c-amt{grid-column:auto}
 }
+
+/* SAMPLE v82: Schedule 1 / 2 service schedules */
+.ss-cl-list { margin: .3rem 0 .6rem 1.2rem; padding: 0; }
+.ss-wo-cl { margin: .3rem 0 .4rem 1.8rem; padding: .4rem .6rem; border-left: 3px solid var(--primary, #ac322e); }
+.ss-wo-cl-h { font-size: .85rem; margin-bottom: .3rem; }
+.ss-ck { display: flex; gap: .5rem; align-items: flex-start; padding: .25rem 0; }
+.ss-ck input { width: 1.15rem; height: 1.15rem; margin-top: .1rem; flex: none; }
+.ss-def-form { margin-bottom: .8rem; }
+.ss-def-form input { width: 7rem; }
+.ss-filter label { max-width: 320px; }
+.ss-ck { flex-direction: row; align-items: flex-start; font-weight: 400; color: inherit; }
+.ss-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .6rem; }
+.ss-card { margin: 0; border-left: 4px solid var(--line, #ddd); }
+.ss-card.r-expired { border-left-color: #c0392b; } .ss-card.r-window1 { border-left-color: #e08a00; } .ss-card.r-window2 { border-left-color: #d4b000; } .ss-card.r-ok { border-left-color: #2e8b57; }
+.ss-card-head { display: flex; justify-content: space-between; gap: .5rem; align-items: flex-start; }
+.ss-kv { margin: .4rem 0; }
+.ss-card-acts { margin-top: .3rem; align-items: flex-start; }
+.ss-card-acts .ss-edit[open] { flex-basis: 100%; }
+.ss-unit-row { padding: .5rem 0; border-bottom: 1px solid var(--line, #e5e7eb); }
+.ss-unit-row:last-child { border-bottom: 0; }
