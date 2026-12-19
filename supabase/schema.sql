@@ -6344,7 +6344,7 @@ drop policy if exists work_orders_select on public.work_orders;
 create policy work_orders_select on public.work_orders for select to authenticated using (public.is_member());
 drop policy if exists work_orders_insert on public.work_orders;
 create policy work_orders_insert on public.work_orders for insert to authenticated
-  with check (public.is_admin() or (public.is_member() and created_by = (select auth.uid()) and status = 'open' and not deleted));
+  with check (public.is_admin() or (public.is_member() and created_by = (select auth.uid()) and status in ('open', 'completed', 'cancelled') and not deleted));   -- fleet_57: a driver's new work order completed/cancelled before upload
 drop policy if exists work_orders_update on public.work_orders;
 create policy work_orders_update on public.work_orders for update to authenticated
   using (public.is_admin() or (public.is_member() and created_by = (select auth.uid()) and status = 'open' and not deleted))
