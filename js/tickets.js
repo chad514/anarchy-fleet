@@ -442,11 +442,13 @@
       return { view: view, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim(),
         rv: admin() ? (q.rv === 'all' ? 'all' : (q.rv && leaseOp(q.rv) ? q.rv : '')) : '' };
     }
+    // a ticket's driver: its driver_id, or (imported history with no account, e.g. "Derek") name:<driver_name>
+    function driverKey(t) { var nm = String(t.driver_name || '').trim(); return t.driver_id || (nm ? 'name:' + nm : ''); }
     function applyFilter(f) {
       return sortT(all().filter(function (t) {
         if (f.month !== 'all' && String(t.ticket_date).slice(0, 7) !== f.month) return false;
         if (f.unit && t.unit_id !== f.unit && t.trailer_id !== f.unit && !(!t.unit_id && sepUnitOf(t) && sepUnitOf(t).id === f.unit)) return false;
-        if (f.driver && t.driver_id !== f.driver) return false;
+        if (f.driver && driverKey(t) !== f.driver) return false;
         if (f.rv && !inRv(t, f.rv)) return false;
         if (f.customer && (t.customer || '').toLowerCase() !== f.customer.toLowerCase()) return false;
         if (f.status && t.status !== f.status) return false;
@@ -554,9 +556,9 @@
     function pageList(q) {
       var f = readFilter(q), A = admin(), list = applyFilter(f), sp = splitTickets(list, f), tot = sum(sp.main), monthView = f.view === 'month';
       var unitOpts = [['', 'All units']].concat(liveUnits().map(function (u) { return [u.id, u.unit_number + ' (' + u.type + ')']; }));
-      var drivers = {}; all().forEach(function (t) { drivers[t.driver_id] = 1; });
-      S().list('profiles').forEach(function (p) { if (p.active) drivers[p.id] = 1; });
-      var driverOpts = [['', 'All drivers']].concat(Object.keys(drivers).map(function (id) { return [id, driverLabel(id)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }));
+      var drivers = {}; all().forEach(function (t) { var k = driverKey(t); if (k && !drivers[k]) drivers[k] = t.driver_id ? driverLabel(t.driver_id, t.driver_name) : String(t.driver_name).trim(); });
+      if (f.driver && !drivers[f.driver]) drivers[f.driver] = f.driver.indexOf('name:') === 0 ? f.driver.slice(5) : driverLabel(f.driver);
+      var driverOpts = [['', 'All drivers']].concat(Object.keys(drivers).map(function (id) { return [id, drivers[id] || driverLabel(id)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }));
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
       var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
@@ -572,7 +574,7 @@
         '<a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, 1) }) + '" id="lt-next" aria-label="Next month">›</a>' +
         '<a class="btn sm ' + (f.month === 'all' ? '' : 'sec') + '" href="' + qs(f, { month: 'all' }) + '" id="lt-allmonths">All months</a></div>' +
         C.select('Unit', 'unit', unitOpts, f.unit).replace('<select', '<select data-lt-auto') +
-        (monthView && A ? C.select('Driver', 'driver', driverOpts, f.driver).replace('<select', '<select data-lt-auto') : '') +
+        (A ? C.select('Driver', 'driver', driverOpts, f.driver).replace('<select', '<select data-lt-auto') : '') +
         (monthView ? C.select('Customer', 'customer', custOpts, f.customer).replace('<select', '<select data-lt-auto') : '') +
         C.select('Status', 'status', [['', 'Any status'], ['submitted', 'Submitted'], ['approved', 'Approved']], f.status).replace('<select', '<select data-lt-auto') +
         C.field('Search', 'q', f.q, { placeholder: 'Customer or ticket #', extra: 'id="lt-search"' }) +
