@@ -559,6 +559,8 @@
       var drivers = {}; all().forEach(function (t) { var k = driverKey(t); if (k && !drivers[k]) drivers[k] = t.driver_id ? driverLabel(t.driver_id, t.driver_name) : String(t.driver_name).trim(); });
       if (f.driver && !drivers[f.driver]) drivers[f.driver] = f.driver.indexOf('name:') === 0 ? f.driver.slice(5) : driverLabel(f.driver);
       var driverOpts = [['', 'All drivers']].concat(Object.keys(drivers).map(function (id) { return [id, drivers[id] || driverLabel(id)]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }));
+      // drivers see the Driver dropdown with only their own name, already picked (Chad, Dec 20)
+      if (!A) driverOpts = [[me().id, driverLabel(me().id) || me().name || 'Me']];
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
       var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
@@ -574,7 +576,7 @@
         '<a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, 1) }) + '" id="lt-next" aria-label="Next month">›</a>' +
         '<a class="btn sm ' + (f.month === 'all' ? '' : 'sec') + '" href="' + qs(f, { month: 'all' }) + '" id="lt-allmonths">All months</a></div>' +
         C.select('Unit', 'unit', unitOpts, f.unit).replace('<select', '<select data-lt-auto') +
-        (A ? C.select('Driver', 'driver', driverOpts, f.driver).replace('<select', '<select data-lt-auto') : '') +
+        C.select('Driver', 'driver', driverOpts, A ? f.driver : me().id).replace('<select', '<select data-lt-auto') +
         (monthView ? C.select('Customer', 'customer', custOpts, f.customer).replace('<select', '<select data-lt-auto') : '') +
         C.select('Status', 'status', [['', 'Any status'], ['submitted', 'Submitted'], ['approved', 'Approved']], f.status).replace('<select', '<select data-lt-auto') +
         C.field('Search', 'q', f.q, { placeholder: 'Customer or ticket #', extra: 'id="lt-search"' }) +
