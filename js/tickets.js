@@ -529,6 +529,28 @@
         '</tbody>' + (rows.length > 1 || (footLabel && rows.length) ? '<tfoot><tr><th>' + (footLabel || 'Total') + '</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
     }
 
+    // SAMPLE v83 (Chad, Dec 20): a driver's own pay for the whole current calendar year, for the "Earned this year" tile on their Loads page.
+    // Same per-ticket pay as My pay (payFor): line haul + wait + chain-ups x the driver's %, or paid hours x wage for hourly employees.
+    // payFor never includes FSC. Imported Nordic history, units not paid by Anarchy and tickets with no rate give no pay and are left out.
+    function earnedYear(uid) {
+      var year = String(C.today()).slice(0, 4), pay = 0, counted = 0, history = 0, norate = 0, unpaid = 0, pending = 0;
+      S().list('load_tickets').forEach(function (t) {
+        if (t.deleted || t.driver_id !== uid || String(t.ticket_date).slice(0, 4) !== year) return;
+        var info = payFor(t, uid);
+        if (info.history) { history++; return; }
+        if (info.unpaid) { unpaid++; return; }
+        if (info.pending) { pending++; norate++; return; }
+        if (info.pay == null) { norate++; return; }
+        counted++; pay += +info.pay || 0;
+      });
+      return { year: year, pay: r2(pay), counted: counted, history: history, norate: norate, unpaid: unpaid, pending: pending };
+    }
+    function earnedTileHtml() {
+      var e = earnedYear(me().id), notes = ['All of ' + e.year + ', any month'];
+      if (e.norate) notes.push(e.norate + ' ticket' + (e.norate === 1 ? '' : 's') + ' not priced yet');
+      return '<div class="stat s-loads lt-earned" id="lt-stat-earned">' + icon('chart', 'stat-ic') + '<b>' + money(e.pay) + '</b>Earned this year' +
+        '<small class="muted lt-earned-note" style="display:block;font-size:.72rem;font-weight:400">' + esc(notes.join(' · ')) + '</small></div>';
+    }
     // ---------- list page ----------
     function listByMonth(list) {
       var groups = [], idx = {};
@@ -592,7 +614,7 @@
         statTile('lt-stat-m3', 's-comp', 'flask', n2(tot.m3), 'm³ hauled', ovFromTiles) +
         statTile('lt-stat-hours', 's-mine', 'clock', n2(tot.hours), 'Hours', ovFromTiles) +
         (monthView ? statTile('lt-stat-wait', 's-window2', 'stop', n2(tot.wait), 'Wait hours', ovFromTiles) + statTile('lt-stat-chain', 's-ca', 'wrench', tot.chain, 'Chain-ups', ovFromTiles) : '') +
-        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : '') + '</div>';
+        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : earnedTileHtml()) + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
       var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(sp.main), 'lt-by-unit', unitLink) +
         (A ? totTable('By driver', byDriver(sp.main), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(sp.main), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(sp.main), 'lt-by-lane') + totTable('By axles', byAxles(sp.main), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(sp.main), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
