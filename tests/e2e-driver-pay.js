@@ -217,7 +217,8 @@ const phoneShot = async (p, name) => {
 
   // Loads list still has no dollars / no FSC
   await go(D.p, '#/loads', '#lt-list');
-  ok(await D.p.evaluate(() => !/\$/.test(document.querySelector('main').textContent) && !document.querySelector('a[href="#/load-rates"]')), 'loads list still shows no dollars and no Rates link');
+  // v83 sample: the driver's Loads list may show only the driver's own "Earned this year" pay tile; no other dollars, no FSC, no Rates link
+  ok(await D.p.evaluate(() => { const m = document.querySelector('main').cloneNode(true); const e = m.querySelector('#lt-stat-earned'); const et = e ? e.textContent : ''; if (e) e.remove(); return !/\$/.test(m.textContent) && !/FSC|fuel surcharge/i.test(m.textContent + et) && !document.querySelector('a[href="#/load-rates"]'); }), 'loads list shows no dollars except the driver\'s own Earned this year tile, no FSC and no Rates link');
 
   // Driver cannot open Sam's statement
   await go(D.p, '#/driver-pay/' + sam, 'h1');
