@@ -81,6 +81,31 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(pay.length === 1 && pay[0].ticket_id === mine.id, 'my_ticket_pay lists only the live ticket for January, not the 2 imported ones');
   ok(+pay[0].driver_pay === 72, 'the live ticket still pays 30% of 10 m3 x $24 = $72.00');
 
+  // ---- fleet_58 (sample): the driver's own pay for imported history, own pay only ----
+  const before = (await q("select md5(string_agg(t::text, '|' order by t.id)) a, (select md5(string_agg(i::text, '|' order by i.id)) from public.load_ticket_import i) b, (select md5(string_agg(r::text, '|' order by r.id)) from public.load_ticket_rates r) c from public.load_tickets t")).rows[0];
+  await q("insert into public.driver_pay_settings(driver_id, pay_percent) values ($1, 25)", [brandon]);
+  const kImp = (await as(kyle, () => q("select t.ticket_number, h.driver_pay, h.matched, h.pay_percent from public.my_imported_ticket_pay() h join public.load_tickets t on t.id = h.ticket_id order by 1"))).rows;
+  ok(kImp.map(r => r.ticket_number).join() === '900001,900002,900006', "my_imported_ticket_pay returns only Kyle's own imported tickets");
+  ok(+kImp[0].driver_pay === 290.25 && kImp[0].matched === true, 'imported hourly ticket: 30% of the saved line $967.50 = $290.25 (no FSC)');
+  ok(+kImp[1].driver_pay === 246.60 && kImp[1].matched === true, 'imported m3 ticket with wait: 30% of ($672.00 + $150.00 wait) = $246.60, FSC $54.25 left out');
+  ok(kImp[2].driver_pay === null && kImp[2].matched === false, 'imported ticket with no saved line amount is not matched (not priced yet, nothing invented)');
+  const bImp = (await as(brandon, () => q("select t.ticket_number, h.driver_pay, h.matched from public.my_imported_ticket_pay() h join public.load_tickets t on t.id = h.ticket_id order by 1"))).rows;
+  ok(bImp.map(r => r.ticket_number).join() === '900003,900007' && +bImp[0].driver_pay === 258.75 && +bImp[1].driver_pay === 150, 'Brandon gets only his own: dual m3+hourly $935 + $100 chain-up at 25% = $258.75, and $600 at 25% = $150.00');
+  const kView = (await as(kyle, () => q("select d.*, t.source, t.ticket_number from public.driver_ticket_pay d join public.load_tickets t on t.id = d.id order by t.ticket_number"))).rows;
+  ok(kView.map(r => r.ticket_number + ':' + r.source).join() === '900001:nordic_import,900002:nordic_import,900006:nordic_import,LIVE-1:app', 'driver_ticket_pay carries the live ticket and the imported ones');
+  ok(kView.every(r => r.driver_id === kyle) && +kView.find(r => r.ticket_number === 'LIVE-1').driver_pay === 72, "every row is the driver's own and the live ticket's pay is unchanged ($72.00)");
+  ok(!Object.keys(kView[0]).some(k => /rate|amount|line|fsc|cost|haul/i.test(k)), 'driver_ticket_pay still has no rate, amount, FSC or cost columns: ' + Object.keys(kView[0]).join(', '));
+  const bView = (await as(brandon, () => q('select driver_id from public.driver_ticket_pay'))).rows;
+  ok(bView.length === 2 && bView.every(r => r.driver_id === brandon), "Brandon's view holds only his 2 rows");
+  ok(await fails(null, 'select * from public.my_imported_ticket_pay()') === '42501', 'anon cannot call my_imported_ticket_pay');
+  await q("insert into public.driver_pay_access(driver_id, pay_type, hourly_wage) values ($1, 'hourly', 30) on conflict (driver_id) do update set pay_type = 'hourly', hourly_wage = 30", [kyle]);
+  const kHr = (await as(kyle, () => q("select t.ticket_number, h.driver_pay from public.my_imported_ticket_pay() h join public.load_tickets t on t.id = h.ticket_id order by 1"))).rows;
+  ok(+kHr[0].driver_pay === 135 && +kHr[2].driver_pay === 90, 'hourly pay type: imported tickets pay (hours + wait) x wage, 4.5 h x $30 = $135.00 and 3 wait h x $30 = $90.00');
+  await q("delete from public.driver_pay_access where driver_id = $1", [kyle]);
+  const after = (await q("select md5(string_agg(t::text, '|' order by t.id)) a, (select md5(string_agg(i::text, '|' order by i.id)) from public.load_ticket_import i) b, (select md5(string_agg(r::text, '|' order by r.id)) from public.load_ticket_rates r) c from public.load_tickets t")).rows[0];
+  ok(before.a === after.a && before.b === after.b && before.c === after.c, 'reading imported pay changes no ticket, billing detail or rate row');
+  await q("delete from public.driver_pay_settings where driver_id = $1", [brandon]);
+
   // ---- monthly totals tie to the script's expected figures ----
   const exp = fs.readFileSync(path.join(out, 'expected_by_month.csv'), 'utf8').trim().split('\n').slice(1).map(l => l.split(','));
   const got = (await q(fs.readFileSync(path.join(out, '90_verify.sql'), 'utf8').split(';')[0] + ';')).rows;

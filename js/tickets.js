@@ -531,13 +531,25 @@
 
     // SAMPLE v83 (Chad, Dec 20): a driver's own pay for the whole current calendar year, for the "Earned this year" tile on their Loads page.
     // Same per-ticket pay as My pay (payFor): line haul + wait + chain-ups x the driver's %, or paid hours x wage for hourly employees.
-    // payFor never includes FSC. Imported Nordic history, units not paid by Anarchy and tickets with no rate give no pay and are left out.
+    // payFor never includes FSC. Units not paid by Anarchy and tickets with no rate give no pay and are left out.
+    // Chad, Dec 20 "incorporate all pay for the year": imported Nordic history (Jan-Oct) is included too. Its saved amounts are
+    // admin-only, so the server works out the driver's own pay for those tickets (fleet_58, view driver_ticket_pay: own pay only,
+    // no rates, no amounts, no FSC). An imported ticket the server could not price counts as "not priced yet".
+    function importedOwnPay(t) {
+      var row = t && t.id ? (S().list('driver_ticket_pay') || []).filter(function (r) { return r && r.id === t.id; })[0] : null;
+      return row && row.matched && row.driver_pay != null && row.driver_pay !== '' ? +row.driver_pay : null;
+    }
     function earnedYear(uid) {
       var year = String(C.today()).slice(0, 4), pay = 0, counted = 0, history = 0, norate = 0, unpaid = 0, pending = 0;
       S().list('load_tickets').forEach(function (t) {
         if (t.deleted || t.driver_id !== uid || String(t.ticket_date).slice(0, 4) !== year) return;
         var info = payFor(t, uid);
-        if (info.history) { history++; return; }
+        if (info.history) {
+          if (sepUnitOf(t)) { unpaid++; return; }
+          var hp = importedOwnPay(t);
+          if (hp == null) { history++; norate++; return; }
+          history++; counted++; pay += hp; return;
+        }
         if (info.unpaid) { unpaid++; return; }
         if (info.pending) { pending++; norate++; return; }
         if (info.pay == null) { norate++; return; }
