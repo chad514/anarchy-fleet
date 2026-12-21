@@ -1088,3 +1088,36 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .ss-card-acts .ss-edit[open] { flex-basis: 100%; }
 .ss-unit-row { padding: .5rem 0; border-bottom: 1px solid var(--line, #e5e7eb); }
 .ss-unit-row:last-child { border-bottom: 0; }
+
+
+/* ===== SAMPLE v84: admin Pay statement (printable driver pay statement) ===== */
+.pay-stmt{max-width:1000px}
+.pay-stmt .ps-head{align-items:center;justify-content:space-between;gap:.6rem}
+.pay-stmt .ps-co{display:flex;align-items:center;gap:.7rem;text-align:left;min-width:0}
+.pay-stmt .ps-co img{max-height:64px;flex:none}
+.pay-stmt .ps-co h1{margin:0 0 .1rem;font-size:1.2rem}
+.pay-stmt .ps-co div{font-size:.85rem}
+.pay-stmt .ps-doctitle{text-align:right;font-weight:700;font-size:1.05rem;line-height:1.2;flex:none}
+.pay-stmt .ps-meta{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .8rem;border:1px solid #999;padding:.45rem .6rem;margin:.5rem 0 .7rem}
+.pay-stmt .ps-meta>div{display:flex;flex-direction:column}
+.pay-stmt .ps-meta span{font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;color:#555}
+.pay-stmt .ps-tbl{font-size:.82rem}
+.pay-stmt .ps-tbl th,.pay-stmt .ps-tbl td{padding:.25rem .35rem}
+.pay-stmt .ps-tbl th{width:auto}
+.pay-stmt .ps-tbl .num{text-align:right;white-space:nowrap}
+.pay-stmt .ps-foot th{background:#f0f0f0;border:1px solid #999;font-weight:700;text-align:left}
+.pay-stmt .ps-foot th.num{text-align:right}
+.pay-stmt .ps-date{white-space:nowrap}
+.pay-stmt .ps-total-box{display:flex;justify-content:space-between;align-items:center;border:2px solid #000;padding:.5rem .7rem;margin:.6rem 0;font-size:1.1rem}
+.pay-stmt .ps-total-box b{font-size:1.3rem}
+.pay-stmt .ps-sub{margin:.9rem 0 .2rem}
+.pay-stmt .ps-note{margin:.1rem 0 .3rem;font-size:.85rem}
+.pay-stmt .table-wrap{overflow-x:auto}
+.pay-stmt .ps-cards{display:none}
+.pay-stmt .ps-card{border:1px solid #bbb;border-radius:6px;padding:.4rem .55rem;margin:0 0 .4rem;font-size:.88rem}
+.pay-stmt .ps-card-top{display:flex;justify-content:space-between;gap:.5rem}
+.pay-stmt .ps-card-pay{white-space:nowrap}
+.pay-stmt .ps-card-lane,.pay-stmt .ps-card-q{color:#333;font-size:.82rem}
+.pay-stmt .ps-card-tot{border:2px solid #000}
+@media screen and (max-width:760px){.pay-stmt .ps-cards{display:block}.pay-stmt .ps-wide{display:none}.pay-stmt .ps-co h1{font-size:1.05rem}.pay-stmt .ps-co img{max-height:52px}.pay-stmt .ps-doctitle{font-size:.95rem}}
+@media print{.pay-stmt .ps-cards{display:none!important}.pay-stmt .ps-wide{display:block!important;overflow:visible}.pay-stmt .ps-tbl{font-size:8.5pt}.pay-stmt tr{page-break-inside:avoid}.pay-stmt{page:paystmt}@page paystmt{size:letter landscape}}

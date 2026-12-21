@@ -971,6 +971,11 @@
       var base = f.getAttribute('data-base') || '#/my-pay';
       C.go(base + (d.month ? ((base.indexOf('?') >= 0 ? '&' : '?') + 'month=' + encodeURIComponent(d.month)) : ''));
     };
+    C.forms['lt-pay-stmt'] = function (f, d) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var part = STMT_PARTS.some(function (x) { return x[0] === d.part; }) ? d.part : 'month';
+      C.go('#/driver-pay/' + f.getAttribute('data-driver') + '/statement?month=' + encodeURIComponent(f.getAttribute('data-month') || month0()) + '&part=' + part);
+    };
     C.forms['driver-pay-pct'] = function (f, d) {
       var uid = f.getAttribute('data-driver');
       savePayPercent(uid, d.pay_percent).then(function () { C.flash('ok', 'Pay % saved.'); C.render(); }).catch(function (e) { C.flash('err', C.errText(e)); });
@@ -2495,6 +2500,95 @@
         ]
       };
     }
+    // ---------- SAMPLE v84 (Chad, Dec 20): admin "Pay statement" button: printable driver pay statement for the whole month, 1st-15th or 16th-end ----------
+    // Driver pay only, worked out exactly like My pay (payFor; imported Jan-Oct Nordic history like the "Earned this year" tile). FSC, client rates,
+    // billed amounts and costs are never printed, so the statement is safe to hand to the driver. No data is changed.
+    var STMT_PARTS = [['month', 'Whole month'], ['1-15', '1st – 15th'], ['16-end', '16th – end of month']];
+    function stmtRange(ym, part) {
+      var y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate(), mn = monthLabel(ym).replace(/ \d{4}$/, '');
+      if (part === '1-15') return { from: ym + '-01', to: ym + '-15', label: mn + ' 1–15, ' + y };
+      if (part === '16-end') return { from: ym + '-16', to: ym + '-' + C.pad(last), label: mn + ' 16–' + last + ', ' + y };
+      return { from: ym + '-01', to: ym + '-' + C.pad(last), label: monthLabel(ym) + ' (whole month)' };
+    }
+    function payStatementPicker(uid, ym, base) {
+      return '<form data-form="lt-pay-stmt" data-driver="' + esc(uid) + '" data-month="' + esc(ym) + '" data-base="' + esc(base) + '" class="card" id="lt-pay-stmt-pick">' +
+        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
+        C.select('Period', 'part', STMT_PARTS, 'month') +
+        '<div class="actions"><button class="btn" id="lt-pay-stmt-btn">🧾 Pay statement</button></div></form>';
+    }
+    // imported Nordic history: same rule as the server's my_imported_ticket_pay (fleet_58) behind the driver's "Earned this year" tile.
+    // Admins can read the saved workbook amounts; only the driver's own pay is shown.
+    function importedStmtPay(t, uid) {
+      if (payType(uid) === 'hourly') { var wage = hourlyWage(uid); return wage == null ? null : r2(((qtyOf(t.hours) || 0) + (qtyOf(t.wait_hours) || 0)) * wage); }
+      var pct = payPercent(uid), i = S().get('load_ticket_import', t.id);
+      if (!i || i.deleted || pct == null || i.line_amount == null || i.line_amount === '' || !(+i.line_amount > 0)) return null;
+      return r2(((+i.line_amount || 0) + (+i.wait_amount || 0) + (+i.chain_up_amount || 0)) * pct / 100);
+    }
+    function stmtShortDate(d) { var x = new Date(+String(d).slice(0, 4), +String(d).slice(5, 7) - 1, +String(d).slice(8, 10)); return isNaN(x) ? String(d || '') : x.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }); }
+    function stmtNum(v) { return v == null || v === '' || !(+v) ? '' : n2(v); }
+    function pagePayStatement(q, uid) {
+      if (!(C.isAdmin && C.isAdmin())) return C.denied();
+      q = q || {};
+      var ym = q.month && /^\d{4}-\d{2}$/.test(q.month) ? q.month : month0();
+      var part = STMT_PARTS.some(function (x) { return x[0] === q.part; }) ? q.part : 'month';
+      var rg = stmtRange(ym, part), u = null;
+      (C.DB.users || []).forEach(function (x) { if (x.id === uid) u = x; });
+      var name = (u && (u.name || u.email)) || 'driver';
+      var hourly = payType(uid) === 'hourly', pct = payPercent(uid), wage = hourlyWage(uid);
+      var list = all().filter(function (t) { var d = String(t.ticket_date || ''); return t.driver_id === uid && d >= rg.from && d <= rg.to; })
+        .sort(function (a, b) { return String(a.ticket_date).localeCompare(String(b.ticket_date)) || String(a.ticket_number || '').localeCompare(String(b.ticket_number || '')); });
+      var paid = [], unpriced = [], excluded = 0, exUnits = {};
+      list.forEach(function (t) {
+        var info = payFor(t, uid), pay = null;
+        if (info.history) {
+          if (sepUnitOf(t)) { excluded++; exUnits[(sepUnitOf(t) || {}).unit_number || ''] = 1; return; }
+          pay = importedStmtPay(t, uid);
+        } else if (info.unpaid) { excluded++; exUnits[info.unit || ''] = 1; return; }
+        else pay = info.pending ? null : info.pay;
+        if (pay == null || pay === '') unpriced.push(t); else paid.push({ t: t, pay: +pay || 0 });
+      });
+      var tot = { n: paid.length, m3: 0, hours: 0, wait: 0, chain: 0, pay: 0 };
+      paid.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.wait += +r.t.wait_hours || 0; tot.chain += +r.t.chain_ups || 0; tot.pay += r.pay; });
+      var basis = hourly
+        ? ('Hourly: ' + (wage == null ? 'hourly wage not set' : money(wage) + '/h') + ' × hours and wait hours on each ticket')
+        : ((pct == null ? 'Pay % not set' : r2(pct) + '%') + ' of cube + hourly + wait + chain-ups on the ticket');
+      var unitTxt = function (t) { var a = t.unit_id ? C.unitNo(t.unit_id) : '', b = t.trailer_id ? C.unitNo(t.trailer_id) : ''; return [a, b].filter(Boolean).join(' / ') || '—'; };
+      var lane = function (t) { return (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '—'; };
+      var st = C.DB.settings || {}, logo = C.logoSrc ? C.logoSrc() : '';
+      var addr = String(st.company_address || '9716 62 Ave\nGrande Prairie, AB T8W 2J4').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+      var back = '#/driver-pay/' + uid + '?month=' + ym;
+      var row = function (t, amt) {
+        return '<tr><td class="ps-date">' + esc(stmtShortDate(t.ticket_date)) + '</td><td>' + esc(t.ticket_number || '') + '</td><td>' + esc(unitTxt(t)) + '</td><td>' + esc(t.customer || '') + '</td><td>' + lane(t) + '</td>' +
+          '<td class="num">' + stmtNum(t.volume_m3) + '</td><td class="num">' + stmtNum(t.hours) + '</td><td class="num">' + stmtNum(t.wait_hours) + '</td><td class="num">' + stmtNum(t.chain_ups) + '</td><td class="num">' + amt + '</td></tr>';
+      };
+      var card = function (t, amt) {
+        var q = []; if (+t.volume_m3) q.push(n2(t.volume_m3) + ' m³'); if (+t.hours) q.push(n2(t.hours) + ' h'); if (+t.wait_hours) q.push('wait ' + n2(t.wait_hours) + ' h'); if (+t.chain_ups) q.push(n2(t.chain_ups) + ' chain-up' + (+t.chain_ups === 1 ? '' : 's'));
+        return '<div class="ps-card"><div class="ps-card-top"><b>' + esc(stmtShortDate(t.ticket_date)) + ' · #' + esc(t.ticket_number || '') + '</b><b class="ps-card-pay">' + amt + '</b></div>' +
+          '<div>' + esc(t.customer || '—') + ' · ' + esc(unitTxt(t)) + '</div><div class="ps-card-lane">' + lane(t) + '</div>' + (q.length ? '<div class="ps-card-q">' + esc(q.join(' · ')) + '</div>' : '') + '</div>';
+      };
+      var cards = '<div class="ps-cards" id="pay-stmt-cards">' + (paid.length ? paid.map(function (r) { return card(r.t, money(r.pay)); }).join('') : '<p class="muted">No priced tickets in this period.</p>') +
+        '<div class="ps-card ps-card-tot"><div class="ps-card-top"><b>Total · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</b><b class="ps-card-pay">' + money(tot.pay) + '</b></div>' +
+        '<div class="ps-card-q">' + esc([(n2(tot.m3) || '0') + ' m³', (n2(tot.hours) || '0') + ' h', 'wait ' + (n2(tot.wait) || '0') + ' h', (tot.chain || '0') + ' chain-ups'].join(' · ')) + '</div></div></div>';
+      var head = '<thead><tr><th>Date</th><th>Ticket #</th><th>Unit / trailer</th><th>Customer</th><th>From → to</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th><th class="num">Pay</th></tr></thead>';
+      var html = '<div class="print-page pay-stmt" id="pay-stmt"><div class="no-print actions"><button onclick="window.print()" id="pay-stmt-print">🖨 Print / Save as PDF</button><a class="btn sec" href="' + esc(back) + '">Back to pay</a></div>' +
+        '<div class="print-head ps-head"><div class="ps-co">' + (logo ? '<img src="' + esc(logo) + '" alt="logo">' : '') + '<div><h1>' + esc(st.company_name || 'Anarchy Logistics Ltd') + '</h1>' + addr.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div></div><div class="ps-doctitle">Driver pay<br>statement</div></div>' +
+        
+        '<div class="ps-meta"><div><span>Driver</span><b id="pay-stmt-driver">' + esc(name) + '</b></div><div><span>Period</span><b id="pay-stmt-period">' + esc(rg.label) + '</b></div>' +
+        '<div class="ps-meta-wide"><span>Pay basis</span><b id="pay-stmt-basis">' + esc(basis) + '</b></div><div><span>Generated</span><b>' + esc(stmtShortDate(C.today()) + ', ' + String(C.today()).slice(0, 4)) + '</b></div></div>' +
+        cards + '<div class="table-wrap ps-wide"><table class="print-items ps-tbl" id="pay-stmt-lines">' + head + '<tbody>' +
+        (paid.length ? paid.map(function (r) { return row(r.t, money(r.pay)); }).join('') : '<tr><td colspan="10" class="muted">No priced tickets in this period.</td></tr>') +
+        '</tbody><tbody class="ps-foot"><tr><th colspan="5">Total · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</th><th class="num">' + (n2(tot.m3) || '0') + '</th><th class="num">' + (n2(tot.hours) || '0') + '</th><th class="num">' + (n2(tot.wait) || '0') + '</th><th class="num">' + (tot.chain || '0') + '</th><th class="num" id="pay-stmt-total">' + money(tot.pay) + '</th></tr></tbody></table></div>' +
+        '<div class="ps-total-box"><span>Total pay for this period</span><b>' + money(tot.pay) + '</b></div>' +
+        (unpriced.length ? '<h3 class="ps-sub">Not priced yet (' + unpriced.length + ')</h3><p class="muted ps-note">These tickets are not in the total above.</p><div class="ps-cards">' + unpriced.map(function (t) { return card(t, '<span class="muted">not priced yet</span>'); }).join('') + '</div><div class="table-wrap ps-wide"><table class="print-items ps-tbl" id="pay-stmt-unpriced">' + head.replace('<th class="num">Pay</th>', '<th class="num"></th>') + '<tbody>' +
+          unpriced.map(function (t) { return row(t, '<span class="muted">not priced yet</span>'); }).join('') + '</tbody></table></div>' : '') +
+        (excluded ? '<p class="muted ps-note" id="pay-stmt-excluded">' + excluded + ' ' + esc(Object.keys(exUnits).filter(Boolean).join(', ') || 'separate-unit') + ' load' + (excluded === 1 ? '' : 's') + ' not paid by Anarchy ' + (excluded === 1 ? 'is' : 'are') + ' left off this statement.</p>' : '') +
+        '<p class="muted print-foot">Driver pay only.</p></div>';
+      var appEl = document.getElementById('app');
+      C.layout('Pay statement — ' + name, '');
+      appEl.innerHTML = html;
+      try { document.title = 'Pay statement - ' + name + ' - ' + rg.label; } catch (e) { }
+    }
+
     function pagePay(q, driverId) {
       var uid = driverId || (me() && me().id);
       var isOwn = me() && uid === me().id;
@@ -2552,6 +2646,7 @@
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
         '<p class="page-lead">' + lead + '</p>' +
         '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
+        (C.isAdmin && C.isAdmin() ? payStatementPicker(uid, ym, base) : '') + // SAMPLE v84: admin-only printable pay statement
         (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
     }
     function pagePayList() {
@@ -2723,6 +2818,7 @@
       if (p === '/lease/loads') { pageLease(q); return true; }
       if ((m = p.match(/^\/lease\/load\/([0-9a-fA-F-]{36})$/))) { pageLeaseTicket(m[1]); return true; }
       if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(); else C.go('#/my-pay'); return true; }
+      if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})\/statement$/))) { pagePayStatement(q, m[1]); return true; } // SAMPLE v84
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
