@@ -1121,3 +1121,21 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .pay-stmt .ps-card-tot{border:2px solid #000}
 @media screen and (max-width:760px){.pay-stmt .ps-cards{display:block}.pay-stmt .ps-wide{display:none}.pay-stmt .ps-co h1{font-size:1.05rem}.pay-stmt .ps-co img{max-height:52px}.pay-stmt .ps-doctitle{font-size:.95rem}}
 @media print{.pay-stmt .ps-cards{display:none!important}.pay-stmt .ps-wide{display:block!important;overflow:visible}.pay-stmt .ps-tbl{font-size:8.5pt}.pay-stmt tr{page-break-inside:avoid}.pay-stmt{page:paystmt}@page paystmt{size:letter landscape}}
+
+/* ===== SAMPLE v85: pay statement GST + deductions ===== */
+.pay-stmt .ps-sum{display:flex;justify-content:flex-end;margin:.6rem 0 .4rem}
+.pay-stmt .ps-sum-tbl{width:auto;min-width:min(100%,420px);border-collapse:collapse;font-size:.92rem}
+.pay-stmt .ps-sum-tbl th,.pay-stmt .ps-sum-tbl td{padding:.3rem .5rem;border-bottom:1px solid #ccc;text-align:left;background:none;width:auto}
+.pay-stmt .ps-sum-tbl th{text-transform:none;letter-spacing:0;font-size:.9rem;color:#000}
+.pay-stmt .ps-sum-tbl td.num{text-align:right;white-space:nowrap}
+.pay-stmt .ps-sum-tbl .ps-sum-sub th,.pay-stmt .ps-sum-tbl .ps-sum-sub td{font-weight:700;border-top:1px solid #666}
+.pay-stmt .ps-gstno{font-weight:400;font-size:.8rem;margin-left:.3rem}
+.ded-list{list-style:none;margin:.3rem 0 .6rem;padding:0}
+.ded-item{border:1px solid var(--line,#e5e7eb);border-radius:8px;padding:.5rem .6rem;margin:0 0 .5rem}
+.ded-top{display:flex;justify-content:space-between;gap:.5rem}
+.ded-amt{white-space:nowrap}
+.ded-acts{margin:.35rem 0;flex-wrap:wrap}
+.ded-acts .btn.danger{margin-left:0}
+.ded-edit summary{cursor:pointer;font-weight:600}
+.ded-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.3rem .6rem}
+#ded-add{border-top:1px solid var(--line,#e5e7eb);padding-top:.6rem;margin-top:.4rem}

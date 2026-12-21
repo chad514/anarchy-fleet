@@ -1,4 +1,4 @@
-// SAMPLE v84: admin "Pay statement" button and printable driver pay statement (whole month / 1st-15th / 16th-end).
+// SAMPLE v84/v85: admin "Pay statement" button and printable driver pay statement (whole month / 1st-15th / 16th-end).
 // Self-contained: signs up its own owner and driver on a fresh local test database (same approach as e2e-hourly-pay).
 const { chromium } = require('playwright-core');
 const { Client } = require('pg');
@@ -66,6 +66,96 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
     ok(/PS-04/.test(M.unpriced) && /not priced yet/.test(M.unpriced) && !/PS-04/.test(M.cards.join(' ')), 'ticket with no rate is listed separately as not priced yet, with no amount');
     ok(!/PS-03/.test(F.txt) && !/PS-01/.test(S.txt), '1st-15th and 16th-end split on the 15th/16th');
   }
+  // ---------- SAMPLE v85: GST 5% + deductions (fuel card) ----------
+  const sum = () => a.evaluate(() => { const g = id => { const e = document.getElementById(id); return e ? e.textContent.trim() : null; }; return { gross: g('pay-stmt-gross'), gst: g('pay-stmt-gst'), gstno: g('pay-stmt-gstno'), sub: g('pay-stmt-subtotal'), net: g('pay-stmt-net'), sum: (document.getElementById('pay-stmt-sum') || {}).innerText || '', txt: (document.getElementById('pay-stmt') || {}).innerText || '' }; });
+  const stmt = async (m, part) => { await a.goto(APP + '#/'); await wait(600); await a.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + m + '&part=' + part); await a.waitForSelector('#pay-stmt-net', { timeout: 15000 }); await wait(1200); return sum(); };
+  const payPage = async () => { await a.goto(APP + '#/'); await wait(600); await a.goto(APP + '#/driver-pay/' + bid + '?month=' + ym); await a.waitForSelector('#lt-deductions', { timeout: 15000 }); await wait(1200); };
+  const deds = () => q('select id, pay_period_start::text as p, amount::float as amount, type, note, deleted, created_by from driver_pay_deductions order by created_at');
+  const ny = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear(), nm = now.getMonth() === 11 ? 1 : now.getMonth() + 2, nym = ny + '-' + pad(nm);
+  const P1 = ym + '-01', P16 = ym + '-16', N1 = nym + '-01';
+  await stmt(ym, 'month');
+  let s0 = await sum();
+  ok(s0.gross === '$769.50' && s0.gst === '$38.48' && s0.sub === '$807.98' && s0.net === '$807.98', 'no deductions: gross $769.50 + GST 5% $38.48 = subtotal $807.98 = net (' + [s0.gross, s0.gst, s0.sub, s0.net].join(', ') + ')');
+  ok(/GST # 729736512 RT0001/.test(s0.gstno || ''), 'statement shows the GST number 729736512 RT0001 (' + s0.gstno + ')');
+  ok(/none/i.test(s0.sum), 'no deductions: the deductions line says none');
+
+  await payPage();
+  ok(await a.evaluate(() => !!document.querySelector('#ded-add')), 'admin Pay page has the Deductions card with an add form');
+  const defPer = await a.evaluate(() => document.querySelector('#ded-add select[name=pay_period_start]').value);
+  const today = ymd(now), curPer = ym + '-' + (now.getDate() <= 15 ? '01' : '16');
+  ok(defPer === curPer, 'add form defaults to the current pay period (' + defPer + ', today ' + today + ')');
+  ok(await a.evaluate(() => document.querySelector('#ded-add [name=type]').value) === 'Fuel card', 'deduction type defaults to Fuel card');
+  const addDed = async (amount, note, period, type) => {
+    await payPage();
+    await a.fill('#ded-add [name=amount]', amount); await a.fill('#ded-add [name=type]', type || 'Fuel card'); await a.fill('#ded-add [name=note]', note);
+    await a.selectOption('#ded-add select[name=pay_period_start]', period);
+    await a.click('#ded-add-btn'); await wait(3500);
+  };
+  await addDed('100', 'TEST fuel card A', P1);
+  await addDed('50.25', 'TEST fuel card B', P16);
+  let rows = (await deds()).filter(r => !r.deleted);
+  ok(rows.length === 2 && rows.some(r => r.p === P1 && r.amount === 100 && r.type === 'Fuel card' && r.note === 'TEST fuel card A') && rows.some(r => r.p === P16 && r.amount === 50.25), 'two deductions saved to the database, one for each half (' + rows.map(r => r.p + ' ' + r.amount).join(', ') + ')');
+  const owner = (await q("select id from profiles where email='psowner@anarchy.test'"))[0].id;
+  ok(rows.every(r => r.created_by === owner), 'created_by is the admin who added it');
+  ok(await a.evaluate(() => document.querySelectorAll('#ded-list .ded-item').length) === 2, 'both deductions are listed on the Pay page');
+
+  let m1 = await stmt(ym, 'month');
+  ok(/TEST fuel card A/i.test(m1.sum) && /TEST fuel card B/i.test(m1.sum), 'whole-month statement lists deductions from both halves');
+  ok(m1.sub === '$807.98' && m1.net === '$657.73' && /−\$150\.25/.test(m1.sum), 'whole month: subtotal $807.98 − $150.25 = net $657.73 (' + m1.net + ')');
+  let f1 = await stmt(ym, '1-15');
+  ok(/TEST fuel card A/i.test(f1.sum) && !/TEST fuel card B/i.test(f1.sum), '1st-15th statement has only the 1st-15th deduction');
+  ok(f1.gross === '$445.50' && f1.gst === '$22.28' && f1.sub === '$467.78' && f1.net === '$367.78', '1st-15th: 445.50 + 22.28 = 467.78 − 100.00 = net $367.78 (' + [f1.gross, f1.gst, f1.sub, f1.net].join(', ') + ')');
+  let e1 = await stmt(ym, '16-end');
+  ok(/TEST fuel card B/i.test(e1.sum) && !/TEST fuel card A/i.test(e1.sum), '16th-end statement has only the 16th-end deduction');
+  ok(e1.gross === '$324.00' && e1.gst === '$16.20' && e1.sub === '$340.20' && e1.net === '$289.95', '16th-end: 324.00 + 16.20 = 340.20 − 50.25 = net $289.95 (' + [e1.gross, e1.gst, e1.sub, e1.net].join(', ') + ')');
+  ok(!/FSC|fuel surcharge/i.test(m1.txt) && !/\$200\.00\/h|\$150\.00\/h|Truck share|Line-haul/i.test(m1.txt), 'with GST and deductions: still no FSC, client rates, billed amounts or truck share');
+
+  // fuel statement arrived after the 1st-15th pay: move that deduction to the next period (16th-end)
+  await payPage();
+  const idA = rows.find(r => r.note === 'TEST fuel card A').id;
+  await a.click('#ded-list .ded-item[data-ded="' + idA + '"] [data-act=ded-next]'); await wait(3500);
+  rows = (await deds()).filter(r => !r.deleted);
+  ok(rows.find(r => r.id === idA).p === P16, 'Move to next period moves the 1st-15th deduction to the 16th-end (' + rows.find(r => r.id === idA).p + ')');
+  f1 = await stmt(ym, '1-15');
+  ok(!/TEST fuel card A/i.test(f1.sum) && f1.net === '$467.78', 'after the move the 1st-15th statement no longer deducts it (net ' + f1.net + ')');
+  e1 = await stmt(ym, '16-end');
+  ok(/TEST fuel card A/i.test(e1.sum) && /TEST fuel card B/i.test(e1.sum) && e1.net === '$189.95', 'the moved (late) deduction comes off the 16th-end statement: 340.20 − 150.25 = net $189.95 (' + e1.net + ')');
+  // and from a 16th-end to the next month's 1st-15th
+  const idB = rows.find(r => r.note === 'TEST fuel card B').id;
+  await payPage(); await a.click('#ded-list .ded-item[data-ded="' + idB + '"] [data-act=ded-next]'); await wait(3500);
+  rows = (await deds()).filter(r => !r.deleted);
+  ok(rows.find(r => r.id === idB).p === N1, 'Move to next period moves a 16th-end deduction to the next month 1st-15th (' + rows.find(r => r.id === idB).p + ')');
+  m1 = await stmt(ym, 'month');
+  ok(/TEST fuel card A/i.test(m1.sum) && !/TEST fuel card B/i.test(m1.sum) && m1.net === '$707.98', 'whole month after moves: only the 16th-end deduction, net $707.98 (' + m1.net + ')');
+
+  // edit: change amount, note and period
+  await payPage();
+  const ed = '#ded-list .ded-item[data-ded="' + idB + '"]';
+  await a.click(ed + ' summary'); await a.fill(ed + ' [name=amount]', '60'); await a.fill(ed + ' [name=note]', 'TEST fuel card B edited'); await a.selectOption(ed + ' select[name=pay_period_start]', P1);
+  await a.click(ed + ' button:not([data-act])'); await wait(3500);
+  rows = (await deds()).filter(r => !r.deleted);
+  const rb = rows.find(r => r.id === idB);
+  ok(rb && rb.amount === 60 && rb.note === 'TEST fuel card B edited' && rb.p === P1, 'edit saves a new amount, note and pay period (' + (rb ? [rb.amount, rb.note, rb.p].join(', ') : 'missing') + ')');
+  f1 = await stmt(ym, '1-15');
+  ok(/TEST fuel card B edited/i.test(f1.sum) && f1.net === '$407.78', 'edited deduction shows on its new period: 467.78 − 60.00 = net $407.78 (' + f1.net + ')');
+
+  // delete
+  await payPage(); a.once('dialog', d => d.accept());
+  await a.click(ed + ' [data-act=ded-delete]'); await wait(3500);
+  rows = await deds();
+  ok(rows.find(r => r.id === idB).deleted === true, 'delete removes the deduction (soft delete, synced)');
+  ok(await a.evaluate(() => document.querySelectorAll('#ded-list .ded-item').length) === 1, 'deleted deduction is gone from the Pay page list');
+  f1 = await stmt(ym, '1-15');
+  ok(!/TEST fuel card B/i.test(f1.sum) && f1.net === '$467.78', 'deleted deduction is off the statement (net ' + f1.net + ')');
+
+  // drivers get no access to the deductions table (RLS)
+  const rls = await q("select has_table_privilege('anon', 'public.driver_pay_deductions', 'select') as anon_sel");
+  await db.query('begin'); await db.query('set local role authenticated'); await db.query("select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)", [bid, JSON.stringify({ sub: bid, role: 'authenticated' })]);
+  let drvSeen = null; try { drvSeen = (await db.query('select count(*)::int as n from driver_pay_deductions')).rows[0].n; } catch (e) { drvSeen = 'denied'; }
+  let drvIns = 'allowed'; try { await db.query("insert into driver_pay_deductions (driver_id, pay_period_start, amount) values ($1, $2, 5)", [bid, P1]); } catch (e) { drvIns = 'denied'; }
+  await db.query('rollback');
+  ok((drvSeen === 0 || drvSeen === 'denied') && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can neither read nor add deductions (' + drvSeen + ', insert ' + drvIns + ')');
+
   ok(errs.length === 0, 'no page errors ' + errs.join('; '));
   await b.close();
   const b2 = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
@@ -74,6 +164,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   await d.fill('form[data-form=login] [name=email]', 'psdriver@anarchy.test'); await d.fill('form[data-form=login] [name=password]', 'Driver123!'); await d.click('form[data-form=login] button'); await wait(9000);
   await d.goto(APP + '#/my-pay'); await wait(3000);
   ok(!(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick'))), 'driver My pay has no Pay statement button');
+  ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions'))), 'driver My pay has no Deductions card');
   await d.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + ym + '&part=month'); await wait(3000);
   ok(!(await d.evaluate(() => !!document.querySelector('#pay-stmt'))) && /Admins only/.test(await d.evaluate(() => document.body.innerText)), 'driver opening a statement URL is refused');
   await b2.close(); await db.end();
