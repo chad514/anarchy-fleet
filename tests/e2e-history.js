@@ -234,7 +234,8 @@ print(json.dumps({'bydate': {m: {'n': b['n'], 'amt': float(b['amt']), 'units': d
   const histMonth = (await q("select to_char(ticket_date,'YYYY-MM') m, count(*) n from load_tickets where driver_id=$1 and source='nordic_import' group by 1 order by 2 desc limit 1", [kyle]))[0];
   await go(D.p, '#/loads?view=month&month=' + histMonth.m, '#lt-list');
   const lst = await mainText(D.p);
-  ok(!/\$\s?\d/.test(lst) && /Imported · verified/.test(lst), "driver's own history list: imported tickets show 'Imported · verified' and no dollars");
+  const lstNoEarned = await D.p.evaluate(() => { const m = document.querySelector('main').cloneNode(true); const e = m.querySelector('#lt-stat-earned'); if (e) e.remove(); return m.textContent; }); // v83 sample: own Earned this year tile allowed
+  ok(!/\$\s?\d/.test(lstNoEarned) && /Imported · verified/.test(lst), "driver's own history list: imported tickets show 'Imported · verified' and no dollars (apart from the own Earned this year tile)");
   await shot(D.p, 'v2-11-driver-own-history', true, 2600);
   const oneId = (await q("select id from load_tickets where driver_id=$1 and source='nordic_import' limit 1", [kyle]))[0].id;
   await go(D.p, '#/load/' + oneId, '#lt-locked');

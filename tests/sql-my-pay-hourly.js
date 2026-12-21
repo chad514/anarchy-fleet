@@ -63,7 +63,9 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   // driver_ticket_pay: own rows only, rates on
   const tp = await rows(dan, 'select * from public.driver_ticket_pay order by id');
   const keys = (await q("select attname from pg_attribute where attrelid='public.driver_ticket_pay'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
-  ok(tp.length === 4 && tp.every(r => r.driver_id === dan), 'rates on: driver_ticket_pay gives Dan his own 4 app tickets only');
+  // fleet_58 (sample): driver_ticket_pay also carries the driver's own imported history rows (own pay only), for the Earned this year tile
+  ok(tp.length === 5 && tp.every(r => r.driver_id === dan) && tp.some(r => r.id === t6 && r.matched === false), 'rates on: driver_ticket_pay gives Dan his own 4 app tickets plus his imported one (not matched: no saved line amount)');
+  ok(!tp.some(r => r.id === t5), 'driver_ticket_pay still leaves out the C855 ticket');
   const tp1 = tp.find(r => r.id === t1), tp4 = tp.find(r => r.id === t4);
   ok(tp1 && tp1.matched === true && Number(tp1.driver_pay) === 491.25 && tp4 && tp4.matched === false, 'driver_ticket_pay: hourly ticket pay $491.25 matched; unpriced ticket not matched');
   ok(!tp.some(r => r.id === t7), "driver_ticket_pay never shows another driver's tickets");
@@ -76,7 +78,7 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await q("insert into public.driver_pay_access (driver_id, can_see_rates) values ($1, false)", [dan]);
   const off = await rows(dan, "select * from public.my_ticket_pay('2026-12', null) where ticket_number='H-153520'");
   ok(off[0].matched === true && Number(off[0].driver_pay) === 491.25 && off[0].rate_hour == null && off[0].pay_base == null && off[0].hourly == null, 'rates off: hourly ticket pay $491.25, rate and pay-base columns empty');
-  ok((await rows(dan, 'select * from public.driver_ticket_pay')).length === 4, 'rates off: driver_ticket_pay still gives own rows');
+  ok((await rows(dan, 'select * from public.driver_ticket_pay')).length === 5, 'rates off: driver_ticket_pay still gives own rows (4 app + 1 imported)');
 
   // hourly pay type unchanged: (hours + wait) x wage
   await q("update public.driver_pay_access set pay_type='hourly', hourly_wage=30 where driver_id=$1", [dan]);

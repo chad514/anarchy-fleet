@@ -213,12 +213,20 @@ const shot = async (p, name, phone, maxH) => {
   // the same screens from the day before the switch: build them from a second Braden session with the switch off in the SAME data
   await db.query('update units set report_separately=false'); await syncNow(A.p); await syncNow(B.p);
   await go(B.p, '#/my-pay?month=' + month, '#lt-pay-statement'); const bPay0 = await mainText(B.p);
-  await go(B.p, '#/loads', '#lt-list'); const bLoads0 = await mainText(B.p);
+  const loadsNoEarned = p => p.evaluate(() => { const m = document.querySelector('main').cloneNode(true); const e = m.querySelector('#lt-stat-earned'); if (e) e.remove(); return m.textContent; });
+  const earnedOf = p => p.evaluate(() => (document.querySelector('#lt-stat-earned b') || {}).textContent || '');
+  await go(B.p, '#/loads', '#lt-list'); const bLoads0 = await loadsNoEarned(B.p), bEarned0 = await earnedOf(B.p);
   await db.query("update units set report_separately=true where unit_number='C855'"); await syncNow(A.p); await syncNow(B.p);
   await go(B.p, '#/my-pay?month=' + month, '#lt-pay-statement');
   ok(/\$1,608\.00/.test(bPay0) && /\$482\.40/.test(bPay0) && !/not paid by Anarchy/.test(bPay0) && await mainText(B.p) === bPay, "with the switch off Braden is paid % on every load as before ($482.40); switched back on, the C855 loads drop out of his pay only");
   await go(B.p, '#/loads', '#lt-list');
-  ok(bLoads0 === await mainText(B.p) && bLoads0 === bLoads, "Braden's Loads page is word for word the same with the switch on and off");
+  // v83 sample: the driver's Loads page now has an "Earned this year" tile with his own pay, which (like My pay) leaves C855 out while the switch is on
+  const bLoadsNow = await loadsNoEarned(B.p), bEarnedOn = await earnedOf(B.p);
+  await db.query('update units set report_separately=false'); await syncNow(A.p); await syncNow(B.p);
+  await go(B.p, '#/loads', '#lt-list'); const bLoadsOff = await loadsNoEarned(B.p);
+  await db.query("update units set report_separately=true where unit_number='C855'"); await syncNow(A.p); await syncNow(B.p);
+  ok(bLoads0 === bLoadsNow && bLoads0 === bLoadsOff, "Braden's Loads page apart from his Earned this year tile is word for word the same with the switch on and off");
+  ok(/^\$/.test(bEarnedOn) && /^\$/.test(bEarned0) && bEarned0 !== bEarnedOn, 'his Earned this year tile shows his own pay, lower while C855 is reported separately (' + bEarnedOn + ') than with the switch off (' + bEarned0 + ')');
 
   // Braden's own Excel export: still his, still without company rates or dollar amounts
   const [dl2] = await Promise.all([B.p.waitForEvent('download'), B.p.click('#lt-export')]); const wb2 = X.read(fs.readFileSync(await dl2.path()), { cellDates: true });
