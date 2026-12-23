@@ -1929,7 +1929,7 @@
     }
     // what the Billing report leaves out because the unit is reported separately (admin only): tickets of that month and any Nordic invoice on that unit
     function separateForReport(month) {
-      var sepT = splitTickets(all()).sep.filter(function (t) { return month === 'all' || workMonth(t) === month; }), sepI = month === 'all' ? [] : sepInvoiceRows(month);
+      var sepT = splitTickets(all()).sep.filter(function (t) { return month === 'all' || workMonth(t) === month; }), sepI = month === 'all' ? (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && sepInvoice(r); }) : sepInvoiceRows(month); // v88: all months lists every separate invoice
       if (!sepT.length && !sepI.length) return null;
       var x = sum(sepT), bits = [];
       if (sepT.length) bits.push(sepT.length + ' ticket' + (sepT.length === 1 ? '' : 's') + (x.amt ? ', ' + money(x.amt) + ' as priced in the app' : ''));

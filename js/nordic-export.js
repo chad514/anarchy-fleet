@@ -955,9 +955,145 @@
     });
   }
 
+
+  /* v88 fix (Chad, Dec 22: 'When I go to billing report on all months I want the totals for everything'). All months used to fall back to
+     October. The all-months report builds each month's report exactly as that month's own report does (same Report view), then adds the
+     cards up, so every figure is the sum of the single-month reports. */
+  function monthsInReport(ctx) {
+    var set = {}, monthOf = ctx.monthOf || function (t) { return String(t.ticket_date || '').slice(0, 7); };
+    if (ctx.history && ctx.history.months) ctx.history.months.forEach(function (x) { if (/^\d{4}-\d{2}$/.test(x.month)) set[x.month] = 1; });
+    (ctx.reportTickets || ctx.tickets || []).forEach(function (t) {
+      if (t.deleted || (t.status && t.status !== 'approved')) return;
+      var m = monthOf(t); if (/^\d{4}-\d{2}$/.test(m || '')) set[m] = 1;
+    });
+    return Object.keys(set).sort();
+  }
+  function summaryForMonth(ctx, month) {
+    return summarizeSheets(ticketsToInput(ctx.reportTickets || ctx.tickets || [], {
+      month: month, brokerage_pct: ctx.brokerage_pct, invoice_start: 1, unitNumber: ctx.unitNumber, driverName: ctx.driverName,
+      ratesFor: ctx.ratesFor, monthOf: ctx.monthOf, customerOf: ctx.customerOf, fscFor: ctx.fscFor, idleUnits: ctx.idleUnits
+    }));
+  }
+  function allMonthsModel(ctx, logo) {
+    var months = monthsInReport(ctx), H = ctx.history && ctx.history.months && ctx.history.months.length ? ctx.history : null;
+    var per = months.map(function (m) { return { month: m, sum: summaryForMonth(ctx, m) }; });
+    per.forEach(function (p) { p.model = reportModel({ month: p.month, summary: p.sum, logo: logo, history: H }); });
+    var notes = [], noteIx = {};
+    function note(key, text) { notes.push(text); noteIx[key] = notes.length; }
+    function addN(a, b) { return b == null || b === '' || isNaN(+b) ? a : r2((a || 0) + (+b)); }
+    var k = { gross: null, brokerage: null, chain: null, gst: null, totalDue: null, tickets: null, m3: null, hours: null, netPaid: null, deductions: null };
+    var missDue = [], missTix = [], missNet = [], unpaidDue = 0, liveMonths = [];
+    per.forEach(function (p) {
+      var mk = p.model.kpis || {}, label = monthTitle(p.month);
+      ['gross', 'brokerage', 'chain', 'gst', 'totalDue', 'tickets', 'm3', 'hours', 'netPaid', 'deductions'].forEach(function (f) { k[f] = addN(k[f], mk[f]); });
+      var hf = H ? H.months.filter(function (x) { return x.month === p.month; })[0] : null;
+      if (mk.totalDue == null) missDue.push(label + (hf ? ' (not on file)' : ' (not invoiced yet)'));
+      if (mk.tickets == null) missTix.push(label);
+      if (mk.netPaid == null) { missNet.push(label); if (mk.totalDue != null) unpaidDue = r2(unpaidDue + mk.totalDue); }
+      if (!hf) liveMonths.push(label);
+    });
+    k.brokeragePct = k.gross ? k.brokerage / k.gross : 0.16;
+    var span = months.length ? monthTitle(months[0]) + ' – ' + monthTitle(months[months.length - 1]) : '';
+    note('sum', 'Every figure is the sum of the single-month billing reports' + (span ? ' for ' + span : '') + ' (' + months.length + ' month' + (months.length === 1 ? '' : 's') + '), in the same Report view.');
+    if (missDue.length) note('due', 'Invoice total due leaves out ' + missDue.join(', ') + '.');
+    if (missTix.length) note('tix', 'Tickets, volume and hours leave out ' + missTix.join(', ') + ' (no ticket detail on file).');
+    if (missNet.length) note('net', 'Net paid and Nordic deductions count only the months Nordic has paid. Not paid yet or no payment on file: ' + missNet.join(', ') + '.');
+    k.netNote = missNet.length ? 'Paid months only' : 'After Nordic month-end deductions';
+    k.netFoot = noteIx.net; k.grossFoot = noteIx.sum;
+    // invoices: first to last number over every invoiced month
+    var nos = [], invCount = 0, fscAmt = null, fscN = 0, paidN = 0, invMonths = 0;
+    if (H) H.months.forEach(function (x) {
+      invMonths++; invCount += x.invoices || 0;
+      String(x.invRange || '').replace(/\d+/g, function (n) { nos.push(+n); return n; });
+      if (x.fscAmount != null) fscAmt = r2((fscAmt || 0) + x.fscAmount);
+      fscN += x.fscN || 0;
+      if (x.pay && x.pay.status === 'paid') paidN++;
+    });
+    nos.sort(function (a, b) { return a - b; });
+    var extra = [
+      { label: 'Invoices', val: nos.length ? (nos[0] === nos[nos.length - 1] ? String(nos[0]) : nos[0] + '–' + nos[nos.length - 1]) : '—', sub: invCount + ' invoice' + (invCount === 1 ? '' : 's') + ' · ' + invMonths + ' invoiced month' + (invMonths === 1 ? '' : 's') + (liveMonths.length ? ' · ' + liveMonths.join(', ') + ' not invoiced yet' : '') },
+      { label: 'FSC as typed', val: fscAmt != null ? money(fscAmt) : '—', sub: fscN ? fscN + ' tickets · not in totals' : 'blank on the workbooks' },
+      { label: 'Payment', val: H ? paidN + ' of ' + invMonths + ' months paid' : '—', sub: 'One EFT per work month', foot: noteIx.net }
+    ];
+    // breakdowns: trucks and drivers added up over the months; months without ticket detail add nothing
+    var trucks = {}, drivers = {}, byMonth = [];
+    per.forEach(function (p) {
+      var hf = H ? H.months.filter(function (x) { return x.month === p.month; })[0] : null;
+      if (hf && !hf.detail) return;
+      (p.sum.byTruck || []).forEach(function (t) { if (t.value || !hf) trucks[t.label] = r2((trucks[t.label] || 0) + (t.value || 0)); });
+      (p.sum.byDriver || []).forEach(function (d) { drivers[d.label] = r2((drivers[d.label] || 0) + (d.value || 0)); });
+    });
+    per.forEach(function (p) {
+      var hf = H ? H.months.filter(function (x) { return x.month === p.month; })[0] : null;
+      var lab = SHORT[+p.month.slice(5, 7) - 1] + (p.month.slice(0, 4) !== months[0].slice(0, 4) ? ' ' + p.month.slice(2, 4) : '');
+      if (hf) byMonth.push({ label: lab, lines: hf.lines != null ? hf.lines : 0, wait: hf.wait != null ? hf.wait : 0, chain: hf.chain != null ? hf.chain : 0 });
+      else byMonth.push({ label: lab, lines: p.sum.lines, wait: p.sum.wait, chain: p.sum.chain });
+    });
+    var heat = [], labels = [];
+    if (H) {
+      labels = H.detailMonths.map(function (m) { return SHORT[+m.slice(5, 7) - 1]; });
+      heat = H.customers.map(function (c) { return { customer: c.customer, vals: c.vals.slice(), total: c.total }; });
+      per.forEach(function (p) {
+        if (H.months.some(function (x) { return x.month === p.month; })) return;
+        labels.push(SHORT[+p.month.slice(5, 7) - 1]);
+        (p.sum.byCustomer || []).forEach(function (x) {
+          var row = heat.filter(function (h) { return h.customer === x.customer; })[0];
+          if (!row) { row = { customer: x.customer, vals: labels.slice(0, -1).map(function () { return 0; }), total: 0 }; heat.push(row); }
+          while (row.vals.length < labels.length - 1) row.vals.push(0);
+          row.vals.push(x.value); row.total = r2(row.total + x.value);
+        });
+        heat.forEach(function (h) { while (h.vals.length < labels.length) h.vals.push(0); });
+      });
+      heat.sort(function (a, b) { return b.total - a.total; });
+    }
+    var payments = H ? H.months.map(function (x) {
+      return { month: SHORT[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), workMonth: x.month, invoiceDate: shortDate(x.invDate), paidDate: x.pay && x.pay.status === 'paid' ? shortDate(x.pay.paidDate) : null,
+        invoiced: x.due, deductions: x.pay && x.pay.status === 'paid' ? x.pay.monthEnd : null, paid: x.pay && x.pay.status === 'paid' ? x.pay.eft : null, invNos: x.invRange, status: x.pay ? (x.pay.status === 'paid' ? 'Paid' : 'No stub found') : 'No record' };
+    }) : [];
+    if (H) per.forEach(function (p) { if (!H.months.some(function (x) { return x.month === p.month; })) payments.push({ month: monthTitle(p.month), workMonth: p.month, invoiced: null, status: 'Not invoiced yet' }); });
+    var linesAll = null, waitAll = null;
+    byMonth.forEach(function (b) { linesAll = addN(linesAll, b.lines); waitAll = addN(waitAll, b.wait); });
+    var lines = Object.keys(trucks).map(function (n) { return { label: n, value: trucks[n] }; }).sort(function (a, b) { return b.value - a.value; });
+    var drvs = Object.keys(drivers).map(function (n) { return { label: n, value: drivers[n] }; }).sort(function (a, b) { return b.value - a.value; });
+    return {
+      title: 'All months billing report',
+      subtitle: 'Anarchy Logistics Ltd.  ·  Nordic contractor invoices  ·  as submitted (FSC only as typed)' + (span ? '  ·  ' + span : ''),
+      logo: logo || '',
+      kpis: k,
+      extraKpis: extra,
+      byCustomer: heat.map(function (c) { return { label: c.customer, value: c.total }; }),
+      byMonth: byMonth, split: byMonth,
+      waterfall: [
+        { label: 'Line-haul', value: linesAll },
+        { label: 'Wait time', value: waitAll },
+        { label: 'Subject to brokerage', value: k.gross },
+        { label: 'Less ' + r2(k.brokeragePct * 100) + '% brokerage', value: k.brokerage },
+        { label: 'Chain-ups (kept)', value: k.chain },
+        { label: 'GST 5%', value: k.gst },
+        { label: 'Invoice total due', value: k.totalDue }
+      ],
+      heat: heat, monthCols: labels,
+      byTruck: lines, byDriver: drvs,
+      customerTitle: 'Revenue by customer (lines, all months)',
+      truckTitle: 'By truck (all months subject-to-brokerage)', driverTitle: 'By driver (all months line + wait)',
+      balanceNote: 'Net paid is every Nordic EFT on file added together, after Nordic’s month-end invoices (tracker / fuel / admin).',
+      sourceNote: 'Source: Anarchy Fleet App tickets, approved only, and the Nordic contractor invoices as Anarchy submitted them. FSC is shown only where Anarchy typed a % on the workbook. Figures that depend on an unknown are footnoted.',
+      payments: payments,
+      footnotes: notes
+    };
+  }
+
   function runReportExport(ctx) {
     ctx = ctx || {};
-    var month = ctx.month && ctx.month !== 'all' ? ctx.month : '2026-10';
+    if (ctx.month === 'all') { // v88: All months = totals over every month, not October
+      return logoDataUri().then(function (logo) {
+        var all = allMonthsModel(ctx, logo);
+        if (ctx.separate && ctx.separate.note) all.footnotes = (all.footnotes || []).concat([ctx.separate.note]);
+        openHtml(reportHtml(all), 'report-all-months.html', ctx.download);
+        if (ctx.toast) ctx.toast('Opened the all months billing report. Print it to save a PDF.');
+      }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });
+    }
+    var month = ctx.month || '2026-10';
     var input = ticketsToInput(ctx.reportTickets || ctx.tickets || [], { // reportTickets: the admin's Report view (Company / a lease operator / Combined)
       month: month,
       brokerage_pct: ctx.brokerage_pct,
@@ -984,7 +1120,7 @@
     FIRST: FIRST, fileName: fileName, billingFor: billingFor, invoiceDate: invoiceDate,
     nordicCustomer: nordicCustomer, linesFromTicket: linesFromTicket, ticketsToInput: ticketsToInput,
     buildWorkbook: buildWorkbook, loadExcelJS: loadExcelJS, loadTemplate: loadTemplate,
-    reportHtml: reportHtml, reportModel: reportModel, summarizeSheets: summarizeSheets,
+    reportHtml: reportHtml, reportModel: reportModel, allMonthsModel: allMonthsModel, summarizeSheets: summarizeSheets,
     runInvoiceExport: runInvoiceExport, runReportExport: runReportExport,
     nextInvoiceNo: nextInvoiceNo, saveNextInvoice: saveNextInvoice, closeExportDialog: closeExportDialog,
     money: money, BLANK_TEMPLATE: BLANK_TEMPLATE, firstName: firstName,
