@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v86'; // keep in step with sw.js cache VERSION fleet-sync-v86
+  var APP_VERSION = 'v87'; // keep in step with sw.js cache VERSION fleet-sync-v86
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -1454,7 +1454,9 @@
     var i = S.get('inspections', id); if (!i) return go('#/inspections');
     var s = DB.settings, defs = S.list('defects').filter(function (d) { return d.inspection_id === i.id; });
     applyTheme(); dirty = false;
-    app.innerHTML = '<div class="print-page"><div class="no-print actions"><button onclick="window.print()">🖨 Print / Save as PDF</button><a class="btn sec" href="#/inspection/' + i.id + '">Back</a></div>' +
+    // v87 fix: the printable inspection replaces the whole #app, which is overflow:hidden, and drops #page-scroll
+    // (the app's only scrolling area), so on a phone nothing could scroll (same bug as the v86 pay statement).
+    var printHtml = '<div class="print-page"><div class="no-print actions"><button onclick="window.print()">🖨 Print / Save as PDF</button><a class="btn sec" href="#/inspection/' + i.id + '">Back</a></div>' +
       '<div class="print-head">' + (logoSrc() ? '<img src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<div><h1>' + esc(s.company_name) + '</h1><div>Daily Trip Inspection Report — ' + esc(KIND_LABEL[i.kind]) + '</div><div class="muted">NSC Standard 13, Schedule 1 (truck, tractor and trailer)</div></div></div>' +
       '<table class="print-kv"><tr><th>Date / time</th><td>' + esc(fmtDT(i.inspected_at)) + '</td><th>Driver</th><td>' + esc(i.driver_name) + '</td></tr>' +
       '<tr><th>Truck / tractor</th><td>' + esc(unitLine(i.unit_id)) + '</td><th>Odometer</th><td>' + (km(i.odometer) || '—') + '</td></tr>' +
@@ -1470,6 +1472,7 @@
       (i.repair_note ? '<h2>Carrier repair note</h2><p>' + esc(i.repair_note) + '</p>' : '') +
       '<h2>Driver certification</h2><p>' + esc(CERT_TEXT) + '</p><div class="print-sig">' + (i.signature_path ? photoTag(i.signature_path, 'sig-img') : '') + '<div>' + esc(i.driver_name) + ' — ' + esc(fmtDT(i.inspected_at)) + '</div></div>' +
       '<p class="muted print-foot">Report ID ' + esc(i.id) + ' · printed ' + esc(fmtDT(new Date().toISOString())) + '</p></div>';
+    app.innerHTML = '<div class="page-scroll print-scroll" id="page-scroll">' + printHtml + '</div>';
     pageScrollTo(0, 0); hydrateFiles();
   };
   function unitLine(id) { var u = (S.data.units || {})[id]; return u ? u.unit_number + ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') + (u.plate ? ' · plate ' + u.plate + ' (' + u.province + ')' : '') + (u.vin ? ' · VIN ' + u.vin : '') : '(deleted unit)'; }

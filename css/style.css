@@ -1142,3 +1142,5 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 
 /* v86 fix: printable pay statement scrolls inside #page-scroll on screen (bottom tab bar hidden on this view, so no extra bottom padding) */
 #page-scroll.stmt-scroll{padding-bottom:env(safe-area-inset-bottom)}
+/* v87 fix: printable inspection scrolls inside #page-scroll on screen (no bottom tab bar on this view, so no extra bottom padding) */
+#page-scroll.print-scroll{padding-bottom:env(safe-area-inset-bottom)}
