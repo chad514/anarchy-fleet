@@ -156,6 +156,43 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   await db.query('rollback');
   ok((drvSeen === 0 || drvSeen === 'denied') && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can neither read nor add deductions (' + drvSeen + ', insert ' + drvIns + ')');
 
+  // ---------- v86 fix: the statement scrolls on a phone (Chad, Dec 22: "Once you click pay statement it is not scrollable") ----------
+  // The statement replaces the whole #app (overflow:hidden). It must sit inside a #page-scroll wrapper, the app's only scrolling area.
+  const SH = { viewport: { width: 412, height: 640 }, isMobile: true, hasTouch: true };
+  const sp = await (await b.newContext(SH)).newPage(); const serrs = []; sp.on('pageerror', e => serrs.push(e.message));
+  await sp.goto(APP); await sp.waitForSelector('form[data-form=login]', { timeout: 30000 });
+  await sp.fill('form[data-form=login] [name=email]', 'psowner@anarchy.test'); await sp.fill('form[data-form=login] [name=password]', 'OwnerPass1!'); await sp.click('form[data-form=login] button'); await sp.waitForSelector('text=Reminders', { timeout: 30000 }); await wait(5000);
+  await sp.goto(APP + '#/driver-pay/' + bid + '?month=' + ym); await wait(2500);
+  await sp.selectOption('#lt-pay-stmt-pick select[name=part]', 'month'); await sp.click('#lt-pay-stmt-btn'); await sp.waitForSelector('#pay-stmt-net', { timeout: 15000 }); await wait(1500);
+  const sc = () => sp.evaluate(() => { const ps = document.getElementById('page-scroll'), app = document.getElementById('app'); return { wrapped: !!(ps && ps.contains(document.getElementById('pay-stmt'))), top: ps ? ps.scrollTop : null, max: ps ? ps.scrollHeight - ps.clientHeight : null, appMax: app.scrollHeight - app.clientHeight, win: window.scrollY }; });
+  const q0 = await sc();
+  ok(q0.wrapped, 'statement is inside the #page-scroll scrolling area');
+  ok(q0.max > 50, 'statement is taller than the phone screen, so it needs scrolling (' + q0.max + ' px)');
+  await sp.mouse.move(200, 400); await sp.mouse.wheel(0, 600); await wait(700);
+  const s1 = await sc();
+  ok(s1.top > 0, 'mouse wheel scrolls the statement down (scrollTop ' + s1.top + ')');
+  await sp.evaluate(() => { const ps = document.getElementById('page-scroll'); if (ps) ps.scrollTop = 0; }); await wait(300);
+  const cdp = await sp.context().newCDPSession(sp);
+  for (let k = 0; k < 8; k++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 560 }] });
+    for (let y = 530; y >= 120; y -= 30) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y }] }); await wait(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await wait(450);
+  }
+  const s2 = await sc();
+  ok(s2.max > 50 && s2.top > 0 && s2.top >= s2.max - 2, 'touch swipes scroll the statement to the bottom (' + s2.top + ' of ' + s2.max + ')');
+  const vis = sel => sp.evaluate(s => { const e = document.querySelector(s); if (!e) return false; const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 1; }, sel);
+  ok(await vis('#pay-stmt-net'), 'after scrolling, Net pay is on screen');
+  ok(await sp.evaluate(() => { const c = [...document.querySelectorAll('#pay-stmt .ps-card')].filter(x => /PS-04/.test(x.textContent))[0]; if (!c) return false; const r = c.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight + 1; }), 'after scrolling, the last ticket (PS-04, not priced yet) is on screen');
+  // printing / save as PDF: the scrolling wrapper must not clip the statement in print
+  await sp.pdf({ path: (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', preferCSSPageSize: true, printBackground: true });
+  const pdfTxt = require('child_process').execFileSync('pdftotext', ['-layout', (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', '-']).toString();
+  ok(/PS-01/.test(pdfTxt) && /PS-02/.test(pdfTxt) && /PS-03/.test(pdfTxt) && /PS-04/.test(pdfTxt) && /Net pay/.test(pdfTxt) && /Gross pay/.test(pdfTxt), 'printed PDF still has every ticket, Gross pay and Net pay');
+  await sp.evaluate(() => { const ps = document.getElementById('page-scroll'); if (ps) ps.scrollTop = 0; });
+  await sp.click('#pay-stmt a[href="#/driver-pay/' + bid + '?month=' + ym + '"]'); await wait(2500);
+  ok(await sp.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick') && document.querySelectorAll('#page-scroll').length === 1), 'Back to pay returns to the Pay page with one scrolling area');
+  ok(serrs.length === 0, 'no page errors on the statement ' + serrs.join('; '));
+  await sp.context().close();
+
   ok(errs.length === 0, 'no page errors ' + errs.join('; '));
   await b.close();
   const b2 = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });

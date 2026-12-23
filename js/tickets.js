@@ -2600,7 +2600,9 @@
         '<p class="muted print-foot">Driver pay only.</p></div>';
       var appEl = document.getElementById('app');
       C.layout('Pay statement — ' + name, '');
-      appEl.innerHTML = html;
+      // v86 fix (Chad, Dec 22): the statement replaces the whole #app, which is overflow:hidden, and drops #page-scroll (the app's only scrolling area),
+      // so on a phone nothing could scroll. Put it back inside a #page-scroll wrapper so the statement scrolls like every other page.
+      appEl.innerHTML = '<div class="page-scroll stmt-scroll" id="page-scroll">' + html + '</div>';
       try { document.title = 'Pay statement - ' + name + ' - ' + rg.label; } catch (e) { }
     }
 

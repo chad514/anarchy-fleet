@@ -1139,3 +1139,6 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .ded-edit summary{cursor:pointer;font-weight:600}
 .ded-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.3rem .6rem}
 #ded-add{border-top:1px solid var(--line,#e5e7eb);padding-top:.6rem;margin-top:.4rem}
+
+/* v86 fix: printable pay statement scrolls inside #page-scroll on screen (bottom tab bar hidden on this view, so no extra bottom padding) */
+#page-scroll.stmt-scroll{padding-bottom:env(safe-area-inset-bottom)}
