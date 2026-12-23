@@ -1936,6 +1936,32 @@
       if (sepI.length) bits.push('Nordic invoice' + (sepI.length === 1 ? ' ' : 's ') + invoiceRange(sepI) + ' (' + money(sumN(sepI, 'total_due_submitted') || 0) + ' total due)');
       return { n: sepT.length, note: sepTitle() + ': ' + bits.join('; ') + '. This is not in any figure in this report.' };
     }
+    // SAMPLE FSC toggle (branch only): the app's computed FSC from each CLIENT's dated FSC rate (the client card version in effect on the
+    // ticket date; lane-level FSC is not used), on line-haul + wait at the ticket's own billed rates. Same tickets and Report view as the report.
+    function clientFscForReport(month) {
+      if (!admin()) return null;
+      var f = readFilter(C.parseHash().q);
+      var list = (f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main).filter(function (t) {
+        return !t.deleted && t.status === 'approved' && (month === 'all' || workMonth(t) === month);
+      });
+      var by = {}, total = 0, n = 0, noRate = {};
+      list.forEach(function (t) {
+        var a = amounts(t), base = r2((a.vol || 0) + (a.hr || 0) + (a.wait || 0));
+        var card = customerRow(t.customer, t.ticket_date), fsc = 0, pct = null;
+        if (card && card.fsc_type && card.fsc_type !== 'none' && card.fsc_value != null) {
+          if (card.fsc_type === 'percent') { pct = +card.fsc_value; fsc = r2(base * pct / 100); }
+          else if (card.fsc_type === 'hour') fsc = r2((+t.hours || 0) * card.fsc_value);
+          else if (card.fsc_type === 'm3') fsc = r2((+t.volume_m3 || 0) * card.fsc_value);
+        } else noRate[t.customer || '(no customer)'] = 1;
+        var name = (window.FleetNordic && FleetNordic.nordicCustomer ? FleetNordic.nordicCustomer(t.customer) : t.customer) || '(no customer)';
+        var c = by[name] || (by[name] = { customer: name, tickets: 0, base: 0, fsc: 0, pctSet: {} });
+        c.tickets++; c.base = r2(c.base + base); c.fsc = r2(c.fsc + fsc); if (pct != null) c.pctSet[r2(pct)] = 1;
+        total = r2(total + fsc); n++;
+      });
+      var rows = Object.keys(by).map(function (k) { var c = by[k]; return { customer: c.customer, tickets: c.tickets, base: c.base, fsc: c.fsc, pcts: Object.keys(c.pctSet).map(Number).sort(function (a, b) { return a - b; }).map(function (p) { return p + '%'; }).join(', ') || '—' }; })
+        .sort(function (a, b) { return b.fsc - a.fsc; });
+      return { amount: total, tickets: n, byCustomer: rows, noRate: Object.keys(noRate).sort() };
+    }
     function nordicCtx() {
       var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
       return {
@@ -1944,6 +1970,7 @@
         reportTickets: f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main, // the Billing report follows the Report view
         separate: f.rv ? { n: 0, note: 'Report view: ' + rvLabel(f.rv) + (f.rv === 'all' ? ' – the company and every lease operator together (analytics only; the Nordic invoice is the company only).' : ' – only the loads on units this lease operator owns (' + opUnits(f.rv).map(function (u) { return u.unit_number; }).join(', ') + ').') } : separateForReport(f.month),
         customerOf: sheetCustomer,
+        fscCalc: clientFscForReport, // SAMPLE FSC toggle (admin only)
         monthOf: workMonth, // imported tickets belong to the month of the Nordic invoice they were billed on
         ratesFor: ratesFor,
         fscFor: liveRates, // when the locked ticket has no FSC %, use the client's current card or lane

@@ -557,10 +557,13 @@
       '.fn{margin:2px 0} .pending{color:' + c.red + ';font-weight:700} .mark{color:' + c.red + '}' +
       '.n-short{display:none}' +
       '@media (max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)!important}.grid,.split{grid-template-columns:1fr!important}.page{padding:8px}.bar-row{grid-template-columns:90px 1fr 74px}table{font-size:9px}.card{overflow-x:auto}.cols{gap:3px;padding:0}.col-stack{width:100%;max-width:30px}.col-lab{font-size:9px}.col-n{font-size:9px}.n-full{display:none}.n-short{display:inline}}' +
+      '.fsc-only{display:none}body.fsc-on .fsc-only{display:grid}body.fsc-on .card.fsc-only{display:block}.fsc-btn{white-space:nowrap;margin-top:6px;border:1px solid #ac322e;background:#fff;color:#ac322e;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer}body.fsc-on .fsc-btn{background:#ac322e;color:#fff}.brand{text-align:right}' +
       '@media print{body{background:#fff}.page{padding:0} .kpi,.card{break-inside:avoid} .grid,.split,.kpis{break-inside:auto}}' +
       '</style></head><body><div class="page"><header class="top">' + logo +
       '<div><h1>' + esc(model.title || 'Billing report') + '</h1><div class="sub">' + esc(model.subtitle || '') + '</div></div>' +
-      '<div class="brand">ANARCHY LOGISTICS LTD.<div class="sub" style="font-weight:400">Confidential — owner / lender</div></div></header>' +
+      '<div class="brand">ANARCHY LOGISTICS LTD.<div class="sub" style="font-weight:400">Confidential — owner / lender</div>' +
+        (model.fsc ? '<button type="button" class="fsc-btn" id="fsc-toggle" aria-pressed="false" onclick="var on=document.body.classList.toggle(\'fsc-on\');this.setAttribute(\'aria-pressed\',on?\'true\':\'false\');this.textContent=on?\'FSC: on\':\'FSC: off\'">FSC: off</button>' : '') +
+        '</div></header>' +
       '<section class="kpis">' +
         kpi('Gross billed (lines + wait)', money(k.gross), 'FSC excluded on submission', k.grossFoot) +
         kpi('Brokerage withheld', money(k.brokerage), (k.brokeragePct ? r2(k.brokeragePct * 100) + '%' : '16%')) +
@@ -568,6 +571,15 @@
         kpi('Invoice total due', money(k.totalDue), 'As submitted, no FSC') +
         kpi('Net paid', k.netPaid == null ? '<span class="pending">Pending</span>' : money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) +
       '</section>' +
+      (model.fsc ? '<section class="kpis fsc-only" id="fsc-cards">' +
+        kpi('FSC (computed)', money(model.fsc.amount), 'Each client\'s dated FSC rate × (line-haul + wait), ' + (model.fsc.tickets || 0) + ' ticket' + (model.fsc.tickets === 1 ? '' : 's')) +
+        kpi('Gross billed incl. FSC', money(model.fsc.grossIncl), 'As submitted ' + money(k.gross) + ' + FSC ' + money(model.fsc.amount)) +
+        kpi('Invoice total incl. FSC', money(model.fsc.dueIncl), 'After ' + r2(model.fsc.pct * 100) + '% brokerage on FSC, + GST 5%' + (k.totalDue != null ? ' · as submitted ' + money(k.totalDue) : ' · as submitted not on file')) +
+        '</section>' +
+        ((model.fsc.byCustomer || []).length ? '<div class="card fsc-only" id="fsc-by-customer" style="margin-bottom:12px"><h2>FSC by client (computed)</h2><table><thead><tr><th>Client</th><th>FSC %</th><th class="num">Tickets</th><th class="num">Line-haul + wait</th><th class="num">FSC</th></tr></thead><tbody>' +
+          model.fsc.byCustomer.map(function (c) { return '<tr><td>' + esc(c.customer) + '</td><td>' + esc(c.pcts) + '</td><td class="num">' + c.tickets + '</td><td class="num">' + money(c.base) + '</td><td class="num">' + money(c.fsc) + '</td></tr>'; }).join('') +
+          '</tbody></table><p class="k-sub">Computed from each client\'s dated FSC rate on the rate card for the ticket date. Not what Nordic submitted or approved.</p></div>' : '')
+        : '') +
       '<div class="kpis" style="grid-template-columns:repeat(' + (4 + (model.extraKpis || []).length) + ',1fr)">' +
         kpi('Tickets', nfmt(k.tickets), 'Approved only') +
         kpi('Volume', nfmt(k.m3, 1) + ' m<sup>3</sup>') +
@@ -1083,11 +1095,27 @@
     };
   }
 
+
+  /* SAMPLE (branch fsc-button-sample, not live): admin-only FSC toggle on the billing report. ctx.fscCalc(month) returns the app's
+     computed FSC for that month ('all' = every month) from each client's dated FSC rate. */
+  function attachFsc(model, ctx, month) {
+    if (!ctx || typeof ctx.fscCalc !== 'function') return model;
+    var f = ctx.fscCalc(month) || { amount: 0 };
+    var k = model.kpis || {}, pct = k.brokeragePct || 0.16;
+    f.grossIncl = k.gross == null ? null : r2(k.gross + (f.amount || 0));
+    f.pct = pct;
+    f.brokerageIncl = f.grossIncl == null ? null : r2(f.grossIncl * pct);
+    f.dueIncl = k.totalDue != null ? r2(k.totalDue + (f.amount || 0) * (1 - pct) * 1.05) : (k.gross == null ? null : r2((f.grossIncl - f.brokerageIncl) * 1.05 + (+k.chain || 0) * 1.05));
+    f.gstIncl = f.dueIncl == null ? null : r2(f.dueIncl - (f.grossIncl - f.brokerageIncl) - (+k.chain || 0));
+    model.fsc = f;
+    return model;
+  }
+
   function runReportExport(ctx) {
     ctx = ctx || {};
     if (ctx.month === 'all') { // v88: All months = totals over every month, not October
       return logoDataUri().then(function (logo) {
-        var all = allMonthsModel(ctx, logo);
+        var all = attachFsc(allMonthsModel(ctx, logo), ctx, 'all');
         if (ctx.separate && ctx.separate.note) all.footnotes = (all.footnotes || []).concat([ctx.separate.note]);
         openHtml(reportHtml(all), 'report-all-months.html', ctx.download);
         if (ctx.toast) ctx.toast('Opened the all months billing report. Print it to save a PDF.');
@@ -1108,7 +1136,7 @@
     });
     var sum = summarizeSheets(input);
     return logoDataUri().then(function (logo) {
-      var model = reportModel({ month: month, summary: sum, logo: logo, history: ctx.history });
+      var model = attachFsc(reportModel({ month: month, summary: sum, logo: logo, history: ctx.history }), ctx, month);
       if (ctx.separate && ctx.separate.note) model.footnotes = (model.footnotes || []).concat([ctx.separate.note]);
       var html = reportHtml(model);
       openHtml(html, 'report-' + month + '.html', ctx.download);
