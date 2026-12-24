@@ -1147,9 +1147,8 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 
 /* v90 fix (Chad, Dec 23: pay statement print wasted a page on the totals). Print only: the summary (Gross pay, GST, Subtotal,
    deductions, Net pay, footer) stays together, and tighter margins, padding and rows let a typical half-month fit on fewer Letter pages. */
-.pay-stmt .ps-summary-block{break-inside:avoid;page-break-inside:avoid}
 @media print{
-  @page paystmt{size:letter landscape;margin:7mm}
+  @page paystmt{size:letter portrait;margin:8mm}
   .pay-stmt .print-head{padding-bottom:.25rem;margin-bottom:.35rem}
   .pay-stmt .ps-co img{max-height:44px}
   .pay-stmt .ps-meta{padding:.25rem .5rem;margin:.3rem 0 .35rem;gap:.15rem .8rem}
@@ -1163,4 +1162,32 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .pay-stmt .ps-total-box b{font-size:1.15rem}
   .pay-stmt .print-foot{margin-top:.2rem}
   .pay-stmt .ps-sub{margin:.4rem 0 .15rem}
+}
+
+/* v91 fix (Chad, Dec 23: 'Still is messed up. If it can fit on one page do it.'). Android Chrome prints the statement portrait and ignores
+   @page landscape, and v90's break-inside: avoid pushed the whole totals block onto its own page. Print is compact portrait (7.5pt rows); the
+   totals are a small two-column block (Gross/GST/Subtotal/deductions on the left, Net pay on the right) right after the table, free to break.
+   Statements up to about 50 tickets fit one Letter portrait page; longer ones continue on a second page with the totals after the last rows. */
+@media print{
+  .pay-stmt .ps-co h1{font-size:12pt}
+  .pay-stmt .ps-co div{font-size:7.5pt}
+  .pay-stmt .ps-co img{max-height:38px}
+  .pay-stmt .ps-doctitle{font-size:10pt}
+  .pay-stmt .ps-meta{font-size:8pt;grid-template-columns:repeat(4,auto);justify-content:space-between}
+  .pay-stmt .ps-meta span{font-size:6.5pt}
+  .pay-stmt .ps-tbl{font-size:7.5pt}
+  .pay-stmt .ps-tbl th,.pay-stmt .ps-tbl td{padding:.04rem .25rem;line-height:1.15}
+  .pay-stmt .ps-summary-block{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:.15rem .8rem;margin-top:.25rem;break-inside:auto;page-break-inside:auto}
+  .pay-stmt .ps-summary-block .ps-sum{margin:0;grid-column:1;grid-row:1 / span 2}
+  .pay-stmt .ps-summary-block .ps-total-box{grid-column:2;min-width:3in;gap:1rem;align-self:start}
+  .pay-stmt .ps-summary-block .print-foot{grid-column:2}
+  .pay-stmt .ps-summary-block .ps-sub,.pay-stmt .ps-summary-block .ps-note,.pay-stmt .ps-summary-block .table-wrap,.pay-stmt .ps-summary-block .ps-cards{grid-column:1 / -1}
+  .pay-stmt .ps-sum-tbl{width:100%;min-width:0;font-size:7.5pt}
+  .pay-stmt .ps-sum-tbl th,.pay-stmt .ps-sum-tbl td{padding:.06rem .35rem}
+  .pay-stmt .ps-sum-tbl th{font-size:7.5pt}
+  .pay-stmt .ps-gstno{font-size:7pt}
+  .pay-stmt .ps-total-box{padding:.15rem .5rem;margin:.15rem 0 .1rem;font-size:9.5pt;border-width:1.5px}
+  .pay-stmt .ps-total-box b{font-size:11pt}
+  .pay-stmt .print-foot{flex:1 1 100%;margin:.05rem 0 0;font-size:7pt}
+  .pay-stmt .ps-note{font-size:7.5pt}
 }
