@@ -2690,13 +2690,20 @@
         return true;
       });
     }
+    // v94 fix (Chad, Dec 23: 'There is no drop down options. Put a couple in like fuel, repairs, miscellaneous'). Type was a text box
+    // with a datalist holding only 'Fuel card', and Android showed no choices. It is now a real select with these three.
+    var DED_TYPES = ['Fuel card', 'Repairs', 'Miscellaneous'];
+    function dedTypeChoices(cur) {
+      var l = DED_TYPES.slice();
+      if (cur && l.indexOf(cur) < 0) l.push(cur); // an older deduction with another type keeps it unless the admin picks another
+      return l.map(function (x) { return [x, x]; });
+    }
     function dedText(r) { return (r.type || 'Fuel card') + (r.note ? ' – ' + r.note : ''); }
     function dedFields(r, period) {
       return '<div class="ded-fields">' + C.field('Amount ($)', 'amount', r && r.amount != null ? (+r.amount).toFixed(2) : '', { type: 'number', step: '0.01', required: true, extra: 'min="0.01" inputmode="decimal"' }) +
-        C.field('Type', 'type', r ? (r.type || 'Fuel card') : 'Fuel card', { extra: 'list="ded-types"' }) +
+        C.select('Type', 'type', dedTypeChoices(r ? (r.type || 'Fuel card') : 'Fuel card'), r ? (r.type || 'Fuel card') : 'Fuel card') +
         C.field('Note', 'note', r ? (r.note || '') : '', { placeholder: 'optional' }) +
-        C.select('Pay period', 'pay_period_start', periodChoices(period), period) + '</div>' +
-        '<datalist id="ded-types"><option value="Fuel card"></option></datalist>';
+        C.select('Pay period', 'pay_period_start', periodChoices(period), period) + '</div>';
     }
     function deductionsCard(uid, ym) {
       var list = deductionsOf(uid), cur = periodStartOf(C.today());

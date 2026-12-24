@@ -85,9 +85,12 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   const today = ymd(now), curPer = ym + '-' + (now.getDate() <= 15 ? '01' : '16');
   ok(defPer === curPer, 'add form defaults to the current pay period (' + defPer + ', today ' + today + ')');
   ok(await a.evaluate(() => document.querySelector('#ded-add [name=type]').value) === 'Fuel card', 'deduction type defaults to Fuel card');
+  // v94: Type is a real dropdown with Fuel card, Repairs, Miscellaneous
+  const typeInfo = await a.evaluate(() => { const t = document.querySelector('#ded-add [name=type]'); return { tag: t && t.tagName, opts: t && t.tagName === 'SELECT' ? [...t.options].map(o => o.value) : [], datalist: !!document.querySelector('#ded-types') }; });
+  ok(typeInfo.tag === 'SELECT' && typeInfo.opts.join('|') === 'Fuel card|Repairs|Miscellaneous' && !typeInfo.datalist, 'add form Type is a dropdown with Fuel card, Repairs, Miscellaneous (' + typeInfo.tag + ': ' + typeInfo.opts.join(', ') + ')');
   const addDed = async (amount, note, period, type) => {
     await payPage();
-    await a.fill('#ded-add [name=amount]', amount); await a.fill('#ded-add [name=type]', type || 'Fuel card'); await a.fill('#ded-add [name=note]', note);
+    await a.fill('#ded-add [name=amount]', amount); await a.selectOption('#ded-add select[name=type]', type || 'Fuel card'); await a.fill('#ded-add [name=note]', note);
     await a.selectOption('#ded-add select[name=pay_period_start]', period);
     await a.click('#ded-add-btn'); await wait(3500);
   };
@@ -148,6 +151,35 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   f1 = await stmt(ym, '1-15');
   ok(!/TEST fuel card B/i.test(f1.sum) && f1.net === '$467.78', 'deleted deduction is off the statement (net ' + f1.net + ')');
 
+  // v94: add a Repairs deduction and a Miscellaneous deduction; type shows on the row and on the statement's Less: line
+  await addDed('40', 'TEST brake job', P1, 'Repairs');
+  await addDed('15', '', P1, 'Miscellaneous');
+  rows = (await deds()).filter(r => !r.deleted);
+  const rR = rows.find(r => r.note === 'TEST brake job'), rM = rows.find(r => r.type === 'Miscellaneous');
+  ok(rR && rR.type === 'Repairs' && rM && rM.amount === 15, 'Repairs and Miscellaneous deductions are saved with their type (' + rows.map(r => r.type).join(', ') + ')');
+  await payPage();
+  const listTxt = await a.evaluate(() => [...document.querySelectorAll('#ded-list .ded-item .ded-top b:first-child')].map(b => b.textContent).join(' | '));
+  ok(/Repairs – TEST brake job/.test(listTxt) && /Miscellaneous/.test(listTxt), 'deduction rows show their type (' + listTxt + ')');
+  f1 = await stmt(ym, '1-15');
+  ok(/Less: Repairs – TEST brake job/.test(f1.sum) && /Less: Miscellaneous/.test(f1.sum) && f1.net === '$412.78', 'statement Less: lines show the type; 467.78 − 40.00 − 15.00 = net $412.78 (' + f1.net + ')');
+  // edit: change the type
+  await payPage();
+  const edR = '#ded-list .ded-item[data-ded="' + rR.id + '"]';
+  const edOpts = await a.evaluate(sel => { const t = document.querySelector(sel + ' [name=type]'); return t ? t.tagName + ':' + [...t.options].map(o => o.value).join('|') + ':' + t.value : 'none'; }, edR);
+  ok(edOpts === 'SELECT:Fuel card|Repairs|Miscellaneous:Repairs', 'Edit form Type is the same dropdown, showing the saved type (' + edOpts + ')');
+  await a.click(edR + ' summary'); await a.selectOption(edR + ' select[name=type]', 'Miscellaneous');
+  await a.click(edR + ' button:not([data-act])'); await wait(3500);
+  rows = (await deds()).filter(r => !r.deleted);
+  ok(rows.find(r => r.id === rR.id).type === 'Miscellaneous', 'Edit can change a deduction type (Repairs -> Miscellaneous)');
+  await payPage();
+  ok(/Miscellaneous – TEST brake job/.test(await a.evaluate(() => [...document.querySelectorAll('#ded-list .ded-item .ded-top b:first-child')].map(b => b.textContent).join(' | '))), 'changed type shows on the deduction row');
+  f1 = await stmt(ym, '1-15');
+  ok(/Less: Miscellaneous – TEST brake job/.test(f1.sum) && !/Repairs/.test(f1.sum), 'changed type shows on the statement Less: line');
+  // tidy up the two type-test deductions so the delete checks below see the same list as before
+  for (const id of [rR.id, rM.id]) { await payPage(); a.once('dialog', d => d.accept()); await a.click('#ded-list .ded-item[data-ded="' + id + '"] [data-act=ded-delete]'); await wait(3500); }
+  ok((await deds()).filter(r => !r.deleted).length === 1, 'type-test deductions removed again');
+
+
   // drivers get no access to the deductions table (RLS)
   const rls = await q("select has_table_privilege('anon', 'public.driver_pay_deductions', 'select') as anon_sel");
   await db.query('begin'); await db.query('set local role authenticated'); await db.query("select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)", [bid, JSON.stringify({ sub: bid, role: 'authenticated' })]);
@@ -201,7 +233,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   await d.fill('form[data-form=login] [name=email]', 'psdriver@anarchy.test'); await d.fill('form[data-form=login] [name=password]', 'Driver123!'); await d.click('form[data-form=login] button'); await wait(9000);
   await d.goto(APP + '#/my-pay'); await wait(3000);
   ok(!(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick'))), 'driver My pay has no Pay statement button');
-  ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions'))), 'driver My pay has no Deductions card');
+  ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions') || document.querySelector('[name=type]'))), 'driver My pay has no Deductions card or Type dropdown');
   await d.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + ym + '&part=month'); await wait(3000);
   ok(!(await d.evaluate(() => !!document.querySelector('#pay-stmt'))) && /Admins only/.test(await d.evaluate(() => document.body.innerText)), 'driver opening a statement URL is refused');
   await b2.close(); await db.end();
