@@ -225,6 +225,31 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   ok(serrs.length === 0, 'no page errors on the statement ' + serrs.join('; '));
   await sp.context().close();
 
+  // SAMPLE driver-row-pay: tapping a driver row on the admin Driver pay list opens that driver's pay page; Back returns to the list
+  await a.goto(APP + '#/'); await wait(800);
+  await a.goto(APP + '#/driver-pay'); await a.waitForSelector('#lt-pay-admin-list', { timeout: 15000 }); await wait(1500);
+  const drow = a.locator('#lt-pay-admin-list tr.pay-driver-row', { hasText: 'Dana Driver' });
+  ok(await drow.count() === 1, 'Driver pay list has a tappable row for Dana Driver');
+  ok(await drow.locator('a.pay-driver-link[data-drill]').count() === 1 && /Dana Driver/.test(await drow.locator('a.pay-driver-link').getAttribute('aria-label') || ''), 'the driver name is a link to the pay page (keyboard / screen reader)');
+  ok(await drow.locator('.pay-driver-chev').count() === 1, 'the row shows a chevron');
+  ok(await drow.evaluate(tr => getComputedStyle(tr).cursor) === 'pointer', 'the row shows a pointer cursor');
+  await drow.locator('td').nth(1).tap(); await wait(2000);
+  let hh = await a.evaluate(() => location.hash);
+  ok(hh === '#/driver-pay/' + bid && /Dana Driver/.test(await a.evaluate(() => (document.querySelector('h1') || {}).textContent || '')), 'tapping the row (Role cell) opens Dana Driver\'s pay page (' + hh + ')');
+  ok(await a.evaluate(() => { const s = document.querySelector('form[data-form=lt-pay-month] select'); return s ? s.value : ''; }) === ym, 'the pay page opens on its usual default month');
+  await a.click('#app-back'); await wait(2000);
+  hh = await a.evaluate(() => location.hash);
+  ok(hh === '#/driver-pay' && await a.evaluate(() => !!document.querySelector('#lt-pay-admin-list')), 'Back returns to the Driver pay list (' + hh + ')');
+  await drow.locator('a', { hasText: 'Edit' }).tap(); await wait(2000);
+  hh = await a.evaluate(() => location.hash);
+  ok(hh === '#/user/' + bid, 'the row\'s Edit button still opens the user edit page (' + hh + ')');
+  await a.goto(APP + '#/driver-pay'); await a.waitForSelector('#lt-pay-admin-list', { timeout: 15000 }); await wait(1200);
+  await drow.locator('a.btn', { hasText: 'Statement' }).tap(); await wait(2000);
+  hh = await a.evaluate(() => location.hash);
+  ok(hh === '#/driver-pay/' + bid, 'the row\'s Statement button still opens the pay page (' + hh + ')');
+  await a.click('#app-back'); await wait(2000);
+  ok(await a.evaluate(() => location.hash) === '#/driver-pay', 'Back from the Statement button returns to the list');
+
   ok(errs.length === 0, 'no page errors ' + errs.join('; '));
   await b.close();
   const b2 = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
@@ -236,6 +261,8 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions') || document.querySelector('[name=type]'))), 'driver My pay has no Deductions card or Type dropdown');
   await d.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + ym + '&part=month'); await wait(3000);
   ok(!(await d.evaluate(() => !!document.querySelector('#pay-stmt'))) && /Admins only/.test(await d.evaluate(() => document.body.innerText)), 'driver opening a statement URL is refused');
+  await d.goto(APP + '#/driver-pay'); await wait(2500);
+  ok(!(await d.evaluate(() => !!document.querySelector('#lt-pay-admin-list'))), 'driver opening the Driver pay list is refused (sent to My pay)');
   await b2.close(); await db.end();
   console.log(fail ? 'FAILED ' + fail + ' of ' + (pass + fail) : 'ALL ' + pass + ' PAY-STATEMENT CHECKS PASSED');
   process.exit(fail ? 1 : 0);

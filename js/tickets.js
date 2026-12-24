@@ -2815,6 +2815,19 @@
         (C.isAdmin && C.isAdmin() ? deductionsCard(uid, ym) : '') + // SAMPLE v85: admin-only deductions (fuel card)
         (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
     }
+    // SAMPLE: tap anywhere on a driver row (not on its Statement / Edit buttons) opens that driver's pay page.
+    var payRowDown = null;
+    document.addEventListener('pointerdown', function (e) { payRowDown = { x: e.clientX, y: e.clientY }; }, true);
+    document.addEventListener('click', function (e) {
+      var tr = e.target.closest && e.target.closest('#lt-pay-admin-list tr.pay-driver-row');
+      if (!tr || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.target.closest('a,button,input,select,textarea,label')) return; // the name link and the Statement / Edit buttons act on their own
+      if (payRowDown && (Math.abs(e.clientX - payRowDown.x) > 10 || Math.abs(e.clientY - payRowDown.y) > 10)) return; // a scroll / swipe, not a tap
+      var sel = window.getSelection && window.getSelection();
+      if (sel && String(sel).length && tr.contains(sel.anchorNode)) return; // selecting text
+      var a = tr.querySelector('a.pay-driver-link');
+      if (a) a.click();
+    });
     function pagePayList() {
       if (!(C.isAdmin && C.isAdmin())) return C.denied();
       var ym = month0();
@@ -2822,7 +2835,10 @@
       var rows = users.map(function (u) {
         var s = monthPay(u.id, ym), hourly = s.type === 'hourly';
         var pct = payLabel(u.id);
-        return '<tr><td>' + esc(u.name || u.email || '') + '</td><td>' + esc(u.role) + '</td><td>' + esc(payTypeName(u.id)) + '</td><td>' + pct + '</td><td>' + (ratesOnFor(u.id) ? 'On' : '<b>Off</b>') + '</td><td>' + s.n + '</td><td>' + (!hourly && s.line ? money(s.line) : '—') + '</td><td>' + (hourly ? (s.wage == null ? '—' : money(s.pay)) : ((s.line && s.percent != null) ? money(s.pay) : '—')) + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
+        // SAMPLE (not live, needs Chad's approval): the whole driver row opens that driver's pay page (#/driver-pay/<id>, default month).
+        // data-drill: the pay page counts as one level deeper, so Back returns to this list.
+        var href = '#/driver-pay/' + u.id, nm = u.name || u.email || '';
+        return '<tr class="pay-driver-row" data-href="' + href + '"><td><a class="pay-driver-link" href="' + href + '" data-drill="1" aria-label="' + esc(nm) + ' — open pay page">' + esc(nm) + ' <span class="pay-driver-chev" aria-hidden="true">›</span></a></td><td>' + esc(u.role) + '</td><td>' + esc(payTypeName(u.id)) + '</td><td>' + pct + '</td><td>' + (ratesOnFor(u.id) ? 'On' : '<b>Off</b>') + '</td><td>' + s.n + '</td><td>' + (!hourly && s.line ? money(s.line) : '—') + '</td><td>' + (hourly ? (s.wage == null ? '—' : money(s.pay)) : ((s.line && s.percent != null) ? money(s.pay) : '—')) + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '" data-drill="1">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
       }).join('');
       C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of cube + hourly + wait + chain-ups on their tickets for ' + esc(monthLabel(ym)) + ', or hours × wage for hourly employees. Pay type, hourly wage and whether an employee can see rates are set under Users → Edit. % contract drivers can also set their own %.</p>' +
         '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay type</th><th>Pay rate</th><th>Rates</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +

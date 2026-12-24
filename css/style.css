@@ -1205,3 +1205,10 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .pay-stmt .ps-sum-tbl th,.pay-stmt .ps-sum-tbl td{padding:.03rem .35rem;line-height:1.2}
   .pay-stmt .ps-total-box{padding:.1rem .5rem;margin:.12rem 0 .05rem}
 }
+
+/* SAMPLE (not live, needs Chad's approval): Driver pay list rows open the driver's pay page when tapped */
+#lt-pay-admin-list tr.pay-driver-row{cursor:pointer}
+#lt-pay-admin-list tr.pay-driver-row:hover td,#lt-pay-admin-list tr.pay-driver-row:active td{background:color-mix(in srgb,var(--primary) 7%,transparent)}
+#lt-pay-admin-list .pay-driver-link{color:inherit;text-decoration:none;font-weight:600}
+#lt-pay-admin-list .pay-driver-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:3px}
+#lt-pay-admin-list .pay-driver-chev{color:var(--muted,#8a94a3);font-size:1.25em;line-height:1;margin-left:.1rem;opacity:.8;white-space:nowrap;font-weight:400}
