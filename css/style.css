@@ -1144,3 +1144,23 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 #page-scroll.stmt-scroll{padding-bottom:env(safe-area-inset-bottom)}
 /* v87 fix: printable inspection scrolls inside #page-scroll on screen (no bottom tab bar on this view, so no extra bottom padding) */
 #page-scroll.print-scroll{padding-bottom:env(safe-area-inset-bottom)}
+
+/* v90 fix (Chad, Dec 23: pay statement print wasted a page on the totals). Print only: the summary (Gross pay, GST, Subtotal,
+   deductions, Net pay, footer) stays together, and tighter margins, padding and rows let a typical half-month fit on fewer Letter pages. */
+.pay-stmt .ps-summary-block{break-inside:avoid;page-break-inside:avoid}
+@media print{
+  @page paystmt{size:letter landscape;margin:7mm}
+  .pay-stmt .print-head{padding-bottom:.25rem;margin-bottom:.35rem}
+  .pay-stmt .ps-co img{max-height:44px}
+  .pay-stmt .ps-meta{padding:.25rem .5rem;margin:.3rem 0 .35rem;gap:.15rem .8rem}
+  .pay-stmt .ps-wide{margin:0}
+  .pay-stmt .ps-tbl{margin:.2rem 0;font-size:8pt}
+  .pay-stmt .ps-tbl th,.pay-stmt .ps-tbl td{padding:.1rem .3rem;line-height:1.2}
+  .pay-stmt .ps-sum{margin:.3rem 0 .2rem}
+  .pay-stmt .ps-sum-tbl{font-size:8.5pt}
+  .pay-stmt .ps-sum-tbl th,.pay-stmt .ps-sum-tbl td{padding:.12rem .45rem}
+  .pay-stmt .ps-total-box{padding:.25rem .6rem;margin:.25rem 0 .2rem;font-size:1rem}
+  .pay-stmt .ps-total-box b{font-size:1.15rem}
+  .pay-stmt .print-foot{margin-top:.2rem}
+  .pay-stmt .ps-sub{margin:.4rem 0 .15rem}
+}

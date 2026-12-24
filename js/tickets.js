@@ -2619,12 +2619,12 @@
         cards + '<div class="table-wrap ps-wide"><table class="print-items ps-tbl" id="pay-stmt-lines">' + head + '<tbody>' +
         (paid.length ? paid.map(function (r) { return row(r.t, money(r.pay)); }).join('') : '<tr><td colspan="10" class="muted">No priced tickets in this period.</td></tr>') +
         '</tbody><tbody class="ps-foot"><tr><th colspan="5">Gross pay · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</th><th class="num">' + (n2(tot.m3) || '0') + '</th><th class="num">' + (n2(tot.hours) || '0') + '</th><th class="num">' + (n2(tot.wait) || '0') + '</th><th class="num">' + (tot.chain || '0') + '</th><th class="num" id="pay-stmt-total">' + money(tot.pay) + '</th></tr></tbody></table></div>' +
-        paySummary +
+        '<div class="ps-summary-block" id="pay-stmt-summary">' + paySummary +
         
         (unpriced.length ? '<h3 class="ps-sub">Not priced yet (' + unpriced.length + ')</h3><p class="muted ps-note">These tickets are not in the total above.</p><div class="ps-cards">' + unpriced.map(function (t) { return card(t, '<span class="muted">not priced yet</span>'); }).join('') + '</div><div class="table-wrap ps-wide"><table class="print-items ps-tbl" id="pay-stmt-unpriced">' + head.replace('<th class="num">Pay</th>', '<th class="num"></th>') + '<tbody>' +
           unpriced.map(function (t) { return row(t, '<span class="muted">not priced yet</span>'); }).join('') + '</tbody></table></div>' : '') +
         (excluded ? '<p class="muted ps-note" id="pay-stmt-excluded">' + excluded + ' ' + esc(Object.keys(exUnits).filter(Boolean).join(', ') || 'separate-unit') + ' load' + (excluded === 1 ? '' : 's') + ' not paid by Anarchy ' + (excluded === 1 ? 'is' : 'are') + ' left off this statement.</p>' : '') +
-        '<p class="muted print-foot">Driver pay only.</p></div>';
+        '<p class="muted print-foot">Driver pay only.</p></div></div>';
       var appEl = document.getElementById('app');
       C.layout('Pay statement — ' + name, '');
       // v86 fix (Chad, Dec 22): the statement replaces the whole #app, which is overflow:hidden, and drops #page-scroll (the app's only scrolling area),
