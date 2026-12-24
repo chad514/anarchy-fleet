@@ -48,9 +48,14 @@
       if (!r || r.fsc_type === 'none' || r.fsc_value == null) return '';
       return (r.fsc_type === 'percent' ? (r2(r.fsc_value) + '% of line-haul + wait') : (money(r.fsc_value) + ' ' + (FSC_SHORT[r.fsc_type] || ''))) + (r.fsc_effective ? ' from ' + r.fsc_effective : '');
     }
+    var CARD_SRC = { customer: 1, lane: 1, default: 1 };
     function pickRates(row, src) {
       return row ? { src: src, basis: row.basis || 'both', rate_m3: row.rate_m3, rate_hour: row.rate_hour, rate_wait: row.rate_wait, chainup_charge: row.chainup_charge,
-        fsc_type: row.fsc_type || 'none', fsc_value: row.fsc_value, fsc_effective: row.fsc_effective, other_charges: normCharges(row.other_charges),
+        fsc_type: row.fsc_type || 'none', fsc_value: row.fsc_value, fsc_effective: row.fsc_effective,
+        // v96 fix (Chad, Dec 24: 'you have added 215$ to a bunch of tickets that shouldn't have'). A customer card's other charges
+        // marked manual (Auto unticked), like Kelt's 're-direct / re-route $215', are only for tickets the office adds them to.
+        // Rates taken from the card / a lane keep only the Auto charges; a ticket's own saved charges (approved, special, imported) stay as saved.
+        other_charges: normCharges(row.other_charges).filter(function (c) { return CARD_SRC[src] ? c.auto : true; }),
         confidence: row.confidence || 'known', rate_source: row.source || '', effective_date: row.effective_date || '',
         lane_id: row.lane_id || (row.lane && row.lane.id) || null, lane_from: row.lane_from, lane_to: row.lane_to, lane: row.lane || null } : null;
     }
