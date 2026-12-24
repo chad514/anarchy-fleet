@@ -895,7 +895,23 @@
       if (o && o.filled && o.filled[t.name]) { o.cleared[t.name] = 1; delete o.filled[t.name]; }
       if (lab) { lab.classList.remove('ocr-filled', 'ocr-check', 'ocr-miss'); lab.removeAttribute('data-ocr-note'); }
     }, true);
+    // v93 fix (bug 37d12965, Brandon, Dec 23: 'When taking a picture of BOL the photo does not upload and have to do it a second time').
+    // On Android the camera sends the app to the background; coming back starts a sync, and if new data arrives while the camera is
+    // still open the ticket form is redrawn with a NEW file input. The photo then lands on the old input, which is no longer on the
+    // page, so its change event never reaches the document listener and the photo is dropped. So each ticket file input also gets
+    // its own change listener, which still fires after the input has been replaced. The photo is taken once: whichever listener runs first clears the input.
+    function ltTakeFile(t) {
+      var file = t.files[0]; t.value = ''; if (!file || !DRAFT) return;
+      if (file.type && !/^image\//.test(file.type)) return C.toast('Please choose a photo.');
+      C.compressImage(file).then(function (b) { if (!DRAFT) return; var f = { blob: b, url: URL.createObjectURL(b), orig: file, id: ++ocrSeq }; DRAFT.files.push(f); C.setDirty(true); thumbs(); ocrRun(f); }).catch(function (er) { C.toast(er.message); });
+    }
+    function ltBindFile() {
+      var inp = document.querySelector('#lt-form input[data-lt-file]'); if (!inp || inp.__ltBound) return;
+      inp.__ltBound = true;
+      inp.addEventListener('change', function () { if (DRAFT) ltTakeFile(inp); });
+    }
     function thumbs() {
+      ltBindFile();
       var el = document.getElementById('lt-thumbs'); if (!el || !DRAFT) return;
       el.innerHTML = DRAFT.files.map(function (f, n) { return '<span class="thumb-wrap"><img class="thumb" src="' + f.url + '" alt=""><button type="button" class="thumb-x" data-act="lt-file-remove" data-n="' + n + '">✕</button></span>'; }).join('');
     }
@@ -921,9 +937,7 @@
       if (t.name === 'axles' && t.closest('#lt-form')) t.removeAttribute('data-axle-suggested');
       if (t.hasAttribute('data-lt-auto')) { var f = t.closest('form'); if (f) { if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); } return; }
       if (!t.hasAttribute('data-lt-file') || !DRAFT) return;
-      var file = t.files[0]; t.value = ''; if (!file) return;
-      if (!/^image\//.test(file.type)) return C.toast('Please choose a photo.');
-      C.compressImage(file).then(function (b) { var f = { blob: b, url: URL.createObjectURL(b), orig: file, id: ++ocrSeq }; DRAFT.files.push(f); C.setDirty(true); thumbs(); ocrRun(f); }).catch(function (er) { C.toast(er.message); });
+      ltTakeFile(t);
     });
     C.acts['lt-file-remove'] = function (el) { if (DRAFT) { DRAFT.files.splice(+el.dataset.n, 1); thumbs(); ocrPaint(); } };
     C.acts['lt-ocr'] = function () { var f = DRAFT && DRAFT.files[DRAFT.files.length - 1]; if (f) ocrRun(f, true); };
