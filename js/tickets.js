@@ -814,9 +814,21 @@
       else if (o.state === 'error') h = '<b>Could not read the photo.</b> ' + esc(o.error || '') + '<div class="actions">' + again + '</div>';
       else if (o.state === 'done') {
         var names = Object.keys(o.filled || {}).map(function (k) { return OCR_LABEL[k]; });
-        h = names.length
+        var nSug = Object.keys(o.suggest || {}).filter(function (k) { return !o.suggest[k].done; }).length;
+        h = !names.length && nSug ? '<b>Nothing was filled from the photo.</b><div class="muted">The readings below were not clear enough to fill in, or the field was already filled.</div>' : names.length
           ? '<b>Filled ' + names.length + ' field' + (names.length === 1 ? '' : 's') + ' from the photo:</b> ' + esc(names.join(', ')) + '.<div class="muted">Highlighted below — check each one against the paper ticket. Nothing is saved until you press Save.' + (o.kept && o.kept.length ? ' Left alone (you already filled): ' + esc(o.kept.join(', ')) + '.' : '') + '</div>'
           : '<b>Could not pick any details out of that photo.</b><div class="muted">Printed or typed tickets read best; handwriting often will not. Lay the ticket flat in good light, fill the frame, and try again, or fill the form by hand.' + (o.kept && o.kept.length ? ' (Fields you already filled were left alone.)' : '') + '</div>';
+        var sug = o.suggest || {};
+        var sugKeys = Object.keys(sug).filter(function (k) { return !sug[k].done; });
+        if (sugKeys.length) {
+          h += '<div class="ocr-suggest" id="lt-ocr-suggest"><b>Not filled — please check these against the paper ticket:</b>' + sugKeys.map(function (k) {
+            var g = sug[k];
+            return '<div class="ocr-sug-row" style="display:flex;align-items:center;gap:.5rem;margin-top:.3rem;flex-wrap:wrap"><span style="flex:1 1 12rem">' + esc(OCR_LABEL[k] || k) + ': <b>' + esc(g.show) + '</b>' +
+              (g.why ? ' <span class="muted">(' + esc(g.why) + ')</span>' : '') + '</span>' +
+              '<button type="button" class="btn sm" data-act="lt-ocr-accept" data-k="' + k + '">Use</button>' +
+              '<button type="button" class="btn sm sec" data-act="lt-ocr-skip" data-k="' + k + '">Skip</button></div>';
+          }).join('') + '</div>';
+        }
         h += '<div class="actions">' + (names.length ? '<button type="button" class="btn sm sec" data-act="lt-ocr-undo">Undo autofill</button>' : '') + again + '</div>';
       }
       box.innerHTML = h; box.hidden = !h;
@@ -844,38 +856,78 @@
         });
       }).catch(function (er) { if (DRAFT !== d) return; o.state = 'error'; o.error = (er && er.message) || 'Something went wrong.'; ocrPaint(); });
     }
+    // Photo reader sample (Chad, Dec 24: 'Can you improve the picture info scraper').
+    // Only these fields are read from the photo, and only when the read is confident. Rates, FSC, other charges and every money
+    // field are never touched. Anything unsure is offered as a suggestion to accept, never saved silently. A value already in the
+    // form is never overwritten.
+    var OCR_ALLOW = { ticket_number: 1, ticket_date: 1, customer: 1, from_location: 1, to_location: 1, volume_m3: 1, hours: 1 };
+    function ocrShow(k, v) { return k === 'volume_m3' ? v + ' m³' : String(v); }
     function ocrApply(res, file, force) {
       var o = DRAFT.ocr, f = document.getElementById('lt-form'), isNew = !DRAFT.id || DRAFT.id === 'new';
       o.kept = []; if (!f) { o.state = 'done'; return; }
       var fields = res.fields || {};
-      if (fields.truck && !fields.unit_id) {
-        var tu = ocrMatchUnit(fields.truck.value, 'truck');
-        if (tu) fields.unit_id = { value: tu.id, note: 'matched to unit ' + tu.unit_number };
-      }
-      if (fields.trailer && !fields.trailer_id) {
-        var ru = ocrMatchUnit(fields.trailer.value, 'trailer');
-        if (ru) fields.trailer_id = { value: ru.id, note: 'matched to unit ' + ru.unit_number };
-      }
-      if (fields.driver && !fields.driver_id && f.elements.driver_id) {
-        var want = String(fields.driver.value || '').trim().toLowerCase(), hits = [].filter.call(f.elements.driver_id.options, function (op) { return op.value && String(op.text || '').trim().toLowerCase() === want; });
-        if (!hits.length) hits = [].filter.call(f.elements.driver_id.options, function (op) { var t = String(op.text || '').trim().toLowerCase(); return op.value && (t.indexOf(want) === 0 || want.indexOf(t) === 0) && Math.min(t.length, want.length) >= 4; });
-        if (hits.length === 1) fields.driver_id = { value: hits[0].value, note: 'matched to a driver on file' };
+      o.suggest = {};
+      // High confidence only: Tesseract's own confidence for the word(s) the value came from must be at least 75,
+      // and a volume must be a believable tanker load (10-60 m³). Anything else becomes a suggestion.
+      var ocrLines = (res.raw && res.raw.lines) || [];
+      function ocrConf(k, v) {
+        var want = String(v.value), best = null;
+        ocrLines.forEach(function (L) {
+          (L.words || []).forEach(function (w) {
+            var t = String(w.text || '');
+            var hit = (k === 'ticket_number' || k === 'volume_m3' || k === 'hours') ? (t.replace(/[^0-9.]/g, '') === want) : (t.toLowerCase().indexOf(want.toLowerCase().slice(0, 4)) >= 0);
+            if (hit && typeof w.conf === 'number' && (best == null || w.conf > best)) best = w.conf;
+          });
+        });
+        return best;
       }
       Object.keys(fields).forEach(function (k) {
-        var el = f.elements[k], v = fields[k]; if (!el || v.value == null || v.value === '') return;
-        var cur = String(el.value || ''), sugg = el.getAttribute && el.getAttribute('data-axle-suggested') === '1';
+        var v0 = fields[k]; if (!v0 || !OCR_ALLOW[k]) return;
+        if (!v0.flag) {
+          var cf = ocrConf(k, v0);
+          if (cf != null && cf < 75) { v0.flag = 'check'; v0.note = 'hard to read on this photo'; }
+          if (k === 'ticket_number' && !/^\d{5,7}$/.test(String(v0.value))) { v0.flag = 'check'; v0.note = 'does not look like a ticket number'; }
+          if (k === 'volume_m3' && !(+v0.value >= 10 && +v0.value <= 60)) { v0.flag = 'check'; v0.note = 'not a usual tanker volume'; }
+          if ((k === 'from_location' || k === 'to_location') && !/^\d{2}-\d{2}-\d{3}-\d{2}W[1-6]$/i.test(String(v0.value))) { v0.flag = 'check'; v0.note = 'not a full LSD'; }
+        }
+      });
+      Object.keys(fields).forEach(function (k) {
+        var el = f.elements[k], v = fields[k];
+        if (!OCR_ALLOW[k] || !el || v.value == null || v.value === '') return;
+        if (k === 'customer' && v.flag && /new customer/.test(v.note || '')) return; // an unknown, unsure customer name is junk more often than not: leave blank
+        var cur = String(el.value || '').trim();
         var mine = o.filled[k] && o.filled[k].file === file.id && !(o.cleared[k]);
-        var ok = !(DRAFT.touched && DRAFT.touched[k]) && (cur === '' || (k === 'chain_ups' && cur === '0') || sugg || mine || (k === 'ticket_date' && isNew && !o.filled[k]));
-        if (!ok) { if (String(v.value) !== cur) o.kept.push(OCR_LABEL[k]); return; }
+        var defaultDate = k === 'ticket_date' && isNew && !(DRAFT.touched && DRAFT.touched[k]) && !o.filled[k];
+        var blank = cur === '' || defaultDate || mine;
+        if (!blank) {
+          // already entered: keep it; if the photo says something else, offer it
+          if (String(v.value) !== cur) { o.kept.push(OCR_LABEL[k]); o.suggest[k] = { value: String(v.value), show: ocrShow(k, v.value), why: 'already entered: ' + ocrShow(k, cur) }; }
+          return;
+        }
+        if (v.flag) { // unsure read: suggest, do not fill
+          o.suggest[k] = { value: String(v.value), show: ocrShow(k, v.value), why: v.note || 'not sure of this reading' };
+          return;
+        }
         if (!(k in o.old)) o.old[k] = el.value;
-        if (el.tagName === 'SELECT' && ![].some.call(el.options, function (op) { return op.value === String(v.value); })) el.appendChild(new Option(v.value + (k === 'axles' ? ' axles' : ''), String(v.value)));
         el.value = String(v.value);
-        if (k === 'axles') el.removeAttribute('data-axle-suggested');
         el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-        o.filled[k] = { file: file.id, flag: v.flag || '', note: v.note || '' }; delete o.cleared[k];
+        o.filled[k] = { file: file.id, flag: '', note: v.note || '' }; delete o.cleared[k];
       });
       o.state = 'done'; C.setDirty(true); ocrPaint();
     }
+    C.acts['lt-ocr-accept'] = function (btn) {
+      var o = ocrState(), f = document.getElementById('lt-form'), k = btn.dataset.k; if (!o || !f || !o.suggest || !o.suggest[k]) return;
+      var el = f.elements[k]; if (!el) return;
+      if (!(k in o.old)) o.old[k] = el.value;
+      el.value = o.suggest[k].value;
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+      o.filled[k] = { file: 0, flag: '', note: '' }; delete o.cleared[k];
+      o.suggest[k].done = 1; C.setDirty(true); ocrPaint();
+    };
+    C.acts['lt-ocr-skip'] = function (btn) {
+      var o = ocrState(), k = btn.dataset.k; if (!o || !o.suggest || !o.suggest[k]) return;
+      o.suggest[k].done = 1; ocrPaint();
+    };
     function ocrUndo() {
       var o = ocrState(), f = document.getElementById('lt-form'); if (!o || !f) return;
       Object.keys(o.filled).forEach(function (k) {
@@ -883,7 +935,7 @@
         if (k in o.old) { el.value = o.old[k]; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
         var lab = el.closest('label'); if (lab) { lab.classList.remove('ocr-filled', 'ocr-check', 'ocr-miss'); lab.removeAttribute('data-ocr-note'); }
       });
-      o.filled = {}; o.old = {}; o.cleared = {}; o.state = 'done'; o.kept = []; ocrPaint(); C.toast('Autofill undone.');
+      o.filled = {}; o.old = {}; o.cleared = {}; o.suggest = {}; o.state = 'done'; o.kept = []; ocrPaint(); C.toast('Autofill undone.');
     }
     // a field the driver edits is theirs: stop highlighting it and never overwrite it
     document.addEventListener('input', function (e) {
