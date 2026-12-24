@@ -98,7 +98,13 @@ const phoneShot = async (p, name) => {
   for (const n of ['ticket_number', 'ticket_date', 'customer', 'from_location', 'to_location', 'product', 'volume_m3', 'hours', 'wait_hours', 'chain_ups', 'notes', 'unit_id', 'trailer_id']) got[n] = await val(D.p, n);
   console.log('WAYBILL FIELDS', JSON.stringify(got));
   ok(got.ticket_number === '153516', 'sample waybill fills ticket # 153516 (got ' + got.ticket_number + ')');
-  ok(String(got.volume_m3) === '28', 'sample waybill fills volume 28 m³ (got ' + got.volume_m3 + ')');
+  // v97: the sample waybill's 28 m³ is read at low confidence, so it is offered as a suggestion, not filled
+  const sugVol = await D.p.evaluate(() => { const b = document.querySelector('#lt-ocr-suggest [data-act=lt-ocr-accept][data-k=volume_m3]'); return b ? b.closest('.ocr-sug-row').textContent : ''; });
+  ok(!got.volume_m3 && /28 m³/.test(sugVol), 'sample waybill: low-confidence 28 m³ is offered as a suggestion, not filled (volume ' + (got.volume_m3 || 'blank') + ', suggestion "' + sugVol.trim().replace(/\s+/g, ' ') + '")');
+  ok(!got.notes && !got.product && !got.wait_hours, 'notes, product and wait hours are not filled from the photo');
+  await D.p.click('#lt-ocr-suggest [data-act=lt-ocr-accept][data-k=volume_m3]'); await wait(500);
+  got.volume_m3 = await val(D.p, 'volume_m3');
+  ok(String(got.volume_m3) === '28', 'pressing Use on the volume suggestion fills 28 m³ (got ' + got.volume_m3 + ')');
   ok(got.customer === 'ARC Resources Ltd' || got.customer === 'ARC' || got.customer === '', 'customer is ARC / ARC Resources Ltd, or left blank — not guessed as someone else (got ' + got.customer + ')');
   ok(!got.from_location || /W[1-6]$/i.test(got.from_location), 'from location is a real LSD or left blank, not OCR junk (got ' + got.from_location + ')');
   ok(!got.to_location || /W[1-6]$/i.test(got.to_location), 'to location is a real LSD or left blank, not OCR junk (got ' + got.to_location + ')');
