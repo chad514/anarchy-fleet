@@ -21,7 +21,8 @@
     function A() { return C.adminView(); }          // office view: sees and edits costs
     function me() { return C.user && C.user.id; }
     function mine(w) { return !!w && w.created_by === me(); }
-    function canEdit(w) { return !!w && w.status === 'open' && (A() || mine(w)); }   // drivers: only their own, only while open
+    function canCost(w) { return !!w && (A() || C.leaseOwns(w.unit_id)); }
+    function canEdit(w) { return !!w && w.status === 'open' && (A() || C.leaseOwns(w.unit_id) || mine(w)); }   // drivers: only their own, only while open
     function openedBy(w) { return C.driverName(w.created_by, w.created_by_name) || ''; }
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
     function woNo(w) { return w.wo_number != null ? 'WO-' + num4(w.wo_number) : 'Work order'; }
@@ -41,7 +42,7 @@
       parts = r2(parts); var labour = r2(hours * (nz(rate) || 0)), sub = r2(parts + labour), g = r2(sub * (gst == null ? GST : Number(gst)));
       return { parts: parts, labour: labour, hours: Math.round(hours * 100) / 100, sub: sub, gst: g, total: r2(sub + g) };
     }
-    function costOf(w) { if (!A() || !w) return null; var c = S().get('work_order_costs', w.id); return c && !c.deleted ? c : null; }
+    function costOf(w) { if (!canCost(w)) return null; var c = S().get('work_order_costs', w.id); return c && !c.deleted ? c : null; }
     function total(w) {   // incl. GST
       var c = costOf(w); if (!c || (c.parts_cost == null && c.labour_cost == null)) return null;
       var sub = r2((Number(c.parts_cost) || 0) + (Number(c.labour_cost) || 0)); return r2(sub + r2(sub * (c.gst_rate == null ? GST : Number(c.gst_rate))));
@@ -192,12 +193,12 @@
     }
 
     // ---------- list page ----------
-    function listPage() {
+    function listPage(q) {
       if (!C.user) return C.denied();
-      var list = all().sort(function (a, b) { return (b.wo_number || 0) - (a.wo_number || 0); });
+      var list = all().filter(function (w) { var u = S().get('units', w.unit_id); return !u || !C.maintUnitInScope || C.maintUnitInScope(u, q && q.mv); }).sort(function (a, b) { return (b.wo_number || 0) - (a.wo_number || 0); });
       var open = list.filter(function (w) { return w.status === 'open'; }), done = list.filter(function (w) { return w.status === 'completed'; }).slice(0, 20);
       var mineOpen = !A() && open.length ? '<p class="muted" id="wo-mine-note">You can change or complete the open work orders you started. The office can change any.</p>' : '';
-      C.layout('Work orders', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc(C.DB.settings.company_name) + '</div><h1>Work orders</h1></div></div>' +
+      C.layout('Work orders', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc((C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Work orders</h1></div></div>' + (C.maintScopeBar ? C.maintScopeBar('#/workorders', q) : '') +
         '<p class="muted">Start a work order when a unit goes in for repairs or service, pick what is being fixed, and complete it when the work is done. Completing it marks the defects repaired, the maintenance items done and adds one entry to the unit’s history.</p>' +
         '<div class="actions">' + startButton('', '') + '<a class="btn sec" href="#/repairs">Repairs needed</a></div>' +
         mineOpen + '<h2>Open <span class="muted">(' + open.length + ')</span></h2><div class="card">' + (open.length ? '<div class="rp-items">' + open.map(function (w) { return row(w, true); }).join('') + '</div>' : '<p class="muted">No open work orders.</p>') + '</div>' +
@@ -594,7 +595,7 @@
 
     function route(p, q) {
       var m;
-      if (p === '/workorders') { listPage(); return true; }
+      if (p === '/workorders') { listPage(q || {}); return true; }
       if (p === '/workorder/new') { newPage(q); return true; }
       if ((m = p.match(/^\/workorder\/([0-9a-fA-F-]{36})$/))) { viewPage(m[1]); return true; }
       return false;

@@ -32,7 +32,7 @@
       C.layout(b.company_name, '<div class="page-head"><div><div class="eyebrow">Company admin · ' + esc(me().name) + '</div><h1>' +
         (b.logo ? '<img src="' + esc(b.logo) + '" alt="logo" style="height:30px;vertical-align:middle;margin-right:.45rem;border-radius:6px;background:#fff;padding:2px">' : '') +
         esc(b.company_name) + ' <span class="muted">' + esc(units.map(function (u) { return u.unit_number; }).join(', ') || 'no units yet') + '</span></h1></div>' +
-        '<div class="actions"><a class="btn" href="#/units/new" id="lease-add-unit">+ Add unit</a><a class="btn sec" href="#/lease/loads" id="lease-loads-link">Loads &amp; revenue</a><a class="btn sec" href="#/lease/drivers" id="lease-drivers-link">Drivers (' + drivers.length + ')</a><a class="btn sec" href="#/lease/settings" id="lease-settings-link">Branding</a></div></div>' +
+        '<div class="actions"><a class="btn" href="#/units/new" id="lease-add-unit">+ Add unit</a><a class="btn sec" href="#/workorders" id="lease-wo-link">Work orders</a><a class="btn sec" href="#/rm-history" id="lease-rmh-link">Maint. history</a><a class="btn sec" href="#/lease/loads" id="lease-loads-link">Loads &amp; revenue</a><a class="btn sec" href="#/lease/drivers" id="lease-drivers-link">Drivers (' + drivers.length + ')</a><a class="btn sec" href="#/lease/settings" id="lease-settings-link">Branding</a></div></div>' +
         '<div class="stats" id="lease-tiles">' + tile('lease-tile-units', 's-units', units.length, 'Units I own', '#/units?own=1') +
         tile('lease-tile-due', due.length ? 's-inc' : 's-comp', due.length, 'Expiries / service due', '#/lease') +
         tile('lease-tile-defects', defects.length ? 's-inc' : 's-comp', defects.length, 'Open repairs', '#/repairs') +

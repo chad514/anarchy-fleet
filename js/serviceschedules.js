@@ -38,7 +38,7 @@
     }
     function isService(s) { return !!s && (s.schedule_kind === 's1' || s.schedule_kind === 's2'); }
     function applies(kind, u) { return !!u && KINDS[kind].types.indexOf(u.type) >= 0; }
-    function units() { return C.DB.units.filter(function (u) { return u.status !== 'sold' && (!C.isLeaseAdmin() || C.leaseOwns(u.id) || u.driver_id === (C.user && C.user.id)); }).sort(C.byUnitType); }
+    function units(mv) { return C.DB.units.filter(function (u) { return u.status !== 'sold' && (!C.maintUnitInScope || C.maintUnitInScope(u, mv)) && (!C.isLeaseAdmin() || C.leaseOwns(u.id) || u.driver_id === (C.user && C.user.id)); }).sort(C.byUnitType); }
     function canManage(u) { return C.isAdmin() || C.leaseOwns(u.id); }
     function rowFor(uid, kind) { return C.DB.schedules.filter(function (s) { return s.unit_id === uid && s.schedule_kind === kind; })[0] || null; }
     function missing() {
@@ -198,7 +198,7 @@
     // ---------- schedules list page ----------
     function listPage(q) {
       if (!C.user) return C.denied();
-      var us = units(), unitF = q.unit && us.some(function (u) { return u.id === q.unit; }) ? q.unit : '';
+      var us = units(q && q.mv), unitF = q.unit && us.some(function (u) { return u.id === q.unit; }) ? q.unit : '';
       var miss = missing(), rows = [];
       us.filter(function (u) { return !unitF || u.id === unitF; }).forEach(function (u) {
         KIND_ORDER.forEach(function (k) { var sc = rowFor(u.id, k); if (sc) rows.push({ u: u, k: k, sc: sc, st: status(sc, u) }); });
@@ -220,7 +220,7 @@
             (canManage(r.u) ? '<details class="ss-edit"><summary class="btn sm sec">Edit</summary>' + unitIntervalForm(r.sc, r.u) + '</details>' : '') + '</div></div>';
         }).join('') + '</div>';
       var filter = '<form class="card ss-filter" onsubmit="return false"><label>Unit<select id="ss-unit-filter" data-ss-filter><option value="">All units</option>' + us.map(function (u) { return '<option value="' + u.id + '"' + (u.id === unitF ? ' selected' : '') + '>' + esc(u.unit_number) + '</option>'; }).join('') + '</select></label></form>';
-      C.layout('Service schedules', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc(C.DB.settings.company_name) + '</div><h1>Service schedules</h1></div></div>' +
+      C.layout('Service schedules', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc((C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Service schedules</h1></div></div>' + (C.maintScopeBar ? C.maintScopeBar('#/service-schedules', q) : '') +
         '<p class="muted">Schedule 1 is the oil change &amp; grease service (trucks and pickups). Schedule 2 is the grease-only service (trucks, pickups and trailers). Completing a work order with a service ticked marks it done for that unit. Due status is shown here only; it does not send reminders.</p>' +
         setup + filter + table + checklistCards() + (office() ? defaultsCard() : defaultsView()));
     }

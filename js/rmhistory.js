@@ -57,7 +57,8 @@
     function page(q) {
       if (!C.user) return C.denied();
       q = q || {};
-      var all = entries(), us = units(), sel = q.unit && us.filter(function (u) { return u.id === q.unit; })[0];
+      var us = units().filter(function (u) { return !C.maintUnitInScope || C.maintUnitInScope(u, q && q.mv); }), allowIds = {}; us.forEach(function (u) { allowIds[u.id] = 1; });
+      var all = entries().filter(function (l) { return allowIds[l.unit_id]; }), sel = q.unit && us.filter(function (u) { return u.id === q.unit; })[0];
       var list = sel ? all.filter(function (l) { return l.unit_id === sel.id; }) : all;
       var types = []; all.forEach(function (l) { if (l.entry_type && types.indexOf(l.entry_type) < 0) types.push(l.entry_type); }); types.sort();
       if (q.type) list = list.filter(function (l) { return l.entry_type === q.type; });
@@ -78,7 +79,7 @@
         body += entryHtml(l, !byUnit && !sel);
       });
       var filtered = !!(sel || q.q || q.type);
-      C.layout('Repairs & maintenance history', '<div class="page-head"><div><div class="eyebrow">' + (C.adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(C.DB.settings.company_name) + '</div><h1>Repairs &amp; maintenance history</h1></div></div>' +
+      C.layout('Repairs & maintenance history', '<div class="page-head"><div><div class="eyebrow">' + (C.adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc((C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Repairs &amp; maintenance history</h1></div></div>' + (C.maintScopeBar ? C.maintScopeBar('#/rm-history', q) : '') +
         '<div class="card rmh-filters" id="rmh-filters"><div class="grid">' +
         '<label>Unit<select id="rmh-unit" data-rmh="unit"><option value="all"' + (sel ? '' : ' selected') + '>All units</option>' + us.map(opt).join('') + '</select></label>' +
         '<label>Sort by<select id="rmh-sort" data-rmh="sort"><option value="date"' + (byUnit ? '' : ' selected') + '>Date (newest first)</option><option value="unit"' + (byUnit ? ' selected' : '') + '>Unit</option></select></label>' +

@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v98'; // keep in step with sw.js cache VERSION fleet-sync-v94
+  var APP_VERSION = 'v99'; // keep in step with sw.js cache VERSION fleet-sync-v94
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -127,6 +127,52 @@
   // fleet_45: a lease operator the admin gave a limited admin side. The database limits what he can read and change to the units he owns.
   function isLeaseAdmin() { return !!(user && user.role !== 'admin' && user.lease_operator && user.lease_admin); }
   function leaseOwns(unitId) { var u = unitId && S.get('units', unitId); return !!(isLeaseAdmin() && u && u.owner_id === user.id); }
+  // fleet_61: scope maintenance, repairs, schedules, work orders and costs by unit owner
+  function isLeaseUnit(u) {
+    if (!u) return false;
+    if (u.report_separately) return true;
+    if (!u.owner_id) return false;
+    var p = S && S.get('profiles', u.owner_id);
+    return !!(p && p.lease_operator && !p.deleted);
+  }
+  function maintLeaseOps() {
+    var ops = {};
+    (DB.units || []).forEach(function (u) {
+      if (u.status !== 'sold' && u.owner_id && isLeaseUnit(u)) ops[u.owner_id] = 1;
+    });
+    return Object.keys(ops).map(function (id) {
+      var lc = S && S.get('lease_company_settings', id);
+      var nm = (lc && lc.company_name) || driverName(id) || 'Lease operator';
+      return { id: id, name: nm };
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  }
+  function maintUnitInScope(u, mv) {
+    if (!u) return false;
+    if (inLeaseMode()) return u.owner_id === user.id;
+    if (adminView()) {
+      if (mv === 'all') return true;
+      if (mv) return u.owner_id === mv;
+      return !isLeaseUnit(u);
+    }
+    return true;
+  }
+  function maintScopeBar(basePath, q) {
+    if (!adminView()) return '';
+    var ops = maintLeaseOps();
+    if (!ops.length) return '';
+    var mv = (q && q.mv) || '';
+    var mk = function (val) {
+      var copy = Object.assign({}, q || {});
+      if (val) copy.mv = val; else delete copy.mv;
+      delete copy.unit;
+      var qs = Object.keys(copy).filter(function (k) { return copy[k] != null && copy[k] !== ''; }).map(function (k) { return k + '=' + encodeURIComponent(copy[k]); }).join('&');
+      return basePath + (qs ? '?' + qs : '');
+    };
+    return '<div class="actions no-print" id="maint-scope-bar" style="margin:.4rem 0 .8rem">' +
+      '<a class="btn sm ' + (!mv ? '' : 'sec') + '" href="' + mk('') + '">Company only</a>' +
+      ops.map(function (o) { return '<a class="btn sm ' + (mv === o.id ? '' : 'sec') + '" href="' + mk(o.id) + '">' + esc(o.name) + '</a>'; }).join('') +
+      '<a class="btn sm ' + (mv === 'all' ? '' : 'sec') + '" href="' + mk('all') + '">All</a></div>';
+  }
   function canManage(unitId) { return isAdmin() || leaseOwns(unitId); }
   // fleet_60: lease admin company switcher ("Anarchy Logistics" driver mode vs his own company admin mode, e.g. "Fiesel Group")
   var COMPANY_KEY = 'fleet-company-mode';
@@ -677,7 +723,7 @@
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
       (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
-      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
+      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), L('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
@@ -797,7 +843,7 @@
   }
 
   function dashReminders(q) {
-    var w = windows(), items = reminders(), t = today();
+    var w = windows(), items = reminders().filter(function (i) { return maintUnitInScope(i.unit, q && q.mv); }), t = today();
     var count = function (l) { return items.filter(function (i) { return i.level === l; }).length; };
     var cat = q.cat === 'document' || q.cat === 'maintenance' ? q.cat : null;
     var lvls = String(q.level || '').split(',').filter(function (l) { return ['expired', 'window1', 'window2', 'unknown'].indexOf(l) >= 0; });
@@ -809,7 +855,7 @@
       (lvls.length ? lvls.map(function (l) { return levelLabel(l, w).toLowerCase().replace('due ≤ ', 'due within ').replace(' days', ' days'); }).join(' or ') : cat === 'maintenance' ? 'overdue, due soon or missing a service date' : 'expired, due soon or missing a date') + '.'), '#/dashboard?upcoming=1', 'Show all upcoming') : '';
     var b = function (h, l, on) { return '<a class="btn sm ' + (on ? '' : 'sec') + '" href="' + h + '">' + l + '</a>'; };
     var title = cat === 'maintenance' ? 'Maintenance' : (cat === 'document' ? 'Insurance, registration &amp; CVIP' : 'Expiries &amp; maintenance');
-    layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' + why +
+    layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(activeBrand().company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' + maintScopeBar('#/dashboard', q) + why +
       '<div class="actions">' + b('#/dashboard?upcoming=1', 'All upcoming', !cat && show.length > 1) + b('#/?cat=document', 'Insurance / Reg / CVIP', cat === 'document') + b('#/?cat=maintenance', 'Maintenance', cat === 'maintenance') +
       b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button>' +
       (cat === 'maintenance' && RH && user ? ' ' + RH.button('sm sec', 'History').replace('id="rmh-btn"', 'id="rmh-dash-btn"') : '') + '</div>' +
@@ -819,7 +865,7 @@
   }
 
   function dashTiles() {
-    var w = windows(), items = reminders(), t = today(), units = DB.units;
+    var w = windows(), items = reminders().filter(function (i) { return !isLeaseUnit(i.unit); }), t = today(), units = DB.units.filter(function (u) { return !isLeaseUnit(u); });
     var of = function (l) { return items.filter(function (i) { return i.level === l; }); };
     var ofCat = function (c) { return items.filter(function (i) { return i.cat === c && i.level !== 'ok'; }); };
     var expired = of('expired'), w1 = of('window1'), w2 = of('window2'), missing = of('unknown');
@@ -1547,9 +1593,9 @@
   // existing "Mark defect repaired" form, which also adds the maintenance-history entry.
   // =====================================================================
   var RS = null; // photos picked for the repair sheet on screen
-  function repairUnits() { return DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(byUnitType); }
+  function repairUnits(mv) { return DB.units.filter(function (u) { return u.status !== 'sold' && maintUnitInScope(u, mv); }).sort(byUnitType); }
   function repairsTile() {
-    var us = repairUnits().filter(function (u) { return openDefects(u.id).length; }), n = openDefects().filter(function (d) { var u = S.get('units', d.unit_id); return u && u.status !== 'sold'; }).length;
+    var us = repairUnits().filter(function (u) { return openDefects(u.id).length; }), n = openDefects().filter(function (d) { var u = S.get('units', d.unit_id); return u && u.status !== 'sold' && maintUnitInScope(u); }).length;
     var dnd = us.filter(function (u) { return doNotDrive(u.id); }).length;
     return { id: 'tile-repairs', ic: 'wrench', cls: dashTone(us.length, dnd ? 's-expired' : 's-window1'), val: us.length, title: 'Repairs needed',
       sub: us.length ? (us.length === 1 ? '1 unit' : us.length + ' units') + ' with open repairs · ' + n + (n === 1 ? ' item' : ' items') + (dnd ? ' · ' + dnd + ' do not drive' : '') : 'Every unit is all good', href: us.length === 1 ? '#/repairs?unit=' + us[0].id : '#/repairs' };
@@ -1593,11 +1639,11 @@
   }
   pages.repairs = function (q) {
     RS = rerender && RS ? { photos: RS.photos } : { photos: {} };
-    var units = repairUnits(), sel = q.unit && units.filter(function (u) { return u.id === q.unit; })[0];
+    var units = repairUnits(q && q.mv), sel = q.unit && units.filter(function (u) { return u.id === q.unit; })[0];
     var withRep = units.filter(function (u) { return openDefects(u.id).length; });
     var opt = function (u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.type !== 'truck' ? ' (' + typeLabel(u.type) + ')' : '')]; };
     var groups = [['truck', 'Trucks'], ['light', 'Light duty'], ['trailer', 'Trailers']];
-    layout('Repairs needed', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(DB.settings.company_name) + '</div><h1>Repairs needed</h1></div><div class="rp-panel-btns">' + (WO ? WO.startButton(sel ? sel.id : '', '') : '') + (RH ? RH.button('sec', 'History') : '') + '</div></div>' +
+    layout('Repairs needed', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Maintenance' : 'Equipment') + ' · ' + esc(activeBrand().company_name) + '</div><h1>Repairs needed</h1></div><div class="rp-panel-btns">' + (WO ? WO.startButton(sel ? sel.id : '', '') : '') + (RH ? RH.button('sec', 'History') : '') + '</div></div>' + maintScopeBar('#/repairs', q) +
       '<form data-form="repair-sheet" id="repair-sheet" class="card rp-sheet"><h2 style="margin-top:0">Repair sheet</h2><p class="muted" style="margin-top:0">Pick the unit, then list what is wrong. Each line becomes an open repair on that unit.</p>' +
       select('Unit *', 'unit_id', [['', '— choose a unit —']].concat(units.map(opt)), sel ? sel.id : '') +
       '<div class="rp-lines" id="rp-lines">' + repairLine(0) + repairLine(1) + repairLine(2) + '</div>' +
@@ -2915,7 +2961,7 @@
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
-    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
+    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
