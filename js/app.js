@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v97'; // keep in step with sw.js cache VERSION fleet-sync-v94
+  var APP_VERSION = 'v98'; // keep in step with sw.js cache VERSION fleet-sync-v94
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -128,6 +128,45 @@
   function isLeaseAdmin() { return !!(user && user.role !== 'admin' && user.lease_operator && user.lease_admin); }
   function leaseOwns(unitId) { var u = unitId && S.get('units', unitId); return !!(isLeaseAdmin() && u && u.owner_id === user.id); }
   function canManage(unitId) { return isAdmin() || leaseOwns(unitId); }
+  // fleet_60: lease admin company switcher ("Anarchy Logistics" driver mode vs his own company admin mode, e.g. "Fiesel Group")
+  var COMPANY_KEY = 'fleet-company-mode';
+  function leaseCompany(ownerId) {
+    var oid = ownerId || (user && user.id) || '';
+    var row = (S && oid) ? S.get('lease_company_settings', oid) : null;
+    var p = (S && oid) ? S.get('profiles', oid) : null;
+    var fallbackName = (p && p.full_name) ? (p.full_name.trim().split(/\s+/).slice(-1)[0] + ' Group') : (user && user.name ? user.name.trim().split(/\s+/).slice(-1)[0] + ' Group' : 'My company');
+    return Object.assign({ id: oid, company_name: fallbackName, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '' }, row && !row.deleted ? row : {}, row && !row.deleted && !row.company_name ? { company_name: fallbackName } : {});
+  }
+  function companyMode() {
+    try { return (isLeaseAdmin() && localStorage.getItem(COMPANY_KEY) === 'lease') ? 'lease' : 'anarchy'; }
+    catch (e) { return 'anarchy'; }
+  }
+  function inLeaseMode() { return isLeaseAdmin() && companyMode() === 'lease'; }
+  function setCompanyMode(m) {
+    try { localStorage.setItem(COMPANY_KEY, m === 'lease' ? 'lease' : 'anarchy'); } catch (e) { }
+  }
+  function activeBrand() {
+    if (inLeaseMode()) {
+      var lc = leaseCompany(user.id);
+      return Object.assign({}, DB.settings, { company_name: lc.company_name, logo: lc.logo || '', primary_color: lc.primary_color || '#2563eb', header_color: lc.header_color || '#1e293b', gst_number: lc.gst_number || '', company_address: lc.company_address || '', logo_mode: 'header' });
+    }
+    return DB.settings;
+  }
+  function activeLogoSrc() {
+    if (inLeaseMode()) { var lc = leaseCompany(user.id); return lc.logo || ''; }
+    return logoSrc();
+  }
+  function companyBarHtml() {
+    if (!isLeaseAdmin()) return '';
+    var lm = inLeaseMode(), lc = leaseCompany(user.id), anName = DB.settings.company_name || 'Anarchy Logistics';
+    var shortAn = anName.replace(/\s+Ltd\.?$/i, '');
+    return '<div class="company-bar no-print" id="company-switcher" role="region" aria-label="Switch company">' +
+      '<span class="company-bar-lbl">' + (lm ? 'Company admin' : 'Driver mode') + '</span>' +
+      '<div class="company-pills" role="group">' +
+      '<button type="button" class="company-pill' + (lm ? '' : ' on') + '" data-act="company-mode" data-mode="anarchy" id="switch-anarchy">' + esc(shortAn) + '</button>' +
+      '<button type="button" class="company-pill' + (lm ? ' on' : '') + '" data-act="company-mode" data-mode="lease" id="switch-lease">' + esc(lc.company_name) + '</button>' +
+      '</div></div>';
+  }
   var VIEW_KEY = 'fleet-view-as';
   function viewAs() {
     try { return (isAdmin() && localStorage.getItem(VIEW_KEY) === 'employee') ? 'employee' : 'admin'; }
@@ -466,11 +505,12 @@
   }
 
   function applyTheme() {
-    var s = DB.settings, hex = /^#[0-9a-fA-F]{6}$/, c = hex.test(s.primary_color) ? s.primary_color : DEFAULT_SETTINGS.primary_color;
+    var s = activeBrand(), hex = /^#[0-9a-fA-F]{6}$/, c = hex.test(s.primary_color) ? s.primary_color : DEFAULT_SETTINGS.primary_color;
     var hc = hex.test(s.header_color) ? s.header_color : c;
     document.getElementById('theme').textContent = ':root{--primary:' + c + ';--header:' + hc + '}';
     var wm = document.getElementById('watermark');
-    var bg = logoSrc() === DEFAULT_LOGO ? (isDarkTheme() ? DEFAULT_BG_LOGO_DARK : DEFAULT_BG_LOGO) : logoSrc();   // SAMPLE logo background: built-in logo without its grey square (light-ink copy in dark mode); an uploaded logo is used as is
+    var lsrc = activeLogoSrc();
+    var bg = lsrc === DEFAULT_LOGO ? (isDarkTheme() ? DEFAULT_BG_LOGO_DARK : DEFAULT_BG_LOGO) : lsrc;
     wm.style.backgroundImage = bg && (s.logo_mode === 'watermark' || s.logo_mode === 'both') ? 'url("' + bg + '")' : 'none';
     document.title = s.company_name + ' · Fleet Manager';
     var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.setAttribute('content', hc);
@@ -502,7 +542,8 @@
   function updateSyncBar() { var b = document.getElementById('syncbar'); if (!b) return; var i = syncInfo(); b.className = 'syncbar st-' + i.phase; b.setAttribute('data-phase', i.phase); b.setAttribute('data-pending', i.n); b.innerHTML = syncBarHtml(); }
 
   function layout(title, body, bare) {
-    var s = DB.settings, showHeaderLogo = logoSrc() && s.logo_mode !== 'watermark';
+    applyTheme();
+    var s = activeBrand(), lsrc = activeLogoSrc(), showHeaderLogo = lsrc && s.logo_mode !== 'watermark';
     // keep a just-shown message if the same page re-renders (e.g. fresh data arrived a moment later)
     var f = flashMsg || (lastFlash && lastFlash.hash === location.hash && Date.now() - lastFlash.t < 4000 ? lastFlash : null);
     if (flashMsg) lastFlash = { type: flashMsg.type, msg: flashMsg.msg, hash: location.hash, t: Date.now() };
@@ -513,10 +554,10 @@
     document.body.classList.remove('nav-open');
     var i = syncInfo();
     app.innerHTML = (bare ? '' : '<header class="topbar">' + (user && !isTopScreen() ? '<button type="button" class="back" data-act="back" id="app-back" aria-label="Back" title="Back">' + icon('chevronLeft') + '</button>' : '') +(user ? '<button class="menu" data-act="menu" aria-label="Menu">' + icon('menu') + '</button>' : '') +
-      '<a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(logoSrc()) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
-      (user ? '<div class="top-right">' + viewAsHtml() + '<span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : 'Driver / employee') + '</small></span></span></div>' : '') + nav + '</header>' +
+      '<a class="brand" href="#/">' + (showHeaderLogo ? '<img class="logo' + (s.logo ? '' : ' default-logo') + '" src="' + esc(lsrc) + '" alt="logo">' : '') + '<span>' + esc(s.company_name) + '</span></a>' +
+      (user ? '<div class="top-right">' + viewAsHtml() + '<span class="top-user" title="' + esc(user.email || '') + '"><span class="avatar">' + esc(initials(user.name)) + '</span><span class="top-name">' + esc(user.name) + '<small>' + (isAdmin() ? 'Admin' : (inLeaseMode() ? 'Company admin' : 'Driver / employee')) + '</small></span></span></div>' : '') + nav + '</header>' +
       (nav ? '<button type="button" id="nav-scrim" hidden aria-label="Close menu" data-act="menu-close"></button>' : '') +
-      (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' : '')) +
+      (user ? '<div id="syncbar" class="syncbar st-' + i.phase + '" data-phase="' + i.phase + '" data-pending="' + i.n + '">' + syncBarHtml() + '</div>' + companyBarHtml() : '')) +
       '<div class="page-scroll" id="page-scroll"><main class="' + (bare ? 'bare' : '') + '">' + (f ? '<div class="flash ' + esc(f.type) + '">' + esc(f.msg) + '</div>' : '') + body + '</main>' +
       (bare ? '' : '<footer>Fleet Manager (shared edition) · works offline, syncs when online · ' + (user ? esc(user.name) + ' (' + esc(user.role) + ') · <a href="#/bug/new" id="footer-bug">Report a bug</a>' : '') + '</footer>') + '</div>' +
       (nav ? tabBar() : '');
@@ -636,7 +677,7 @@
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
       (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
       (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
-      (!A && isLeaseAdmin() ? sec('My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
+      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
@@ -651,7 +692,9 @@
   function tabBar() {
     var A = adminView(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
     var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0) || (base === '#/workorders' && (h.indexOf('#/workorder') === 0)); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text).replace('\n', '<br>') + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
+    var LM = !A && inLeaseMode();
     return '<div class="tabbar tabbar-7 no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')
+      : LM ? T('#/lease', 'Dashboard', 'dashboard') + T('#/units?own=1', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/lease/loads', 'Loads', 'fileText', 'tab-loads') + T('#/lease/drivers', 'Drivers', 'users', 'tab-lease-drivers') + T('#/lease/settings', 'Brand', 'settings', 'tab-lease-settings')
       : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/flha', 'Safety', 'hardhat') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')) +
       '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
@@ -988,7 +1031,7 @@
       users.slice().sort(function (a, b) { return (b.active - a.active) || String(a.name).localeCompare(String(b.name)); }).map(function (u) {
         var pctLbl = LT && LT.payLabel ? LT.payLabel(u.id) : '—';
         var ratesLbl = LT && LT.ratesOnFor && !LT.ratesOnFor(u.id) ? '<b>Off</b>' : 'On';
-        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + (u.profile && u.profile.lease_operator ? ' <span class="badge b-sep lease-pill">Lease op' + (u.profile.lease_admin ? ' · lease admin' : '') + '</span>' : '') + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + esc(pctLbl) + '</td><td>' + ratesLbl + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/driver-pay/' + u.id + '">Pay statement</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
+        return '<tr><td>' + esc(u.name) + '</td><td>' + (u.email ? esc(u.email) : '<span class="muted">No email yet</span>') + '</td><td>' + esc(u.role) + (u.profile && u.profile.lease_operator ? ' <span class="badge b-sep lease-pill">' + esc((S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_name) || 'Lease op') + (u.profile.lease_admin ? ' · admin' : '') + '</span>' : '') + (u.profile && u.profile.lease_operator_id ? ' <span class="badge b-sep lease-pill">Lease op driver · ' + esc(driverName(u.profile.lease_operator_id) || 'lease op') + '</span>' : '') + '</td><td>' + units.filter(function (x) { return x.driver_id === u.id; }).length + '</td><td>' + esc(pctLbl) + '</td><td>' + ratesLbl + '</td><td>' + (u.active ? 'Active' : 'Waiting / disabled') + '</td><td><a class="btn sm sec" href="#/user/' + u.id + '">Edit</a> <a class="btn sm sec" href="#/driver-pay/' + u.id + '">Pay statement</a> <a class="btn sm sec" href="#/worker/' + u.id + '">Safety file</a></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<h2>Add an employee</h2><form data-form="user-new" class="card"><div class="grid">' + field('Full name *', 'name', '', { required: true }) +
       field('Email (optional)', 'email', '', { type: 'email', extra: 'autocapitalize="none"', hint: 'You can leave this blank and add their email later under Edit, then Send sign-in email.' }) + select('Role', 'role', [['employee', 'Employee / driver'], ['admin', 'Admin']], 'employee') +
@@ -1054,12 +1097,25 @@
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(link).then(done, fallback);
     fallback();
   }
-  // fleet_45: mark a person as a lease operator, and give them (or take away) their own limited admin side
+  // fleet_45 + fleet_60: mark a person as a lease operator (who can still drive Anarchy's units), give them a limited admin side,
+  // or mark a hired driver as a lease op driver under an owning lease operator
   function leaseBox(u) {
     var p = u.profile || {};
+    var ops = (S.list('profiles') || []).filter(function (x) { return x.lease_operator && !x.deleted && x.id !== u.id; })
+      .sort(function (a, b) { return String(a.full_name || a.email).localeCompare(String(b.full_name || b.email)); })
+      .map(function (x) { return [x.id, x.full_name || x.email]; });
+    var isLod = !!p.lease_operator_id;
     return '<h2 style="margin:1rem 0 .3rem">Lease operator</h2><div class="grid" id="user-lease-box">' +
-      '<label class="switch"><input type="checkbox" name="lease_operator" value="1" id="user-lease-operator"' + (p.lease_operator ? ' checked' : '') + '><span>Lease operator<small>Owns their own equipment. Pick them as the owner on Edit unit. Their units are reported separately, get no Anarchy % pay and are never on the Nordic invoice.</small></span></label>' +
-      '<label class="switch"><input type="checkbox" name="lease_admin" value="1" id="user-lease-admin"' + (p.lease_admin ? ' checked' : '') + '><span>Lease admin access<small>Their own admin side for the units they own only: units, maintenance, repairs, documents, expiries and the loads and revenue on those units. Nothing of Anarchy\'s other units, company totals, rates or other drivers\' pay. Every change they make is logged under <a href="#/lease-log">Lease admin changes</a>, where you can undo it. Switch off any time.</small></span></label></div>';
+      '<label class="switch"><input type="checkbox" name="lease_operator" value="1" id="user-lease-operator"' + (p.lease_operator ? ' checked' : '') + '><span>Lease operator<small>Owns their own equipment. Pick them as the owner on Edit unit. Loads on their own units are reported separately, get no Anarchy % pay and are never on the Nordic invoice. Loads they haul in Anarchy\'s units still get normal driver pay, a pay statement and Nordic billing.</small></span></label>' +
+      '<label class="switch"><input type="checkbox" name="lease_admin" value="1" id="user-lease-admin"' + (p.lease_admin ? ' checked' : '') + '><span>Lease admin access<small>Their own branded company side (with switcher between Anarchy and their own company, e.g. Fiesel Group) for the units they own only: units, maintenance, repairs, documents, drivers, branding, loads and revenue. They can still drive and work on Anarchy\'s units as a normal driver. Every change they make is logged under <a href="#/lease-log">Lease admin changes</a>, where you can undo it. Switch off any time.</small></span></label>' +
+      '<div data-lease-op-for="1"' + (p.lease_operator ? '' : ' style="display:none"') + '>' +
+      field('Lease company name (optional)', 'lease_company_name', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_name) || '', { placeholder: 'e.g. Fiesel Group', extra: 'id="user-lease-company-name"', hint: 'Shown on their company switcher, branding, statements and invoices. They can also edit this and upload their logo.' }) +
+      '</div>' +
+      '<label class="switch"><input type="checkbox" name="lease_op_driver" value="1" id="user-lease-op-driver"' + (isLod ? ' checked' : '') + '><span>Lease op driver<small>Hired by a lease operator to drive their units. Gets no Anarchy % pay, their loads count under that lease operator and are never on the Nordic invoice, and the lease operator\'s admin side can see their loads on those units.</small></span></label>' +
+      '<div data-lease-driver-for="1"' + (isLod ? '' : ' style="display:none"') + '>' +
+      select('Owning lease operator', 'lease_operator_id', [['', '— choose lease operator —']].concat(ops), p.lease_operator_id || '').replace('<select', '<select id="user-lease-operator-id"') +
+      (!ops.length ? '<p class="muted" style="margin:.25rem 0 0">Turn on Lease operator on the owner first, then pick them here.</p>' : '') +
+      '</div></div>';
   }
   pages.user = function (q, id) {
     if (!isAdmin()) return denied(); var u = byId(DB.users, id); if (!u) return go('#/users');
@@ -1798,7 +1854,7 @@
     }
     if (recovery && p !== '/account') return go('#/account');
     rememberBugFrom();
-    if (p === '/') return adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal();
+    if (p === '/') return inLeaseMode() ? (LE && LE.route('/lease', r.q)) : (adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal());
     if (p === '/dashboard') return pages.dashboard(r.q);
     if (p === '/portal') return pages.portal();
     if (p === '/pretrip') return pages.pretrip(r.q);
@@ -1834,8 +1890,8 @@
 
   // ---------- sign in / identity ----------
   function setIdentity(p) {
-    user = { id: p.id, email: p.email, name: p.full_name || p.email, role: p.role, lease_operator: !!p.lease_operator, lease_admin: !!p.lease_admin };
-    return Promise.all([S.setMeta('identity', { id: p.id, email: p.email, full_name: p.full_name, role: p.role, lease_operator: !!p.lease_operator, lease_admin: !!p.lease_admin }), S.setMeta('owner', p.id)]);
+    user = { id: p.id, email: p.email, name: p.full_name || p.email, role: p.role, lease_operator: !!p.lease_operator, lease_admin: !!p.lease_admin, lease_operator_id: p.lease_operator_id || null };
+    return Promise.all([S.setMeta('identity', { id: p.id, email: p.email, full_name: p.full_name, role: p.role, lease_operator: !!p.lease_operator, lease_admin: !!p.lease_admin, lease_operator_id: p.lease_operator_id || null }), S.setMeta('owner', p.id)]);
   }
   // after Supabase sign-in: check the profile, switch the local copy if a different person used this device
   function afterSignIn(authUser) {
@@ -1863,7 +1919,7 @@
     var p = (S.data.profiles || {})[user.id];
     if (!p) return;
     if (!p.active || p.deleted) { toast('Your account was disabled by an admin.'); return signOut(true); }
-    if (p.role !== user.role || (p.full_name || p.email) !== user.name || !!p.lease_operator !== !!user.lease_operator || !!p.lease_admin !== !!user.lease_admin) setIdentity(p);
+    if (p.role !== user.role || (p.full_name || p.email) !== user.name || !!p.lease_operator !== !!user.lease_operator || !!p.lease_admin !== !!user.lease_admin || (p.lease_operator_id || null) !== (user.lease_operator_id || null)) setIdentity(p);
   }
   function signOut(force) {
     var n = S.pendingCount();
@@ -2195,13 +2251,22 @@
     var role = d.role === 'admin' ? 'admin' : 'employee', active = d.active !== '0';
     var email = String(d.email || '').trim().toLowerCase();
     if (email && DB.users.some(function (u) { return u.id !== id && u.email && String(u.email).toLowerCase() === email; })) { flash('err', 'That email already has an account.'); return render(); }
-    sb.from('profiles').update({ full_name: str(d.name), email: email || null, role: role, active: active, lease_operator: !!d.lease_operator, lease_admin: !!d.lease_operator && !!d.lease_admin, updated_at: new Date().toISOString() }).eq('id', id).select().then(function (r) {
+    var lod = !!d.lease_op_driver, lodOwner = lod ? String(d.lease_operator_id || '').trim() : '';
+    if (lod && (!lodOwner || lodOwner === id)) { flash('err', 'Pick the owning lease operator.'); return render(); }
+    sb.from('profiles').update({ full_name: str(d.name), email: email || null, role: role, active: active, lease_operator: !!d.lease_operator, lease_admin: !!d.lease_operator && !!d.lease_admin, lease_operator_id: lodOwner || null, updated_at: new Date().toISOString() }).eq('id', id).select().then(function (r) {
       if (r.error) { flash('err', /last active admin/i.test(r.error.message) ? 'You cannot remove the last active admin.' : r.error.message); return render(); }
       if (!r.data || !r.data.length) { flash('err', 'Not saved (no permission?).'); return render(); }
       return S.saveLocal('profiles', r.data[0]).then(function () {
         var pct = String(d.pay_percent == null ? '' : d.pay_percent).trim();
         var next = pct === '' || d.pay_type === 'hourly' ? Promise.resolve() : (LT && LT.savePayPercent ? LT.savePayPercent(id, pct) : Promise.resolve());
         next = next.then(function () { return LT && LT.savePayAccess ? LT.savePayAccess(id, { pay_type: d.pay_type, hourly_wage: String(d.hourly_wage == null ? '' : d.hourly_wage).trim(), can_see_rates: !!d.can_see_rates }) : null; });
+        var lcName = String(d.lease_company_name || '').trim();
+        if (!!d.lease_operator && lcName) {
+          next = next.then(function () {
+            var cur = S.get('lease_company_settings', id) || { id: id, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '' };
+            return S.save('lease_company_settings', Object.assign({}, cur, { id: id, company_name: lcName, deleted: false }));
+          });
+        }
         return next.then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); }, function (e) { flash('err', errText(e)); render(); });
       });
     });
@@ -2347,6 +2412,12 @@
     var n = document.querySelector('#nav-timer .nav-t'); if (n) n.textContent = timerLabel();
   }
   if (window.FleetTimer) FleetTimer.onChange(timerLabels);
+  acts['company-mode'] = function (el) {
+    if (!isLeaseAdmin()) return;
+    var m = el.dataset.mode === 'lease' ? 'lease' : 'anarchy';
+    setCompanyMode(m); applyTheme();
+    go(m === 'lease' ? '#/lease' : '#/');
+  };
   acts['view-as'] = function (el) {
     if (!isAdmin()) return;
     setViewAs(el.dataset.view);
@@ -2647,6 +2718,14 @@
       toArr(document.querySelectorAll('#user-pay-box [data-pay-for]')).forEach(function (el) { el.style.display = el.getAttribute('data-pay-for') === t.value ? '' : 'none'; });
       return;
     }
+    if (t && t.name === 'lease_operator' && t.closest && t.closest('#user-lease-box')) {
+      toArr(document.querySelectorAll('#user-lease-box [data-lease-op-for]')).forEach(function (el) { el.style.display = t.checked ? '' : 'none'; });
+      return;
+    }
+    if (t && t.name === 'lease_op_driver' && t.closest && t.closest('#user-lease-box')) {
+      toArr(document.querySelectorAll('#user-lease-box [data-lease-driver-for]')).forEach(function (el) { el.style.display = t.checked ? '' : 'none'; });
+      return;
+    }
   });
   document.addEventListener('change', function (e) {
     var t = e.target, f = ptForm(); if (!f || !f.contains(t)) return;
@@ -2836,7 +2915,7 @@
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
-    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
+    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
@@ -2862,7 +2941,7 @@
   S.init().then(function () {
     var id = S.meta.identity;
     // signed in before on this device: open straight away, even with no service
-    if (configured && id) { user = { id: id.id, email: id.email, name: id.full_name || id.email, role: id.role, lease_operator: !!id.lease_operator, lease_admin: !!id.lease_admin }; startAutoSync(); }
+    if (configured && id) { user = { id: id.id, email: id.email, name: id.full_name || id.email, role: id.role, lease_operator: !!id.lease_operator, lease_admin: !!id.lease_admin, lease_operator_id: id.lease_operator_id || null }; startAutoSync(); }
     if (sb) {
       authHandler = function (ev) {
         var typ = authLinkType;

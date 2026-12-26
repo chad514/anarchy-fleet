@@ -388,7 +388,14 @@
     // like C855 (fleet_43), and the admin's Loads page can show Company only, one lease operator, or Combined (whole company).
     function leaseOp(id) { var p = id ? S().get('profiles', id) : null; return p && p.lease_operator && !p.deleted ? p : null; }
     function leaseOps() { return S().list('profiles').filter(function (p) { return p.lease_operator && !p.deleted; }).sort(function (a, b) { return String(a.full_name || a.email).localeCompare(String(b.full_name || b.email)); }); }
-    function opName(id) { var p = leaseOp(id) || S().get('profiles', id) || {}; return p.full_name || p.email || 'Lease operator'; }
+    function opName(id) { var p = leaseOp(id) || S().get('profiles', id) || {}; return p.full_name || p.email || C.driverName(id) || 'Lease operator'; }
+    function driverLeaseOp(uid) {
+      if (!uid) return null;
+      var p = S().get('profiles', uid) || (me() && me().id === uid ? me() : null);
+      if (!p || p.deleted || !p.lease_operator_id) return null;
+      if (admin() || S().get('profiles', p.lease_operator_id)) return leaseOp(p.lease_operator_id) ? p.lease_operator_id : null;
+      return p.lease_operator_id;
+    }
     function ownerOp(u) { return u && u.owner_id && leaseOp(u.owner_id) ? u.owner_id : null; }
     function opUnits(id) { return (C.DB.units || []).filter(function (u) { return u.owner_id === id && u.status !== 'sold'; }); }
     function sepUnits() { return (C.DB.units || []).filter(function (u) { return (u.report_separately || ownerOp(u)) && u.status !== 'sold'; }); }
@@ -397,27 +404,40 @@
       if (t.unit_id) return us.filter(function (u) { return u.id === t.unit_id; })[0] || null;
       return t.driver_id ? (us.filter(function (u) { return u.driver_id === t.driver_id; })[0] || null) : null;
     }
-    function ticketOp(t) { var u = sepUnitOf(t); return u ? ownerOp(u) : null; }
+    function ticketOp(t) { var u = sepUnitOf(t); if (u && ownerOp(u)) return ownerOp(u); return t && t.driver_id ? driverLeaseOp(t.driver_id) : null; }
+    function isSepTicket(t) { return !!(t && (sepUnitOf(t) || driverLeaseOp(t.driver_id))); }
     function rvLabel(rv) { return rv === 'all' ? 'Combined (whole company)' : rv ? opName(rv) + ' – lease operator' : 'Company only'; }
     function curRv() { var h = C.parseHash(); return h.path === '/loads' ? readFilter(h.q).rv : ''; }
     function inRv(t, rv) { return !rv || rv === 'all' || ticketOp(t) === rv; }
     function viewingSep(f) { return !!(f && f.unit && sepUnits().some(function (u) { return u.id === f.unit; })); }
     // {main, sep}: admin only, and not while the admin has filtered to the separate unit itself (then the page just shows that unit)
     function splitTickets(list, f) {
-      if (!admin() || !sepUnits().length || viewingSep(f) || (f && f.rv)) return { main: list, sep: [] }; // Combined / one lease operator: no split
+      if (!admin() || (!sepUnits().length && !leaseOps().length) || viewingSep(f) || (f && f.rv)) return { main: list, sep: [] }; // Combined / one lease operator: no split
       var o = { main: [], sep: [] };
-      list.forEach(function (t) { (sepUnitOf(t) ? o.sep : o.main).push(t); });
+      list.forEach(function (t) { (isSepTicket(t) ? o.sep : o.main).push(t); });
       return o;
     }
     // grouped under the unit they are reported with, so a ticket with no truck shows under C855 rather than "(no truck)"
     function bySepUnit(list) { return groupBy(list, function (t) { var u = sepUnitOf(t); return u && u.id; }, function (k) { return k ? unitLabel(k) : '(no truck)'; }); }
     function sepNames(list) { var seen = {}, out = []; (list || []).forEach(function (t) { var u = sepUnitOf(t); if (u && !seen[u.id]) { seen[u.id] = 1; out.push(u.unit_number); } }); return out.join(', '); }
     function sepTitle() { var us = sepUnits(); return us.length === 1 ? us[0].unit_number + ' – reported separately' : 'Reported separately (' + us.map(function (u) { return u.unit_number; }).join(', ') + ')'; }
-    function sepPill(t, f) { var u = admin() && !viewingSep(f) ? sepUnitOf(t) : null; return u ? '<div class="sep-pill"><span class="badge b-sep" title="Left out of the company totals">' + esc(u.unit_number) + ' – separate</span></div>' : ''; }
-    // A ticket on a unit reported separately (C855) is not paid by Anarchy: the driver still sees and pulls it, but it gets no % / hourly pay line.
-    function unpaidUnit(t, uid) { return !!t && !isHistory(t) && !!sepUnitOf({ unit_id: t.unit_id, driver_id: t.driver_id || uid }); }
+    function sepPill(t, f) {
+      if (!admin() || viewingSep(f)) return '';
+      var u = sepUnitOf(t);
+      if (u) return '<div class="sep-pill"><span class="badge b-sep" title="Left out of the company totals">' + esc(u.unit_number) + ' – separate</span></div>';
+      var op = driverLeaseOp(t.driver_id);
+      return op ? '<div class="sep-pill"><span class="badge b-sep" title="Left out of the company totals">' + esc(opName(op)) + ' – lease op</span></div>' : '';
+    }
+    // A ticket on a unit reported separately (C855 / lease op unit) or driven by a hired lease op driver is not paid by Anarchy.
+    function unpaidUnit(t, uid) {
+      var d = (t && t.driver_id) || uid;
+      return !!t && !isHistory(t) && (!!sepUnitOf({ unit_id: t.unit_id, driver_id: d }) || !!driverLeaseOp(d));
+    }
     function unpaidInfo(t, uid) {
-      return { matched: false, unpaid: true, unit: (sepUnitOf({ unit_id: t.unit_id, driver_id: t.driver_id || uid }) || {}).unit_number || '', lineHaul: null, parts: null, base: null, percent: payPercent(uid), pay: null, truck: null,
+      var d = (t && t.driver_id) || uid;
+      var su = sepUnitOf({ unit_id: t.unit_id, driver_id: d });
+      var lop = !su ? driverLeaseOp(d) : null;
+      return { matched: false, unpaid: true, unit: su ? su.unit_number : (lop ? (opName(lop) + ' lease op') : ''), lineHaul: null, parts: null, base: null, percent: payPercent(uid), pay: null, truck: null,
         hours: 0, waitHours: 0, paidHours: 0, wage: hourlyWage(uid) };
     }
     function sepBanner(f) {
@@ -550,7 +570,7 @@
         if (t.deleted || t.driver_id !== uid || String(t.ticket_date).slice(0, 4) !== year) return;
         var info = payFor(t, uid);
         if (info.history) {
-          if (sepUnitOf(t)) { unpaid++; return; }
+          if (isSepTicket(t)) { unpaid++; return; }
           var hp = importedOwnPay(t);
           if (hp == null) { history++; norate++; return; }
           history++; counted++; pay += hp; return;
@@ -2047,7 +2067,7 @@
         fscFor: liveRates, // when the locked ticket has no FSC %, use the client's current card or lane
         unitNumber: function (id) { return nordicTab(C.unitNo(id)); },
         driverName: function (id, snap) { return driverLabel(id, snap); },
-        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck' && !u.report_separately; }).map(function (u) { return nordicTab(u.unit_number); }),
+        idleUnits: liveUnits().filter(function (u) { return u.type === 'truck' && !u.report_separately && !ownerOp(u); }).map(function (u) { return nordicTab(u.unit_number); }),
         history: hist,
         // a past month that was imported starts at its own invoice numbers and never moves the "next invoice number" for the live month
         invoice_start: hm && hm.firstInvoice ? +hm.firstInvoice : undefined,
@@ -2084,7 +2104,7 @@
       if (!t || t.deleted) return false;
       var u = t.unit_id ? S().get('units', t.unit_id) : null;
       if (u) return u.owner_id === uid;
-      return !t.unit_id && (C.DB.units || []).some(function (x) { return x.owner_id === uid && x.driver_id && x.driver_id === t.driver_id; });
+      return !t.unit_id && (driverLeaseOp(t.driver_id) === uid || (C.DB.units || []).some(function (x) { return x.owner_id === uid && x.driver_id && x.driver_id === t.driver_id; }));
     }
     function leaseRates(t) {
       var o = t && t.id ? S().get('load_ticket_rates', t.id) : null;
@@ -2116,8 +2136,8 @@
       rows.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.amt += r.amt || 0; });
       var mq = function (m) { return '#/lease/loads?month=' + m; };
       C.layout('My fleet loads', '<div class="page-head"><div><div class="eyebrow">Lease admin · ' + esc(units.map(function (u) { return u.unit_number; }).join(', ') || 'no units yet') + '</div><h1>Loads &amp; revenue <span class="muted">' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</span></h1></div>' +
-        '<div class="actions"><button class="btn sec" data-act="lease-export" id="lease-export">' + icon('download') + ' Export to Excel</button><button class="btn sec" data-act="lease-csv" id="lease-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lease-print">' + icon('fileText') + ' Print</button></div></div>' +
-        '<div class="print-only lt-print-head"><b>' + esc(opName(uid)) + ' – lease operator · Loads &amp; revenue</b> · ' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</div>' +
+        '<div class="actions"><a class="btn" href="#/lease/invoice?month=' + encodeURIComponent(month) + '" id="lease-invoice">' + icon('fileText') + ' Invoice</a><button class="btn sec" data-act="lease-export" id="lease-export">' + icon('download') + ' Export to Excel</button><button class="btn sec" data-act="lease-csv" id="lease-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lease-print">' + icon('fileText') + ' Print</button></div></div>' +
+        '<div class="print-only lt-print-head"><b>' + esc((C.leaseCompany ? C.leaseCompany(uid).company_name : opName(uid))) + ' · Loads &amp; revenue</b> · ' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</div>' +
         '<div class="card lt-month no-print"><a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, -1)) + '" id="lease-prev">‹</a> <b>' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</b> <a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, 1)) + '" id="lease-next">›</a> <a class="btn sm sec" href="' + mq('all') + '">All months</a></div>' +
         '<div class="stats lt-stats" id="lease-stats"><div class="stat s-units" id="lease-stat-tickets">' + icon('fileText', 'stat-ic') + '<b>' + tot.n + '</b>Tickets</div><div class="stat s-comp" id="lease-stat-m3">' + icon('flask', 'stat-ic') + '<b>' + n2(tot.m3) + '</b>m³ hauled</div>' +
         '<div class="stat s-mine">' + icon('clock', 'stat-ic') + '<b>' + n2(tot.hours) + '</b>Hours</div><div class="stat s-loads" id="lease-stat-rev">' + icon('chart', 'stat-ic') + '<b>' + money(tot.amt) + '</b>Revenue (approved)</div></div>' +
@@ -2639,7 +2659,7 @@
       list.forEach(function (t) {
         var info = payFor(t, uid), pay = null;
         if (info.history) {
-          if (sepUnitOf(t)) { excluded++; exUnits[(sepUnitOf(t) || {}).unit_number || ''] = 1; return; }
+          if (isSepTicket(t)) { excluded++; exUnits[(sepUnitOf(t) || {}).unit_number || (driverLeaseOp(t.driver_id) ? opName(driverLeaseOp(t.driver_id)) + ' lease op' : '')] = 1; return; }
           pay = importedStmtPay(t, uid);
         } else if (info.unpaid) { excluded++; exUnits[info.unit || ''] = 1; return; }
         else pay = info.pending ? null : info.pay;
@@ -3045,6 +3065,6 @@
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { leaseSummary: leaseSummary, leaseOps: leaseOps, payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { leaseSummary: leaseSummary, leaseDriverRows: leaseRows, leaseOps: leaseOps, payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

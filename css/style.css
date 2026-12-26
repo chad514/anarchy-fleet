@@ -1205,3 +1205,17 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
   .pay-stmt .ps-sum-tbl th,.pay-stmt .ps-sum-tbl td{padding:.03rem .35rem;line-height:1.2}
   .pay-stmt .ps-total-box{padding:.1rem .5rem;margin:.12rem 0 .05rem}
 }
+
+/* ---- Company switcher bar for lease admins (fleet_60) ---- */
+.company-bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.4rem .9rem;background:#eef2f7;border-bottom:1px solid #d7dee8;font-size:.82rem}
+.company-bar-lbl{color:#556070;font-weight:600;white-space:nowrap}
+.company-pills{display:inline-flex;gap:.25rem;background:#dde4ee;padding:3px;border-radius:9px;max-width:100%}
+.company-pill{border:0;background:transparent;color:#334155;font:inherit;font-weight:600;padding:.3rem .65rem;border-radius:7px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:165px}
+.company-pill.on{background:var(--primary);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+html[data-theme=dark] .company-bar{background:#1b2029;border-bottom-color:#2d3544}
+html[data-theme=dark] .company-bar-lbl{color:#9ca3af}
+html[data-theme=dark] .company-pills{background:#11151c}
+html[data-theme=dark] .company-pill{color:#cbd5e1}
+html[data-theme=dark] .company-pill.on{background:var(--primary);color:#fff}
+@media print{.company-bar{display:none!important}}
+html[data-theme=dark] a.btn:not(.sec){color:#fff}
