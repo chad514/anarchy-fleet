@@ -1219,3 +1219,109 @@ html[data-theme=dark] .company-pill{color:#cbd5e1}
 html[data-theme=dark] .company-pill.on{background:var(--primary);color:#fff}
 @media print{.company-bar{display:none!important}}
 html[data-theme=dark] a.btn:not(.sec){color:#fff}
+
+/* ===== SAMPLE look cleanup (Chad: too busy). Look only. Red stays for expired / out of service / do-not-drive. ===== */
+:root{--bg:#f6f7f8;--line:#eceef1;--shadow:none;--shadow-h:0 1px 3px rgba(16,24,40,.06)}
+body{background:var(--bg)}
+#watermark{opacity:.08}
+.syncbar{background:transparent;border-bottom:0;padding:.2rem 1.1rem}
+.card,.list-card,.ms,.stat,.todo-tile{box-shadow:none;border-color:var(--line)}
+.card{padding:1.15rem 1.2rem}
+main{margin-top:1.1rem}
+h1{font-weight:650;letter-spacing:-.02em}
+h2{color:#3f4a59;font-weight:600}
+.page-lead,.muted,.tile-sub,.hint{color:#6b7280;font-weight:450}
+.page-lead{margin-bottom:1.15rem}
+
+/* tiles: white cards, dark numbers; colour only when something is actually wrong */
+.stat,.todo-tile{
+  --acc:transparent;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#f3f4f6;--chip-ink:#6b7280;
+  min-height:84px;padding:.9rem 1rem;
+}
+.stat::before,.todo-tile::before{width:3px;background:var(--acc)}
+.stat b,.todo-tile b,.dash-grid .stat b{color:#111827;font-weight:650}
+.stat-ic,.tile-ic{background:#f3f4f6;color:#6b7280}
+.stat.s-ok,.stat.s-comp,.todo-tile.t-done,.stat.s-units,.stat.s-loads,.stat.s-equip,.stat.s-inspect,.stat.s-flha,.stat.s-binder,.stat.s-mine,.stat.s-missing,.stat.s-action{
+  --acc:transparent;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#f3f4f6;--chip-ink:#6b7280
+}
+.todo-tile.t-done b,.stat.s-ok b,.stat.s-comp b{color:#111827}
+.stat.s-expired,.stat.s-inc,.stat.s-dnd,.todo-tile.t-due{
+  --acc:#b91c1c;--val:#b91c1c;--bg:#fff;--bd:#f0d4d4;--chip:#fef2f2;--chip-ink:#b91c1c
+}
+.todo-tile.t-due b{color:#b91c1c}
+.stat.s-window1,.stat.s-window2,.stat.s-ca,.stat.s-people,.stat.s-defects,.todo-tile.t-info{
+  --acc:#b45309;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#fff7ed;--chip-ink:#b45309
+}
+.todo-tile.t-info b{color:#111827}
+main .dash-grid{gap:.85rem;margin-bottom:1.6rem}
+h2.dash-h{margin:1.7rem 0 .7rem;letter-spacing:.08em}
+
+/* badges: OK and submitted stay quiet; red only for expired / do-not-drive */
+.badge,.pill{font-weight:600;padding:.1rem .5rem}
+.badge::before,.pill::before{width:5px;height:5px;opacity:.7}
+.b-ok,.p-green,.badge.b-full{background:transparent;color:#6b7280;font-weight:550;padding-left:0}
+.b-ok::before,.p-green::before,.badge.b-full::before{display:none}
+.b-window1,.p-amber,.badge.b-wait{background:#fff7ed;color:#9a3412}
+.b-window2{background:#f8f5ee;color:#78716c}
+.b-unknown,.p-grey{background:#f3f4f6;color:#6b7280}
+.p-blue,.badge.b-sep{background:#f3f4f6;color:#4b5563}
+.b-expired,.p-red{background:#fef2f2;color:#b91c1c}
+.badge.b-dnd{background:#b91c1c;color:#fff}
+.st-oos{color:#b91c1c;font-weight:650}
+
+/* rows: red bar only when expired; due-soon is a quiet amber bar */
+tr.r-expired td:first-child{border-left:3px solid #b91c1c}
+tr.r-window1 td:first-child,tr.r-window2 td:first-child{border-left:3px solid #e7e0d4}
+tr.r-ok td:first-child{border-left:0}
+.ss-card.r-expired{border-left-color:#b91c1c}
+.ss-card.r-window1,.ss-card.r-window2{border-left-color:#e7e0d4}
+.ss-card.r-ok{border-left-color:var(--line)}
+.rp-ok{background:#fff;--c:#6b7280}
+.rp-warn{background:#fff;--c:#b45309}
+.rp-bad{background:#fff;--c:#b91c1c}
+
+/* tables and filters: less chrome */
+th{background:transparent;color:#8b939e;font-weight:600}
+td{border-bottom-color:#f0f2f4}
+tr.unit-sec th{background:#f7f8fa;color:#6b7280;font-weight:650}
+.filters.card{padding:.85rem 1rem;background:#fff}
+.flash.warn,.tile-why{background:#fafafa;border-color:#eceef1;color:#4b5563}
+.flash.ok{background:#f7faf8;border-color:#e5eee8}
+
+/* fewer always-visible actions */
+.more-menu{position:relative;display:inline-block}
+.more-menu>summary{list-style:none}
+.more-menu>summary::-webkit-details-marker{display:none}
+.more-menu:not([open]) .more-panel{display:none}
+.more-panel{position:absolute;right:0;top:calc(100% + .35rem);z-index:12;min-width:13.5rem;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.4rem;display:flex;flex-direction:column;gap:.3rem;box-shadow:0 8px 24px rgba(16,24,40,.12)}
+.more-panel .btn, .more-panel button{width:100%;justify-content:flex-start}
+.actions{gap:.45rem;margin:.55rem 0 1rem}
+.btn.sec,button.sec{background:#fff;border-color:#e5e7eb;color:#374151}
+
+/* load tickets: quieter totals */
+.lt-stats .stat{min-height:76px}
+.lt-stats .stat-ic{background:#f3f4f6;color:#6b7280}
+.lt-list td:first-child a,.lt-list td a{color:inherit}
+#units-table td:last-child .btn{font-weight:550}
+
+.lt-list td:nth-child(3){white-space:nowrap}
+.hide-lg-due{display:none}
+@media (max-width:600px){
+  .card.table-wrap table:not(.tbl){min-width:0}
+  .card.table-wrap table#units-table{min-width:0}
+  #units-table th,#units-table td{padding:.55rem .45rem}
+  .rem-table .badge{white-space:nowrap}
+  .hide-lg-due{display:block}
+  .more-panel{position:static;box-shadow:none;margin-top:.35rem;min-width:0;width:100%}
+  .more-menu[open]{flex:1 0 100%}
+  main .dash-grid .stat,main .dash-grid .todo-tile{min-height:80px}
+}
+
+html[data-theme=dark] .stat,html[data-theme=dark] .todo-tile{--bg:var(--card);--bd:var(--line);--chip:#2a3240;--chip-ink:#c3cad6;--val:#f3f4f6}
+html[data-theme=dark] .stat.s-expired,html[data-theme=dark] .stat.s-inc,html[data-theme=dark] .stat.s-dnd,html[data-theme=dark] .todo-tile.t-due{--bg:var(--card);--bd:#6b2f3a;--chip:var(--red-chip);--chip-ink:var(--red-ink);--val:var(--red-ink)}
+html[data-theme=dark] .stat.s-window1,html[data-theme=dark] .stat.s-window2,html[data-theme=dark] .stat.s-ca,html[data-theme=dark] .stat.s-people,html[data-theme=dark] .stat.s-defects,html[data-theme=dark] .todo-tile.t-info{--bg:var(--card);--bd:var(--line);--chip:var(--amber-chip);--chip-ink:var(--amber-ink);--val:#f3f4f6}
+html[data-theme=dark] .b-ok,html[data-theme=dark] .p-green,html[data-theme=dark] .badge.b-full{background:transparent;color:#aab3c2}
+html[data-theme=dark] .more-panel{background:var(--card);border-color:var(--line)}
+html[data-theme=dark] .flash.warn,html[data-theme=dark] .tile-why{background:#1b212b;border-color:var(--line);color:var(--text)}
+html[data-theme=dark] #watermark{opacity:.08}
+html[data-theme=dark] .st-oos{color:#fca5a5}

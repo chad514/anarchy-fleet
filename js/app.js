@@ -473,7 +473,7 @@
     return { w1: w1, w2: Math.max(int(s.window_2_days) || 60, w1), k1: k1, k2: Math.max(int(s.km_window_2) || 0, k1) };
   }
   function levelLabel(l, w) { return { expired: 'Expired / overdue', window1: 'Due ≤ ' + w.w1 + ' days', window2: 'Due ≤ ' + w.w2 + ' days', ok: 'OK', unknown: 'Missing info' }[l]; }
-  function badge(l, w) { return '<span class="badge b-' + l + '">' + esc(levelLabel(l, w)) + '</span>'; }
+  function badge(l, w) { return '<span class="badge b-' + l + '">' + esc(l === 'ok' ? 'OK' : levelLabel(l, w)) + '</span>'; }
   function nextDue(sc, odo) {
     var o = { due_date: null, days_left: null, due_km: null, km_left: null }, t = today();
     if (sc.interval_days && sc.last_done_date) { o.due_date = addDays(sc.last_done_date, sc.interval_days); o.days_left = daysBetween(t, o.due_date); }
@@ -520,12 +520,12 @@
   function ago(d) { return d == null ? '' : d < 0 ? (-d) + (d === -1 ? ' day ago' : ' days ago') : d === 0 ? 'today' : 'in ' + d + (d === 1 ? ' day' : ' days'); }
   function reminderTable(items, w, showUnit, hot) {
     if (!items.length) return '<p class="muted">Nothing here. 🎉</p>';
-    return '<div class="table-wrap"><table><thead><tr>' + (showUnit ? '<th>Unit</th>' : '') + '<th>Item</th><th>Due</th><th>Status</th><th class="hide-sm">Details</th></tr></thead><tbody>' +
+    return '<div class="table-wrap"><table class="rem-table"><thead><tr>' + (showUnit ? '<th>Unit</th>' : '') + '<th>Item</th><th class="hide-sm">Due</th><th>Status</th><th class="hide-sm">Details</th></tr></thead><tbody>' +
       items.map(function (i) {
         var isHot = hot && hot.indexOf(remKey(i)) >= 0;
-        return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b>' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
-          '<td>' + esc(i.kind) + '<div class="muted">' + (i.cat === 'maintenance' ? 'Maintenance' : 'Document') + '</div></td>' +
-          '<td class="nw">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
+        return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b class="nw">' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
+          '<td>' + esc(i.kind) + (i.due_date ? '<div class="muted hide-lg-due">' + esc(i.due_date) + '</div>' : '') + '</td>' +
+          '<td class="nw hide-sm">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
           '<td>' + badge(i.level, w) + '</td><td class="hide-sm">' + esc(i.detail) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -857,8 +857,8 @@
     var title = cat === 'maintenance' ? 'Maintenance' : (cat === 'document' ? 'Insurance, registration &amp; CVIP' : 'Expiries &amp; maintenance');
     layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(activeBrand().company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' + maintScopeBar('#/dashboard', q) + why +
       '<div class="actions">' + b('#/dashboard?upcoming=1', 'All upcoming', !cat && show.length > 1) + b('#/?cat=document', 'Insurance / Reg / CVIP', cat === 'document') + b('#/?cat=maintenance', 'Maintenance', cat === 'maintenance') +
-      b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button>' +
-      (cat === 'maintenance' && RH && user ? ' ' + RH.button('sm sec', 'History').replace('id="rmh-btn"', 'id="rmh-dash-btn"') : '') + '</div>' +
+      b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<details class="more-menu"><summary class="btn sm sec">More</summary><div class="more-panel"><button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button>' +
+      (cat === 'maintenance' && RH && user ? RH.button('sm sec', 'History').replace('id="rmh-btn"', 'id="rmh-dash-btn"') : '') + '</div></details></div>' +
       (cat === 'maintenance' ? '<div class="dash-grid" id="maint-tiles">' + dashTile(repairsTile()) +
         (RH && user ? dashTile({ id: 'tile-rm-history', ic: 'clock', cls: '', val: DB.logs.length, title: 'Repairs & maintenance history', sub: 'Everything done on every unit' + (adminView() ? ', with the invoices' : ''), href: '#/rm-history' }) : '') + '</div>' : '') +
       '<div class="card">' + reminderTable(list, w, true) + '</div><p class="muted">Maintenance is flagged by date (' + w.w1 + '/' + w.w2 + ' days) or distance (' + km(w.k1) + ' / ' + km(w.k2) + ' remaining), whichever comes first. Sold units are excluded.</p>');
@@ -938,7 +938,7 @@
         html += '<tr class="unit-sec"><th colspan="10">' + esc(titles[u.type] || typeLabel(u.type)) + '</th></tr>';
         last = u.type;
       }
-      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + (adminView() && u.report_separately ? ' <span class="badge b-sep" title="Left out of the company revenue and totals">Separate</span>' : '') + '</td><td>' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
+      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + (adminView() && u.report_separately ? ' <span class="badge b-sep" title="Left out of the company revenue and totals">Separate</span>' : '') + '</td><td class="hide-sm">' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq hide-sm">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td class="hide-sm' + (u.status === 'out_of_service' ? ' st-oos' : '') + '">' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
     });
     return html;
   }
@@ -959,8 +959,8 @@
       select('Show', 'mine', [['', 'All units'], ['1', 'Mine (assigned or picked)']], q.mine) +
       '<label class="confirm" style="align-self:center"><input type="checkbox" name="dnd" value="1"' + (q.dnd === '1' ? ' checked' : '') + '> Do not drive only</label>' +
       '<button>Filter</button></form>' +
-      '<div class="actions">' + (adminView() || isLeaseAdmin() ? '<a class="btn" href="#/units/new" id="units-add">+ Add unit</a>' : '') + '<button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div>' +
-      '<div class="card table-wrap"><table><thead><tr><th>Unit</th><th>Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th>Current equipment</th><th class="hide-sm">Odometer</th><th>Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
+      '<div class="actions">' + (adminView() || isLeaseAdmin() ? '<a class="btn" href="#/units/new" id="units-add">+ Add unit</a>' : '') + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel"><button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div></details></div>' +
+      '<div class="card table-wrap"><table id="units-table"><thead><tr><th>Unit</th><th class="hide-sm">Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th class="hide-sm">Current equipment</th><th class="hide-sm">Odometer</th><th class="hide-sm">Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
       unitListRows(list, w, worst) + '</tbody></table></div>');
   };
   function unitForm(u) {
@@ -1014,7 +1014,7 @@
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
-      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + '<a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a>' + leaveBtn(u) + '</div>' + leaveConfirm(u) +
+      '<div class="actions">' + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + leaveBtn(u) + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (admin ? '<a class="btn sec" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + '<button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div></details></div>' + leaveConfirm(u) +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
