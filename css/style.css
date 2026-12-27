@@ -1223,7 +1223,6 @@ html[data-theme=dark] a.btn:not(.sec){color:#fff}
 /* ===== SAMPLE look cleanup (Chad: too busy). Look only. Red stays for expired / out of service / do-not-drive. ===== */
 :root{--bg:#f6f7f8;--line:#eceef1;--shadow:none;--shadow-h:0 1px 3px rgba(16,24,40,.06)}
 body{background:var(--bg)}
-#watermark{opacity:.08}
 .syncbar{background:transparent;border-bottom:0;padding:.2rem 1.1rem}
 .card,.list-card,.ms,.stat,.todo-tile{box-shadow:none;border-color:var(--line)}
 .card{padding:1.15rem 1.2rem}
