@@ -623,12 +623,13 @@
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
       var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
-        '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
+        '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' +
+        '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
         '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button>' +
         (A ? '<button class="btn sec" data-act="lt-nordic-export" id="lt-nordic-export">' + icon('download') + ' Nordic invoice</button>' +
           '<button class="btn sec" data-act="lt-nordic-report" id="lt-nordic-report">' + icon('fileText') + ' Billing report</button>' +
           (rvSwitch(f) ? '<button class="btn sec" data-act="lt-csv" id="lt-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lt-print">' + icon('fileText') + ' Print</button>' : '') : '') +
-        '</div></div>';
+        '</div></details></div></div>';
       var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter"><input type="hidden" name="view" value="' + (monthView ? 'month' : 'all') + '">' +
         '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, -1) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
         C.field('Month', 'month', f.month === 'all' ? '' : f.month, { type: 'month', extra: 'data-lt-auto' }) +

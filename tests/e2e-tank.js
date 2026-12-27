@@ -142,12 +142,15 @@ const dstr = d => (d instanceof Date ? d.toISOString().slice(0, 10) : d);
   let hoses = []; for (let i = 0; i < 50; i++) { hoses = await q("select item_key, doc_number, done_on::text, expires_on::text, created_by, file_paths from binder_docs where unit_id=$1 and item_key like 'hose_%' and not deleted order by doc_number", [tk]); if (hoses.length === 2) break; await wait(200); }
   ok(hoses.length === 2 && hoses[0].doc_number === 'H-1' && hoses[0].created_by === dan && hoses[0].expires_on === addMonths(monthsAgo(2), 12) && hoses[0].file_paths.length === 1 && (await q('select count(*)::int n from storage.objects where name=$1', [hoses[0].file_paths[0]]))[0].n === 1, 'back online: both hose rows (one per hose) and the cert photo uploaded');
   // Things to do
-  await go(E.p, '#/', '#todo-binder');
+  await go(E.p, '#/', '#todo');
+  await E.p.evaluate(() => { const d = document.getElementById('more-todo'); if (d) d.open = true; });
+  await E.p.waitForSelector('#todo-binder');
   const t = await E.p.evaluate(() => ({ cls: document.getElementById('todo-binder').className, txt: document.getElementById('todo-binder').textContent }));
   ok(/t-due/.test(t.cls) && /missing \/ overdue/.test(t.txt) && /due soon/.test(t.txt), 'driver Things to do: missing / overdue tank + hose items, and the due-soon count (' + t.txt + ')');
 
   // ---------- admin dashboard ----------
-  await syncNow(A.p); await go(A.p, '#/', '#tile-binder');
+  await syncNow(A.p); await go(A.p, '#/', '#more-fleet');
+  await A.p.click('#more-fleet > summary'); await A.p.waitForSelector('#tile-binder');
   ok(+(await A.p.textContent('#tile-binder b')) >= 1, 'admin dashboard: units-with-binder-gaps tile is at least 1');
   await go(A.p, '#/binder/' + tk, '#binder-summary');
   const card = await A.p.textContent('main');

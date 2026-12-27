@@ -48,7 +48,15 @@ const syncNow = async p => {
   });
   await synced(p);
 };
-const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); };
+const openLoadsMore = async p => { await p.evaluate(() => { const d = document.querySelector('.page-head .more-menu'); if (d) d.open = true; }); };
+const go = async (p, hash, sel) => {
+  await p.goto(APP + hash);
+  if (sel && /^#(lt-export|lt-nordic-export|lt-nordic-report|lt-csv|lt-print)$/.test(sel)) {
+    await p.waitForSelector('.page-head .more-menu > summary');
+    await openLoadsMore(p);
+  }
+  if (sel) await p.waitForSelector(sel, { timeout: 30000 });
+};
 const mainText = p => p.evaluate(() => document.querySelector('main').innerText.replace(/[ \t]+/g, ' '));
 const txtOf = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; }, sel);
 const money = n => '$' + (Math.round(n * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -105,8 +113,8 @@ const shot = async (p, name, phone, maxH) => {
   await syncNow(A.p);
   const tiles = p => p.evaluate(() => { const t = id => { const e = document.getElementById(id); return e ? (e.querySelector('b') || {}).textContent : null; }; return { tickets: t('lt-stat-tickets'), m3: t('lt-stat-m3'), billed: t('lt-amount') }; });
   const tickNos = p => p.evaluate(() => [...document.querySelectorAll('#lt-list tr[data-lt]')].map(r => r.children[1].innerText.replace(/\s+/g, '').replace('📷', '')).sort());
-  const xlsxOf = async (p, sel) => { const [dl] = await Promise.all([p.waitForEvent('download'), p.click(sel)]); return { name: dl.suggestedFilename(), wb: X.read(fs.readFileSync(await dl.path()), { cellDates: true }) }; };
-  const csvOf = async (p, sel) => { const [dl] = await Promise.all([p.waitForEvent('download'), p.click(sel)]); return { name: dl.suggestedFilename(), txt: fs.readFileSync(await dl.path(), 'utf8') }; };
+  const xlsxOf = async (p, sel) => { await openLoadsMore(p); const [dl] = await Promise.all([p.waitForEvent('download'), p.click(sel)]); return { name: dl.suggestedFilename(), wb: X.read(fs.readFileSync(await dl.path()), { cellDates: true }) }; };
+  const csvOf = async (p, sel) => { await openLoadsMore(p); const [dl] = await Promise.all([p.waitForEvent('download'), p.click(sel)]); return { name: dl.suggestedFilename(), txt: fs.readFileSync(await dl.path(), 'utf8') }; };
 
   // ================= 1. Chad marks Braden as a lease operator and gives him C855 and C861 =================
   await go(A.p, '#/user/' + braden, '#user-lease-operator');
@@ -159,7 +167,7 @@ const shot = async (p, name, phone, maxH) => {
   await go(A.p, '#/loads?month=' + month + '&rv=all', '#lt-approve-all'); await A.p.click('#lt-approve-all');
   await A.p.waitForFunction(() => !document.getElementById('lt-approve-all'), null, { timeout: 15000 }); await syncNow(A.p);
   ok((await q("select count(*)::int n from load_tickets where status='approved'"))[0].n === 5, 'all 5 tickets approved (rates locked)');
-  await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-go', { timeout: 6000 });
+  await openLoadsMore(A.p); await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-go', { timeout: 6000 });
   const [dlI] = await Promise.all([A.p.waitForEvent('download', { timeout: 60000 }), A.p.click('#lt-nordic-go')]);
   const wbI = X.read(fs.readFileSync(await dlI.path()), { cellDates: true });
   const invAll = wbI.SheetNames.map(n => JSON.stringify(X.utils.sheet_to_json(wbI.Sheets[n], { header: 1, defval: '' }))).join('\n');
@@ -167,6 +175,7 @@ const shot = async (p, name, phone, maxH) => {
   await go(A.p, '#/loads?view=month&month=' + month + '&rv=' + braden, '#lt-rv');
   const bBilled = num((await tiles(A.p)).billed);
   ok(await A.p.evaluate(() => !!document.querySelector('#lt-nordic-report')), 'Billing report button is there in the lease-op view');
+  await openLoadsMore(A.p);
   const [pop] = await Promise.all([A.c.waitForEvent('page', { timeout: 30000 }), A.p.click('#lt-nordic-report')]);
   await pop.waitForLoadState('domcontentloaded'); await pop.waitForSelector('.kpis', { timeout: 15000 });
   ok(/Report view: Braden Fiesel – lease operator/.test(await pop.evaluate(() => document.body.innerText)), 'Billing report states the view (Braden Fiesel – lease operator)');
@@ -179,7 +188,8 @@ const shot = async (p, name, phone, maxH) => {
 
   // ================= 4. Braden's own admin side =================
   const B = await mk();
-  await login(B.p, 'braden@anarchy.test', 'Driver123!', '#nav-lease'); await syncNow(B.p); await syncNow(B.p);
+  await login(B.p, 'braden@anarchy.test', 'Driver123!', '#tile-pretrip'); await syncNow(B.p); await syncNow(B.p);
+  ok(await B.p.evaluate(() => !!document.getElementById('nav-lease')), 'lease admin menu has Fleet dashboard');
   await go(B.p, '#/lease', '#lease-units');
   const bu = await B.p.evaluate(() => [...document.querySelectorAll('#lease-units tr[data-unit]')].map(r => r.children[0].innerText.trim()).sort());
   ok(bu.join() === 'C855,C861', 'Braden\'s dashboard lists only his units: ' + bu.join());

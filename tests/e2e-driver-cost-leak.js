@@ -54,7 +54,7 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   const errors = [];
   const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
   const mk = async () => { const c = await browser.newContext(PHONE); const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); return { c, p }; };
-  const login = async (X, email, pw, sel) => { await go(X.p, '', 'form[data-form=login]'); await X.p.fill('form[data-form=login] [name=email]', email); await X.p.fill('form[data-form=login] [name=password]', pw); await X.p.click('form[data-form=login] button'); await X.p.waitForSelector(sel || '#tile-maint'); await synced(X.p); };
+  const login = async (X, email, pw, sel) => { await go(X.p, '', 'form[data-form=login]'); await X.p.fill('form[data-form=login] [name=email]', email); await X.p.fill('form[data-form=login] [name=password]', pw); await X.p.click('form[data-form=login] button'); await X.p.waitForSelector(sel || '#tile-expired'); await synced(X.p); };
 
   const A = await mk();
   await go(A.p, '', 'form[data-form=login]'); await A.p.click('text=Create an account');

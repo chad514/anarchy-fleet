@@ -853,7 +853,7 @@ body{overflow:hidden}
 @media (min-width:1000px){body.has-nav .page-scroll>main{width:calc(100% - 240px);box-sizing:border-box}} /* fix: with the side menu, main (100% + 240px margin) ran ~160px past the right edge on 1000-1440px screens and the right side of pages was cut off */
 .page-scroll>footer{margin-top:auto}
 @media (max-width:999px){body.has-nav{padding-bottom:0}.page-scroll{padding-bottom:calc(64px + env(safe-area-inset-bottom))}}
-#watermark{background-position:center center;background-size:min(78vw,560px);opacity:.2}
+#watermark{background-position:center center;background-size:min(78vw,560px);opacity:.5}
 @media (min-width:1000px){body.has-nav #watermark{left:240px}}
 .bg-logo-preview{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.2rem 0 .4rem}
 .bg-logo-swatch{width:120px;height:96px;border:1px solid var(--line);border-radius:10px;background-color:var(--bg);background-repeat:no-repeat;background-position:center;background-size:72%;opacity:1;position:relative;overflow:hidden}
@@ -957,7 +957,7 @@ html[data-theme=dark] .pct{background:#2a3240}
 html[data-theme=dark] .sig-wrap canvas,html[data-theme=dark] .signoff-img{background:#fff}
 html[data-theme=dark] .thumb,html[data-theme=dark] .wc-thumb,html[data-theme=dark] .wc-ticket-img{background:#262e3b;border-color:#3a4454}
 /* logo background: a touch softer in dark */
-html[data-theme=dark] #watermark{opacity:.16}
+html[data-theme=dark] #watermark{opacity:.45}
 /* light / dark picker in Settings */
 .colour-mode-seg label.seg-opt{background:var(--card);color:var(--text);border-color:var(--line)}
 .colour-mode-seg label.seg-opt:has(input:checked){background:var(--primary);border-color:var(--primary);color:#fff}
@@ -1219,3 +1219,173 @@ html[data-theme=dark] .company-pill{color:#cbd5e1}
 html[data-theme=dark] .company-pill.on{background:var(--primary);color:#fff}
 @media print{.company-bar{display:none!important}}
 html[data-theme=dark] a.btn:not(.sec){color:#fff}
+
+/* ===== SAMPLE look cleanup (Chad: too busy). Look only. Red stays for expired / out of service / do-not-drive. ===== */
+:root{--bg:#f6f7f8;--line:#eceef1;--shadow:none;--shadow-h:0 1px 3px rgba(16,24,40,.06)}
+body{background:var(--bg)}
+.syncbar{background:transparent;border-bottom:0;padding:.2rem 1.1rem}
+.card,.list-card,.ms,.stat,.todo-tile{box-shadow:none;border-color:var(--line)}
+.card{padding:1.15rem 1.2rem}
+main{margin-top:1.1rem}
+h1{font-weight:650;letter-spacing:-.02em}
+h2{color:#3f4a59;font-weight:600}
+.page-lead,.muted,.tile-sub,.hint{color:#6b7280;font-weight:450}
+.page-lead{margin-bottom:1.15rem}
+
+/* tiles: white cards, dark numbers; colour only when something is actually wrong */
+.stat,.todo-tile{
+  --acc:transparent;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#f3f4f6;--chip-ink:#6b7280;
+  min-height:84px;padding:.9rem 1rem;
+}
+.stat::before,.todo-tile::before{width:3px;background:var(--acc)}
+.stat b,.todo-tile b,.dash-grid .stat b{color:#111827;font-weight:650}
+.stat-ic,.tile-ic{background:#f3f4f6;color:#6b7280}
+.stat.s-ok,.stat.s-comp,.todo-tile.t-done,.stat.s-units,.stat.s-loads,.stat.s-equip,.stat.s-inspect,.stat.s-flha,.stat.s-binder,.stat.s-mine,.stat.s-missing,.stat.s-action{
+  --acc:transparent;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#f3f4f6;--chip-ink:#6b7280
+}
+.todo-tile.t-done b,.stat.s-ok b,.stat.s-comp b{color:#111827}
+.stat.s-expired,.stat.s-inc,.stat.s-dnd,.todo-tile.t-due{
+  --acc:#b91c1c;--val:#b91c1c;--bg:#fff;--bd:#f0d4d4;--chip:#fef2f2;--chip-ink:#b91c1c
+}
+.todo-tile.t-due b{color:#b91c1c}
+.stat.s-window1,.stat.s-window2,.stat.s-ca,.stat.s-people,.stat.s-defects,.todo-tile.t-info{
+  --acc:#b45309;--val:#111827;--bg:#fff;--bd:var(--line);--chip:#fff7ed;--chip-ink:#b45309
+}
+.todo-tile.t-info b{color:#111827}
+main .dash-grid{gap:.85rem;margin-bottom:1.6rem}
+h2.dash-h{margin:1.7rem 0 .7rem;letter-spacing:.08em}
+
+/* badges: OK and submitted stay quiet; red only for expired / do-not-drive */
+.badge,.pill{font-weight:600;padding:.1rem .5rem}
+.badge::before,.pill::before{width:5px;height:5px;opacity:.7}
+.b-ok,.p-green,.badge.b-full{background:transparent;color:#6b7280;font-weight:550;padding-left:0}
+.b-ok::before,.p-green::before,.badge.b-full::before{display:none}
+.b-window1,.p-amber,.badge.b-wait{background:#fff7ed;color:#9a3412}
+.b-window2{background:#f8f5ee;color:#78716c}
+.b-unknown,.p-grey{background:#f3f4f6;color:#6b7280}
+.p-blue,.badge.b-sep{background:#f3f4f6;color:#4b5563}
+.b-expired,.p-red{background:#fef2f2;color:#b91c1c}
+.badge.b-dnd{background:#b91c1c;color:#fff}
+.st-oos{color:#b91c1c;font-weight:650}
+
+/* rows: red bar only when expired; due-soon is a quiet amber bar */
+tr.r-expired td:first-child{border-left:3px solid #b91c1c}
+tr.r-window1 td:first-child,tr.r-window2 td:first-child{border-left:3px solid #e7e0d4}
+tr.r-ok td:first-child{border-left:0}
+.ss-card.r-expired{border-left-color:#b91c1c}
+.ss-card.r-window1,.ss-card.r-window2{border-left-color:#e7e0d4}
+.ss-card.r-ok{border-left-color:var(--line)}
+.rp-ok{background:#fff;--c:#6b7280}
+.rp-warn{background:#fff;--c:#b45309}
+.rp-bad{background:#fff;--c:#b91c1c}
+
+/* tables and filters: less chrome */
+th{background:transparent;color:#8b939e;font-weight:600}
+td{border-bottom-color:#f0f2f4}
+tr.unit-sec th{background:#f7f8fa;color:#6b7280;font-weight:650}
+.filters.card{padding:.85rem 1rem;background:#fff}
+.flash.warn,.tile-why{background:#fafafa;border-color:#eceef1;color:#4b5563}
+.flash.ok{background:#f7faf8;border-color:#e5eee8}
+
+/* fewer always-visible actions */
+.more-menu{position:relative;display:inline-block}
+.more-menu>summary{list-style:none}
+.more-menu>summary::-webkit-details-marker{display:none}
+.more-menu:not([open]) .more-panel{display:none}
+.more-panel{position:absolute;right:0;top:calc(100% + .35rem);z-index:12;min-width:13.5rem;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.4rem;display:flex;flex-direction:column;gap:.3rem;box-shadow:0 8px 24px rgba(16,24,40,.12)}
+.more-panel .btn, .more-panel button{width:100%;justify-content:flex-start}
+.actions{gap:.45rem;margin:.55rem 0 1rem}
+.btn.sec,button.sec{background:#fff;border-color:#e5e7eb;color:#374151}
+
+/* load tickets: quieter totals */
+.lt-stats .stat{min-height:76px}
+.lt-stats .stat-ic{background:#f3f4f6;color:#6b7280}
+.lt-list td:first-child a,.lt-list td a{color:inherit}
+#units-table td:last-child .btn{font-weight:550}
+
+.lt-list td:nth-child(3){white-space:nowrap}
+.hide-lg-due{display:none}
+@media (max-width:600px){
+  .card.table-wrap table:not(.tbl){min-width:0}
+  .card.table-wrap table#units-table{min-width:0}
+  #units-table th,#units-table td{padding:.55rem .45rem}
+  .rem-table .badge{white-space:nowrap}
+  .hide-lg-due{display:block}
+  .more-panel{position:static;box-shadow:none;margin-top:.35rem;min-width:0;width:100%}
+  .more-menu[open]{flex:1 0 100%}
+  main .dash-grid .stat,main .dash-grid .todo-tile{min-height:80px}
+}
+
+html[data-theme=dark] .stat,html[data-theme=dark] .todo-tile{--bg:var(--card);--bd:var(--line);--chip:#2a3240;--chip-ink:#c3cad6;--val:#f3f4f6}
+html[data-theme=dark] .stat.s-expired,html[data-theme=dark] .stat.s-inc,html[data-theme=dark] .stat.s-dnd,html[data-theme=dark] .todo-tile.t-due{--bg:var(--card);--bd:#6b2f3a;--chip:var(--red-chip);--chip-ink:var(--red-ink);--val:var(--red-ink)}
+html[data-theme=dark] .stat.s-window1,html[data-theme=dark] .stat.s-window2,html[data-theme=dark] .stat.s-ca,html[data-theme=dark] .stat.s-people,html[data-theme=dark] .stat.s-defects,html[data-theme=dark] .todo-tile.t-info{--bg:var(--card);--bd:var(--line);--chip:var(--amber-chip);--chip-ink:var(--amber-ink);--val:#f3f4f6}
+html[data-theme=dark] .b-ok,html[data-theme=dark] .p-green,html[data-theme=dark] .badge.b-full{background:transparent;color:#aab3c2}
+html[data-theme=dark] .more-panel{background:var(--card);border-color:var(--line)}
+html[data-theme=dark] .flash.warn,html[data-theme=dark] .tile-why{background:#1b212b;border-color:var(--line);color:var(--text)}
+html[data-theme=dark] .st-oos{color:#fca5a5}
+
+/* ===== SAMPLE look v2: fewer tiles, section More, menu drop-downs. Layout only. ===== */
+.topbar{border-bottom:3px solid var(--primary)}
+nav#nav details.nav-drop{display:flex;flex-direction:column}
+nav#nav details.nav-drop>summary.nav-h{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between}
+nav#nav details.nav-drop>summary.nav-h::-webkit-details-marker{display:none}
+nav#nav details.nav-drop>summary.nav-h::after{content:"";width:.45rem;height:.45rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);opacity:.55;margin-right:.35rem}
+nav#nav details.nav-drop[open]>summary.nav-h::after{transform:rotate(45deg)}
+nav#nav details.nav-drop:not([open])>:not(summary){display:none}
+
+.dash-sec{margin:0 0 1.35rem}
+.dash-sec .dash-h{margin:1.15rem 0 .65rem}
+.sec-flag{font-size:.72rem;font-weight:650;letter-spacing:0;text-transform:none;border-radius:999px;padding:.08rem .45rem}
+.sec-flag.bad{background:#fef2f2;color:#b91c1c}
+.sec-flag.soon{background:#fff7ed;color:#9a3412}
+main .dash-sec .dash-grid{display:flex;flex-direction:column;gap:.55rem;margin-bottom:.55rem}
+main .dash-sec .dash-grid>:last-child:nth-child(odd){grid-column:auto}
+main .dash-sec .stat.dash-row,main .dash-sec .todo-tile.dash-row{
+  display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:.75rem;
+  min-height:72px;padding:.85rem 1rem;justify-content:stretch
+}
+main .dash-sec .dash-row .stat-ic,main .dash-sec .dash-row .tile-ic{
+  position:static;width:36px;height:36px;padding:7px;margin:0
+}
+main .dash-sec .dash-copy{display:flex;flex-direction:column;gap:.1rem;min-width:0}
+main .dash-sec .dash-name{font-weight:650;color:#111827;font-size:.98rem}
+main .dash-sec .dash-row b,main .dash-sec .dash-grid .stat.dash-row b{
+  font-size:1.35rem;line-height:1.2;padding:0;margin:0;text-align:right;color:#111827
+}
+main .dash-sec .dash-row b.lbl{font-size:1rem}
+main .dash-sec .tile-sub{margin:0}
+
+.dash-more{margin:.15rem 0 .4rem}
+.dash-more>summary{list-style:none;cursor:pointer}
+.dash-more>summary::-webkit-details-marker{display:none}
+.dash-more:not([open])>:not(summary){display:none}
+.dash-more-sum{
+  display:flex;align-items:center;gap:.55rem;min-height:48px;padding:.55rem .9rem;
+  background:#f3f4f6;border:1px solid var(--line);border-radius:12px;color:#4b5563;font-weight:650
+}
+.dash-more[open] .dash-more-sum{margin-bottom:.55rem;background:#fff}
+.dash-more-grid .dash-row{opacity:.92;min-height:64px}
+
+.admin-block{background:#2b2b2b;color:#fff;border-radius:16px;padding:1rem 1rem 1.05rem;margin:.2rem 0 1.2rem}
+.admin-h{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin:0 0 .75rem;color:#fff}
+.admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:.55rem}
+.admin-pill{display:flex;align-items:center;gap:.5rem;background:#fff;color:#1f2937;text-decoration:none;border-radius:999px;padding:.7rem .85rem;font-weight:650;min-height:48px}
+.admin-pill .ic{width:18px;height:18px;color:#4b5563}
+.admin-pill .nav-n{margin-left:auto}
+.dash-links{display:flex;flex-wrap:wrap;gap:.85rem 1.1rem;margin:1.2rem 0 .4rem}
+.dash-links a{color:#4b5563;text-decoration:none;font-weight:600}
+
+@media (max-width:799px){
+  main .dash-sec .dash-more-grid{display:flex;flex-direction:column}
+}
+@media (min-width:800px){
+  main .dash-sec .dash-main,main .dash-sec .dash-more-grid{display:flex;flex-direction:column;gap:.55rem}
+}
+
+html[data-theme=dark] .dash-more-sum{background:#232a36;border-color:var(--line);color:#d1d7e0}
+html[data-theme=dark] .dash-sec .dash-name,html[data-theme=dark] main .dash-sec .dash-row b{color:#f3f4f6}
+html[data-theme=dark] .admin-block{background:#161b22}
+html[data-theme=dark] .admin-pill{background:#232a36;color:#f3f4f6}
+html[data-theme=dark] .dash-links a{color:#c3cad6}
+html[data-theme=dark] .sec-flag.bad{background:#3f1d24;color:#fca5a5}
+html[data-theme=dark] .sec-flag.soon{background:#3a2a16;color:#fdba74}

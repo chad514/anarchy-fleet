@@ -89,6 +89,7 @@ const syncNow = async p => {
   const menu = await p.evaluate(() => Array.from(document.querySelectorAll('#nav .nav-t')).map(a => (a.textContent || '').trim()).filter(Boolean));
   ok(menu.includes('Report a bug') && menu.includes('Log out') && !menu.includes('Settings') && !menu.includes('Users'), 'driver menu is the drivers one: no Settings or Users, still has My account: ' + menu.slice(-7).join(' | '));
   ok(menu.includes('My account'), 'My account is in the driver menu');
+  await p.evaluate(() => { const a = document.querySelector('#nav a[href="#/account"]'); const d = a && a.closest('details'); if (d) d.open = true; });
   await p.click('#nav a[href="#/account"]'); await p.waitForSelector('#colour-mode-card');
   ok(await p.evaluate(() => document.querySelectorAll('#colour-mode-seg input[data-colour-mode]').length === 3 && /Light/.test(document.getElementById('colour-mode-seg').textContent) && /Dark/.test(document.getElementById('colour-mode-seg').textContent) && /Match phone/.test(document.getElementById('colour-mode-seg').textContent)), 'My account has Light / Dark / Match phone');
   ok((await look()).t !== 'dark' && await p.evaluate(() => document.querySelector('#colour-mode-seg input[value=light]').checked), 'default is Light');

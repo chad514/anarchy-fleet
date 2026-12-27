@@ -105,7 +105,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   // ---------- 2. start: pick the unit, then tick what is being fixed ----------
   const P = await mk(phone);
   await go(P.p, '', 'form[data-form=login]'); await P.p.fill('form[data-form=login] [name=email]', 'owner@anarchy.test'); await P.p.fill('form[data-form=login] [name=password]', 'OwnerPass1!');
-  await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('#tile-maint'); await synced(P.p);
+  await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('#tile-expired'); await synced(P.p);
   await go(P.p, '#/repairs?unit=' + U['T-101'], '#rp-unit'); await P.p.evaluate(() => document.getElementById('rp-unit').scrollIntoView());
   await shot(P.p, 'wo-01-repairs-start-phone');
   await P.p.click('#rp-unit #wo-start-btn'); await P.p.waitForSelector('#wo-form');

@@ -76,7 +76,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await go(A.p, '#/?cat=maintenance', '#tile-repairs');
   let tile = await A.p.evaluate(() => { const a = document.getElementById('tile-repairs'); return { href: a.getAttribute('href'), text: a.innerText.replace(/\s+/g, ' ').trim() }; });
   console.log(tile);
-  ok(/Repairs needed/.test(tile.text) && /^1\b/.test(tile.text) && /1 unit with open repairs/.test(tile.text), 'Maintenance page has a Repairs needed tile counting 1 unit with open repairs (the pre-trip defect)');
+  ok(/Repairs needed/.test(tile.text) && /\b1\b/.test(tile.text) && /1 unit with open repairs/.test(tile.text), 'Maintenance page has a Repairs needed tile counting 1 unit with open repairs (the pre-trip defect)');
   await shot(A.p, 'repairs-01-maintenance-desktop', true);
   await A.p.click('#tile-repairs'); await A.p.waitForSelector('#repair-sheet');
   ok(await A.p.evaluate(() => /Repairs needed/.test(document.querySelector('h1').innerText)), 'tile opens the Repairs needed page');
@@ -145,7 +145,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   // ---------- phone ----------
   const P = await mk(phone);
   await go(P.p, '', 'form[data-form=login]'); await P.p.fill('form[data-form=login] [name=email]', 'owner@anarchy.test'); await P.p.fill('form[data-form=login] [name=password]', 'OwnerPass1!');
-  await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('#tile-maint'); await synced(P.p);
+  await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('#tile-expired'); await synced(P.p);
   await go(P.p, '#/?cat=maintenance', '#tile-repairs'); await shot(P.p, 'repairs-01-maintenance-phone');
   await go(P.p, '#/repairs', '.rp-tile'); await shot(P.p, 'repairs-02-sheet-phone');
   await P.p.evaluate(() => document.querySelector('.rp-grid').scrollIntoView()); await shot(P.p, 'repairs-03-tiles-phone');

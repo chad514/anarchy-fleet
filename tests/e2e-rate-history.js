@@ -47,7 +47,16 @@ const syncNow = async p => {
   });
   await synced(p);
 };
-const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); await wait(250); };
+const openLoadsMore = async p => { await p.evaluate(() => { const d = document.querySelector('.page-head .more-menu'); if (d) d.open = true; }); };
+const go = async (p, hash, sel) => {
+  await p.goto(APP + hash);
+  if (sel && /^#(lt-export|lt-nordic-export|lt-nordic-report|lt-csv|lt-print)$/.test(sel)) {
+    await p.waitForSelector('.page-head .more-menu > summary');
+    await openLoadsMore(p);
+  }
+  if (sel) await p.waitForSelector(sel, { timeout: 30000 });
+  await wait(250);
+};
 const NOANIM = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}';
 const shot = async (p, name, full) => {
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -262,7 +271,7 @@ const NEXT_JAN = (new Date().getFullYear() + 1) + '-01-01';
 
   // ---------- Nordic export (July): FSC on line-haul + wait at the client's %, wait at the July rate ----------
   await go(A.p, '#/loads?month=2026-07', '#lt-nordic-export');
-  await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-dialog');
+  await openLoadsMore(A.p); await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-dialog');
   await A.p.fill('#lt-nordic-invoice-no', '200');
   const [dl] = await Promise.all([A.p.waitForEvent('download', { timeout: 45000 }), A.p.click('#lt-nordic-go')]);
   const wb = X.read(fs.readFileSync(await dl.path()), { cellDates: true });

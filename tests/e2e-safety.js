@@ -37,6 +37,7 @@ async function sign(p, sel) {
   await p.mouse.up();
 }
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
+const reveal = async (p, id) => { await p.evaluate(id => { const el = document.getElementById(id); const d = el && el.closest('details'); if (d) d.open = true; }, id); };
 
 (async () => {
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:54329/fleet?host=/tmp' }); await db.connect();
@@ -134,6 +135,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
 
   // sign the policy with no service
   await E.c.setOffline(true); await ctl('down');
+  await reveal(E.p, 'todo-docs');
   await E.p.click('#todo-docs'); await E.p.waitForSelector('#sign-form');
   await E.p.click('#sign-form button.big'); await E.p.waitForSelector('.sf-errors');
   ok(await E.p.evaluate(() => /Tick the box/.test(document.querySelector('.sf-errors').textContent) && /Sign with your finger/.test(document.querySelector('.sf-errors').textContent)), 'signing without ticking the box or drawing a signature is refused');
@@ -144,7 +146,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(lp.n === 2 && lp.files.length === 1 && lp.files[0].indexOf('sig/' + wes + '/') === 0 && (await q('select count(*)::int n from acknowledgements'))[0].n === 0, 'signed offline: signature + sign-off waiting on the phone, nothing on the server yet');
 
   // report an incident with a photo, still offline
-  await go(E.p, '#/', '#todo'); await E.p.click('#go-incident'); await E.p.waitForSelector('form[data-form=sf-incident]');
+  await go(E.p, '#/', '#todo'); await reveal(E.p, 'go-incident'); await E.p.click('#go-incident'); await E.p.waitForSelector('form[data-form=sf-incident]');
   await E.p.selectOption('[name=incident_type]', 'vehicle_collision');
   await E.p.fill('[name=location]', 'Hwy 22 south of Mayerthorpe');
   await E.p.fill('[name=description]', 'Backed into the yard gate post while turning around. Right rear marker light broken, gate post bent.');
@@ -170,6 +172,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(await E.p.evaluate(() => document.getElementById('todo-docs').classList.contains('t-done')), 'the policy tile turns green once signed');
 
   // bulletin acknowledgement
+  await reveal(E.p, 'todo-bulletins');
   await E.p.click('#todo-bulletins'); await E.p.waitForSelector('#ack-bulletin'); ok(/^#\/bulletin\/[0-9a-f-]{36}$/.test(await E.p.evaluate(() => location.hash)), 'the one waiting bulletin opens straight from its tile'); await E.p.click('#ack-bulletin'); await E.p.waitForSelector('text=bulletin acknowledged'); await synced(E.p);
   ok((await q("select count(*)::int n from acknowledgements where kind='bulletin' and worker_id=$1", [wes]))[0].n === 1, 'worker acknowledges the bulletin (read receipt on the server)');
 
@@ -184,6 +187,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(await E.p.evaluate(() => document.getElementById('todo-training').classList.contains('t-done') && document.getElementById('todo-bulletins').classList.contains('t-done')), 'training and bulletin tiles are done');
 
   // FLHA
+  await reveal(E.p, 'go-flha');
   await E.p.click('#go-flha'); await E.p.waitForSelector('form[data-form=sf-flha]');
   await E.p.fill('[name=job]', 'Haul pipe to 12-34 lease'); await E.p.check('[name=hz][value=weather]'); await E.p.fill('[name=ctl_weather]', 'Chains on, reduce speed');
   await E.p.check('[name=hz][value=powerlines]'); await E.p.fill('[name=ctl_powerlines]', 'Spotter, keep 7 m away');
@@ -206,7 +210,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   await A.p.selectOption('[data-form=sf-investigate] [name=status]', 'closed'); await A.p.click('[data-form=sf-investigate] button'); await A.p.waitForSelector('.sf-errors');
   ok(await A.p.evaluate(() => /Close the 1 open corrective action first/.test(document.querySelector('.sf-errors').textContent)), 'an incident cannot be closed while a corrective action is open');
   // worker completes it
-  await syncNow(E.p); await go(E.p, '#/', '#todo-actions');
+  await syncNow(E.p); await go(E.p, '#/', '#todo'); await reveal(E.p, 'todo-actions'); await E.p.waitForSelector('#todo-actions');
   await E.p.click('#todo-actions'); await E.p.waitForSelector('form[data-form=sf-action-update]'); ok(/^#\/action\/[0-9a-f-]{36}$/.test(await E.p.evaluate(() => location.hash)), 'the one corrective action opens straight from its tile');
   ok(await E.p.evaluate(() => ![...document.querySelectorAll('[name=status] option')].some(o => o.value === 'closed')), 'the worker cannot close it themselves (only mark it done)');
   await E.p.selectOption('[name=status]', 'done'); await E.p.fill('[name=completion_note]', 'Talked with dispatch: spotter for all yard backing.'); await E.p.click('form[data-form=sf-action-update] button'); await E.p.waitForSelector('text=Saved'); await synced(E.p);

@@ -75,7 +75,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await go(D.p, '#/loads', 'h1');
   await D.p.click('#footer-bug'); await D.p.waitForSelector('#bug-form');
   const meta = await D.p.evaluate(() => document.getElementById('bug-meta').innerText.replace(/\s+/g, ' '));
-  ok(/Kyle Gross/.test(meta) && /v100/.test(meta), 'form auto-captures the driver name and app version');
+  ok(/Kyle Gross/.test(meta) && /v101/.test(meta), 'form auto-captures the driver name and app version');
   ok(/#\/loads/.test(meta), 'form auto-captures the page the driver was on (' + meta + ')');
   ok(/Mozilla|Chrome|Linux/.test(meta), 'form auto-captures the device / browser');
 
@@ -94,7 +94,9 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await go(P.p, '', 'form[data-form=login]');
   await P.p.fill('form[data-form=login] [name=email]', 'kyle@anarchy.test'); await P.p.fill('form[data-form=login] [name=password]', 'Driver123!');
   await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('button.menu'); await synced(P.p);
-  await P.p.click('.menu'); await P.p.waitForSelector('#nav-bug-new');
+  await P.p.click('.menu'); await P.p.waitForSelector('#nav');
+  await P.p.evaluate(() => { const a = document.getElementById('nav-bug-new'); const d = a && a.closest('details'); if (d) d.open = true; });
+  await P.p.waitForSelector('#nav-bug-new');
   await P.p.click('#nav-bug-new'); await P.p.waitForSelector('#bug-form');
   await P.p.fill('#bug-form [name=what_went_wrong]', 'The Loads page would not open after I tapped My load tickets.');
   await P.p.fill('#bug-form [name=steps]', '1. Open the app\n2. Tap My load tickets\n3. The page stays blank');
@@ -122,7 +124,7 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
 
   const rows = await q('select * from bug_reports');
   ok(rows.length === 1 && rows[0].reported_by === kyle && rows[0].status === 'open', 'one open report is stored for Kyle');
-  ok(rows[0].app_version === 'v100' && /#\/loads/.test(rows[0].page || ''), 'stored report has app version v94 and the Loads page');
+  ok(rows[0].app_version === 'v101' && /#\/loads/.test(rows[0].page || ''), 'stored report has app version v94 and the Loads page');
   ok(rows[0].screenshot_path && rows[0].screenshot_path.indexOf('bugs/' + kyle + '/') === 0, 'screenshot path is in the private bugs/ bucket folder');
   ok(!rows[0].emailed_at && !rows[0].email_error, 'no email was attempted (emailed_at and email_error stay empty)');
 

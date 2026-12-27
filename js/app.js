@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v100'; // keep in step with sw.js cache VERSION fleet-sync-v94
+  var APP_VERSION = 'v101'; // keep in step with sw.js cache VERSION fleet-sync-v94
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -473,7 +473,7 @@
     return { w1: w1, w2: Math.max(int(s.window_2_days) || 60, w1), k1: k1, k2: Math.max(int(s.km_window_2) || 0, k1) };
   }
   function levelLabel(l, w) { return { expired: 'Expired / overdue', window1: 'Due ≤ ' + w.w1 + ' days', window2: 'Due ≤ ' + w.w2 + ' days', ok: 'OK', unknown: 'Missing info' }[l]; }
-  function badge(l, w) { return '<span class="badge b-' + l + '">' + esc(levelLabel(l, w)) + '</span>'; }
+  function badge(l, w) { return '<span class="badge b-' + l + '">' + esc(l === 'ok' ? 'OK' : levelLabel(l, w)) + '</span>'; }
   function nextDue(sc, odo) {
     var o = { due_date: null, days_left: null, due_km: null, km_left: null }, t = today();
     if (sc.interval_days && sc.last_done_date) { o.due_date = addDays(sc.last_done_date, sc.interval_days); o.days_left = daysBetween(t, o.due_date); }
@@ -520,12 +520,12 @@
   function ago(d) { return d == null ? '' : d < 0 ? (-d) + (d === -1 ? ' day ago' : ' days ago') : d === 0 ? 'today' : 'in ' + d + (d === 1 ? ' day' : ' days'); }
   function reminderTable(items, w, showUnit, hot) {
     if (!items.length) return '<p class="muted">Nothing here. 🎉</p>';
-    return '<div class="table-wrap"><table><thead><tr>' + (showUnit ? '<th>Unit</th>' : '') + '<th>Item</th><th>Due</th><th>Status</th><th class="hide-sm">Details</th></tr></thead><tbody>' +
+    return '<div class="table-wrap"><table class="rem-table"><thead><tr>' + (showUnit ? '<th>Unit</th>' : '') + '<th>Item</th><th class="hide-sm">Due</th><th>Status</th><th class="hide-sm">Details</th></tr></thead><tbody>' +
       items.map(function (i) {
         var isHot = hot && hot.indexOf(remKey(i)) >= 0;
-        return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b>' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
-          '<td>' + esc(i.kind) + '<div class="muted">' + (i.cat === 'maintenance' ? 'Maintenance' : 'Document') + '</div></td>' +
-          '<td class="nw">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
+        return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b class="nw">' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
+          '<td>' + esc(i.kind) + (i.due_date ? '<div class="muted hide-lg-due">' + esc(i.due_date) + '</div>' : '') + '</td>' +
+          '<td class="nw hide-sm">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
           '<td>' + badge(i.level, w) + '</td><td class="hide-sm">' + esc(i.detail) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -718,20 +718,24 @@
       if (href === '#/bug/new' && path === '#/bug/new') on = true;
       return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
     };
-    var sec = function (title, links) { return '<div class="nav-sec"><div class="nav-h">' + esc(title) + '</div>' + links.join('') + '</div>'; };
+    var sec = function (title, links, drop) {
+      var head = drop ? '<summary class="nav-h">' + esc(title) + '</summary>' : '<div class="nav-h">' + esc(title) + '</div>';
+      var open = drop && links.some(function (html) { return html.indexOf(' class="on"') >= 0; });
+      return (drop ? '<details class="nav-sec nav-drop"' + (open ? ' open' : '') + '>' : '<div class="nav-sec">') + head + links.join('') + (drop ? '</details>' : '</div>');
+    };
     return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
       sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
-      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')]) : '') +
-      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')]) : '') +
-      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), L('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')]) : '') +
+      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')], true) : '') +
+      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')], true) : '') +
+      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), L('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')], true) : '') +
       sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')]) +
+        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')], true) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
-        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')]) +
+        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')], true) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
-        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')]) +
-      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/lease-log', 'Lease admin changes', 0, 'nav-lease-log', 'list'), L('#/settings', 'Settings', 0, '', 'settings'), L('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([L('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>'])) +
+        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')], true) +
+      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/lease-log', 'Lease admin changes', 0, 'nav-lease-log', 'list'), L('#/settings', 'Settings', 0, '', 'settings'), L('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([L('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>']), true) +
       '</nav>';
   }
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
@@ -805,12 +809,50 @@
   function dashTile(t) {
     var kind = t.cls && t.cls.indexOf('t-') === 0 ? 'todo-tile ' + t.cls : 'stat ' + (t.cls || '');
     var icCls = (t.cls && t.cls.indexOf('t-') === 0) ? 'tile-ic' : 'stat-ic';
-    return '<a class="' + kind + '" href="' + t.href + '"' + (t.id ? ' id="' + t.id + '"' : '') + '>' +
-      icon(t.ic, icCls) + '<b' + (t.valCls ? ' class="' + t.valCls + '"' : '') + '>' + esc(String(t.val)) + '</b>' +
-      esc(t.title) + (t.sub ? '<div class="tile-sub">' + esc(t.sub) + '</div>' : '') + '</a>';
+    return '<a class="' + kind + ' dash-row" href="' + t.href + '"' + (t.id ? ' id="' + t.id + '"' : '') + '>' +
+      icon(t.ic, icCls) + '<span class="dash-copy"><span class="dash-name">' + esc(t.title) + '</span>' +
+      (t.sub ? '<span class="tile-sub">' + esc(t.sub) + '</span>' : '') + '</span>' +
+      '<b' + (t.valCls ? ' class="' + t.valCls + '"' : '') + '>' + esc(String(t.val)) + '</b></a>';
   }
   function dashGroup(title, tiles, extra) {
     return '<h2 class="dash-h">' + title + (extra || '') + '</h2><div class="dash-grid">' + tiles.map(dashTile).join('') + '</div>';
+  }
+  function tileUrgent(t) {
+    var c = ' ' + String((t && t.cls) || '') + ' ';
+    if (/ (s-expired|s-dnd|s-inc|t-due) /.test(c)) return 'bad';
+    if (/ (s-window1|s-window2|s-defects|s-ca|s-people|s-missing|s-binder|t-info) /.test(c)) return 'soon';
+    return '';
+  }
+  function sectionFlag(tiles) {
+    var bad = 0, soon = 0;
+    (tiles || []).forEach(function (t) { var u = tileUrgent(t); if (u === 'bad') bad++; else if (u === 'soon') soon++; });
+    if (bad) return '<span class="sec-flag bad">' + bad + ' need attention</span>';
+    if (soon) return '<span class="sec-flag soon">' + soon + ' due soon</span>';
+    return '';
+  }
+  function dashSection(title, main, more, opts) {
+    opts = opts || {};
+    var flag = sectionFlag(more);
+    var html = '<section class="dash-sec"' + (opts.id ? ' id="' + opts.id + '"' : '') + '><h2 class="dash-h">' + title + flag + (opts.extra || '') + '</h2>' +
+      '<div class="dash-grid dash-main' + (opts.gridClass ? ' ' + opts.gridClass : '') + '"' + (opts.gridId ? ' id="' + opts.gridId + '"' : '') + '>' + (main || []).map(dashTile).join('') + '</div>';
+    if (more && more.length) {
+      html += '<details class="dash-more"' + (opts.moreId ? ' id="' + opts.moreId + '"' : '') + '><summary class="dash-more-sum"><span>More</span><span class="muted">' + more.length + '</span>' + flag + '</summary>' +
+        '<div class="dash-grid dash-more-grid">' + more.map(dashTile).join('') + '</div></details>';
+    }
+    return html + '</section>';
+  }
+  function adminBlock() {
+    if (!adminView()) return '';
+    var n = openBugCount();
+    return '<section class="admin-block" id="admin-block"><div class="admin-h">Administration</div><div class="admin-grid">' +
+      '<a class="admin-pill" href="#/users">' + icon('users') + '<span>Users</span></a>' +
+      '<a class="admin-pill" href="#/settings">' + icon('settings') + '<span>Settings</span></a>' +
+      '<a class="admin-pill" href="#/bugs">' + icon('alert') + '<span>Bug reports</span>' + (n ? ' <span class="nav-n">' + n + '</span>' : '') + '</a>' +
+      '<a class="admin-pill" href="#/lease-log">' + icon('list') + '<span>Lease changes</span></a>' +
+      '</div></section>';
+  }
+  function dashLinks() {
+    return '<p class="dash-links"><a href="#/sync">Sync</a><a href="#/account">My account</a><a href="#/bug/new">Report a bug</a></p>';
   }
   function dashTone(n, bad, warn, ok) {
     if (n > 0 && bad) return bad;
@@ -857,8 +899,8 @@
     var title = cat === 'maintenance' ? 'Maintenance' : (cat === 'document' ? 'Insurance, registration &amp; CVIP' : 'Expiries &amp; maintenance');
     layout(q.level || q.cat ? title : 'Reminders', '<div class="page-head"><div><div class="eyebrow">' + (adminView() ? 'Dashboard' : 'Expiries') + ' · ' + esc(activeBrand().company_name) + '</div><h1>Reminders <span class="muted">as of ' + t + '</span></h1></div></div>' + maintScopeBar('#/dashboard', q) + why +
       '<div class="actions">' + b('#/dashboard?upcoming=1', 'All upcoming', !cat && show.length > 1) + b('#/?cat=document', 'Insurance / Reg / CVIP', cat === 'document') + b('#/?cat=maintenance', 'Maintenance', cat === 'maintenance') +
-      b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button>' +
-      (cat === 'maintenance' && RH && user ? ' ' + RH.button('sm sec', 'History').replace('id="rmh-btn"', 'id="rmh-dash-btn"') : '') + '</div>' +
+      b('#/?level=unknown', 'Missing dates (' + count('unknown') + ')', q.level === 'unknown') + '<details class="more-menu"><summary class="btn sm sec">More</summary><div class="more-panel"><button class="btn sm sec" data-act="csv-expiries">⬇ Export CSV</button>' +
+      (cat === 'maintenance' && RH && user ? RH.button('sm sec', 'History').replace('id="rmh-btn"', 'id="rmh-dash-btn"') : '') + '</div></details></div>' +
       (cat === 'maintenance' ? '<div class="dash-grid" id="maint-tiles">' + dashTile(repairsTile()) +
         (RH && user ? dashTile({ id: 'tile-rm-history', ic: 'clock', cls: '', val: DB.logs.length, title: 'Repairs & maintenance history', sub: 'Everything done on every unit' + (adminView() ? ', with the invoices' : ''), href: '#/rm-history' }) : '') + '</div>' : '') +
       '<div class="card">' + reminderTable(list, w, true) + '</div><p class="muted">Maintenance is flagged by date (' + w.w1 + '/' + w.w2 + ' days) or distance (' + km(w.k1) + ' / ' + km(w.k2) + ' remaining), whichever comes first. Sold units are excluded.</p>');
@@ -885,43 +927,50 @@
     var todayEq = equipRows().filter(function (e) { return isToday(e.selected_at) && equipUnits(e).length; });
     var loads = LT ? LT.monthSum() : { n: 0, m3: 0, amt: 0 };
     var st = SF && SF.dashStats ? SF.dashStats() : null;
-    var rem = [
+    var dueSoon = w1.concat(w2);
+    var fleetMain = [
       { id: 'tile-expired', ic: 'alert', cls: dashTone(expired.length, 's-expired'), val: expired.length, title: 'Expired / overdue', sub: expired.length ? itemBits(expired) : 'Nothing expired', href: remHref(expired, '#/?level=expired') },
-      { id: 'tile-w1', ic: 'clock', cls: dashTone(w1.length, 's-window1'), val: w1.length, title: 'Due ≤ ' + w.w1 + ' days', sub: w1.length ? (docs.filter(function (i) { return i.level === 'window1'; }).length + ' documents, ' + maint.filter(function (i) { return i.level === 'window1'; }).length + ' services') : 'Nothing due in ' + w.w1 + ' days', href: remHref(w1, '#/?level=window1') },
-      { id: 'tile-w2', ic: 'calendar', cls: dashTone(w2.length, 's-window2'), val: w2.length, title: 'Due ≤ ' + w.w2 + ' days', sub: w2.length ? itemBits(w2) : 'Nothing due in ' + w.w2 + ' days', href: remHref(w2, '#/?level=window2') },
-      { id: 'tile-missing', ic: 'search', cls: dashTone(missing.length, 's-missing'), val: missing.length, title: 'Missing dates', sub: missing.length ? itemBits(missing) : 'Every unit has dates on file', href: remHref(missing, '#/?level=unknown') },
-      { id: 'tile-docs', ic: 'fileText', cls: dashTone(docs.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: docs.length, title: 'Insurance, reg & CVIP', sub: docs.length ? [docs.filter(function (i) { return i.level === 'expired'; }).length + ' expired', docs.filter(function (i) { return i.level === 'window1' || i.level === 'window2'; }).length + ' upcoming'].concat(docs.filter(function (i) { return i.level === 'unknown'; }).length ? [docs.filter(function (i) { return i.level === 'unknown'; }).length + ' missing a date'] : []).join(', ') : 'Documents are current', href: remHref(docs, '#/?cat=document') },
-      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: remHref(maint, '#/?cat=maintenance') }
-    ];
-    var equip = [
-      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' },
       { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: dndHref },
+      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' }
+    ];
+    var fleetMore = [
+      { id: 'tile-w1', ic: 'clock', cls: dashTone(dueSoon.length, 's-window1'), val: dueSoon.length, title: 'Due soon', sub: w1.length + ' within ' + w.w1 + ' days, ' + w2.length + ' within ' + w.w2 + ' days', href: remHref(dueSoon, '#/?level=window1,window2') },
+      { id: 'tile-missing', ic: 'search', cls: dashTone(missing.length, 's-missing'), val: missing.length, title: 'Missing dates', sub: missing.length ? itemBits(missing) : 'Every unit has dates on file', href: remHref(missing, '#/?level=unknown') },
+      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: remHref(maint, '#/?cat=maintenance') },
       { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: defHref },
       { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
       { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' }
     ];
     if (nopt) {
-      equip.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
+      fleetMore.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
     }
-    if (DS) { var dsTile = DS.tile(); if (dsTile) rem.push(dsTile); }
-    var loadTiles = [{ id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : '') + (LT && LT.sepTileText && LT.sepTileText() ? ' · ' + LT.sepTileText() : ''), href: '#/loads?month=' + t.slice(0, 7) }];
-    var safety = [];
+    if (DS) { var dsTile = DS.tile(); if (dsTile) fleetMore.push(dsTile); }
+    var peopleMain = [], peopleMore = [];
     if (st) {
-      safety = [
+      peopleMain = [
         { id: 'tile-workers', ic: 'users', cls: st.wkNeed ? 's-window1' : 's-ok', val: st.workers, title: 'Workers', sub: st.wkNeed ? st.wkNeed + ' with missing or expired items' : 'Tickets, pictures and signatures all on file', href: st.wkHref },
-        { id: 'tile-comp', ic: 'chart', cls: st.avg < 100 ? 's-window1' : 's-comp', val: st.avg + '%', title: 'Team compliance', sub: st.need ? st.need + ' of ' + st.workers + ' workers need action' : 'Everyone is up to date', href: st.compHref },
         { id: 'tile-incidents', ic: 'siren', cls: dashTone(st.inc, 's-inc'), val: st.inc, title: 'Open incidents', sub: st.incSub || (st.inc ? 'Open incidents' : 'None open'), href: st.incHref },
+        { id: 'tile-people', ic: 'award', cls: dashTone(st.ticketsExp, 's-expired', 's-people'), val: st.tickets, title: 'Tickets / licences', sub: st.ticketSub || (st.tickets ? 'Expired or due soon' : 'All current'), href: st.peopleHref }
+      ];
+      peopleMore = [
         { id: 'tile-actions', ic: 'target', cls: st.cas ? 's-ca' : 's-ok', val: st.cas, title: 'Open corrective actions', sub: st.overdue ? st.overdue + ' overdue' : (st.cas ? 'None overdue' : 'None open'), href: st.actHref },
-        { id: 'tile-people', ic: 'award', cls: dashTone(st.ticketsExp, 's-expired', 's-people'), val: st.tickets, title: 'Tickets / licences', sub: st.ticketSub || (st.tickets ? 'Expired or due soon' : 'All current'), href: st.peopleHref },
         { id: 'tile-mine', ic: 'checkCircle', cls: dashTone(st.mine, 's-window1'), val: st.mine, title: 'Things for you to do', sub: st.mineSub || (st.mine ? 'Items waiting for you' : 'You’re caught up'), href: st.mineHref }
       ];
     }
+    var billMain = [
+      { id: 'tile-loads', ic: 'fileText', cls: 's-loads', val: loads.n, title: 'Load tickets this month', sub: n2short(loads.m3) + ' m³' + (loads.amt ? ' · ' + moneyShort(loads.amt) + ' billed' : '') + (LT && LT.sepTileText && LT.sepTileText() ? ' · ' + LT.sepTileText() : ''), href: '#/loads?month=' + t.slice(0, 7) },
+      { id: 'tile-driver-pay', ic: 'fileText', cls: 's-loads', val: 'Open', valCls: 'lbl', title: 'Driver pay', sub: 'Statements for each driver', href: '#/driver-pay' }
+    ];
+    var billMore = [
+      { id: 'tile-rates', ic: 'settings', cls: '', val: 'Open', valCls: 'lbl', title: 'Rates', sub: 'Customer cards, lanes and FSC', href: '#/load-rates' }
+    ];
     layout('Dashboard', '<h1>' + icon('dashboard') + ' Dashboard</h1><p class="page-lead">Reminders as of ' + prettyDay(t) + '</p>' +
       (units.length === 0 ? '<div class="flash warn">No units yet. <a href="#/units/new">Add your first unit</a> or load EXAMPLE data in <a href="#/settings">Settings</a>.</div>' : '') +
-      dashGroup('Reminders', rem, '<button type="button" class="h-action btn sm sec" data-act="csv-expiries">Export CSV</button>') +
-      dashGroup('Equipment', equip) +
-      dashGroup('Loads', loadTiles) +
-      (safety.length ? dashGroup('Safety &amp; people', safety) : ''));
+      adminBlock() +
+      dashSection('Fleet', fleetMain, fleetMore, { moreId: 'more-fleet', extra: '<button type="button" class="h-action btn sm sec" data-act="csv-expiries">Export CSV</button>' }) +
+      (peopleMain.length ? dashSection('Drivers &amp; Safety', peopleMain, peopleMore, { moreId: 'more-people' }) : '') +
+      dashSection('Billing &amp; Pay', billMain, billMore, { moreId: 'more-billing' }) +
+      dashLinks());
   }
 
   pages.dashboard = function (q) {
@@ -938,7 +987,7 @@
         html += '<tr class="unit-sec"><th colspan="10">' + esc(titles[u.type] || typeLabel(u.type)) + '</th></tr>';
         last = u.type;
       }
-      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + (adminView() && u.report_separately ? ' <span class="badge b-sep" title="Left out of the company revenue and totals">Separate</span>' : '') + '</td><td>' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td>' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
+      html += '<tr data-type="' + esc(u.type) + '"><td><a href="#/unit/' + u.id + '"><b class="nw">' + esc(u.unit_number) + '</b></a>' + pending('units', u.id) + (adminView() && u.report_separately ? ' <span class="badge b-sep" title="Left out of the company revenue and totals">Separate</span>' : '') + '</td><td class="hide-sm">' + esc(typeLabel(u.type)) + '</td><td class="hide-sm">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</td><td class="hide-sm">' + esc(u.plate || '') + ' ' + (u.plate ? esc(u.province) : '') + '</td><td>' + esc(driverName(u.driver_id) || '—') + '</td><td class="cur-eq hide-sm">' + currentEquipCell(u) + '</td><td class="hide-sm">' + km(u.odometer) + '</td><td class="hide-sm' + (u.status === 'out_of_service' ? ' st-oos' : '') + '">' + esc(STATUS[u.status]) + '</td><td>' + (u.status === 'sold' ? '' : (dndBadge(u.id) || badge(worst[u.id] || 'ok', w))) + '</td><td>' + (BD && BD.canSee(u) ? BD.button(u, true) : '') + '</td></tr>';
     });
     return html;
   }
@@ -959,8 +1008,8 @@
       select('Show', 'mine', [['', 'All units'], ['1', 'Mine (assigned or picked)']], q.mine) +
       '<label class="confirm" style="align-self:center"><input type="checkbox" name="dnd" value="1"' + (q.dnd === '1' ? ' checked' : '') + '> Do not drive only</label>' +
       '<button>Filter</button></form>' +
-      '<div class="actions">' + (adminView() || isLeaseAdmin() ? '<a class="btn" href="#/units/new" id="units-add">+ Add unit</a>' : '') + '<button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div>' +
-      '<div class="card table-wrap"><table><thead><tr><th>Unit</th><th>Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th>Current equipment</th><th class="hide-sm">Odometer</th><th>Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
+      '<div class="actions">' + (adminView() || isLeaseAdmin() ? '<a class="btn" href="#/units/new" id="units-add">+ Add unit</a>' : '') + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel"><button class="btn sec" data-act="csv-units">⬇ Export units CSV</button></div></details></div>' +
+      '<div class="card table-wrap"><table id="units-table"><thead><tr><th>Unit</th><th class="hide-sm">Type</th><th class="hide-sm">Year / Make / Model</th><th class="hide-sm">Plate</th><th>Driver</th><th class="hide-sm">Current equipment</th><th class="hide-sm">Odometer</th><th class="hide-sm">Status</th><th>Alerts</th><th></th></tr></thead><tbody>' +
       unitListRows(list, w, worst) + '</tbody></table></div>');
   };
   function unitForm(u) {
@@ -1014,7 +1063,7 @@
     layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
-      '<div class="actions">' + (admin ? '<a class="btn" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a><button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + '<a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a>' + leaveBtn(u) + '</div>' + leaveConfirm(u) +
+      '<div class="actions">' + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + leaveBtn(u) + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (admin ? '<a class="btn sec" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + '<button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div></details></div>' + leaveConfirm(u) +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
       '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
@@ -1384,13 +1433,26 @@
     ];
     // last post-trip sub-line can get messy; simplify if needed after tests
     var pay = LT && LT.payOverviewTiles ? LT.payOverviewTiles(user.id) : null;
-    var payBlock = pay ? ('<h2 class="dash-h">This month</h2><div class="dash-grid" id="lt-pay-month">' + pay.tiles.map(dashTile).join('') + '</div>' +
+    var payMain = pay ? pay.tiles.filter(function (t) { return t.id === 'tile-pay-mine'; }) : [];
+    var payMore = pay ? pay.tiles.filter(function (t) { return t.id !== 'tile-pay-mine'; }) : [];
+    var payBlock = pay ? (dashSection('This month', payMain, payMore, { id: 'lt-pay-month', moreId: 'more-pay' }) +
       '<div class="card lt-pay-overview" id="lt-pay-overview">' + LT.payHomeCardHtml(pay.sum, user.id) + '</div>') : '';
+    var todayMain = [todayTiles[0], work.filter(function (t) { return t.id === 'tile-equip'; })[0], work.filter(function (t) { return t.id === 'lt-add-home'; })[0]].filter(Boolean);
+    var todayMore = todayTiles.slice(1);
+    var todoDue = todo.filter(function (t) { return /t-due|t-info/.test(t.cls || ''); });
+    var todoRest = todo.filter(function (t) { return !/t-due|t-info/.test(t.cls || ''); });
+    var todoOrder = todoDue.concat(todoRest);
+    var workMain = work.filter(function (t) { return t.id === 'lt-mine' || t.id === 'tile-my-units' || t.id === 'tile-expiries'; });
+    var workMore = work.filter(function (t) { return t.id === 'tile-defects' || t.id === 'tile-dnd' || t.id === 'tile-recent'; });
+    if (myDnd.length) {
+      workMain = workMain.concat(workMore.filter(function (t) { return t.id === 'tile-dnd'; }));
+      workMore = workMore.filter(function (t) { return t.id !== 'tile-dnd'; });
+    }
     layout('Home', '<h1>' + icon('home') + ' Hi ' + esc(first) + '</h1><p class="page-lead">' + prettyDay(today()) + '</p>' + (DS ? DS.signBanner() : '') +
-      dashGroup('Today', todayTiles).replace('dash-grid', 'dash-grid big-actions') +
+      dashSection('Today', todayMain, todayMore, { moreId: 'more-today', gridClass: 'big-actions' }) +
       payBlock +
-      dashGroup('Things to do', todo).replace('class="dash-grid"', 'class="dash-grid" id="todo"') +
-      dashGroup('My work', work) + myUnitsLeaveCard());
+      dashSection('Things to do', todoOrder.slice(0, 3), todoOrder.slice(3), { id: 'todo', moreId: 'more-todo' }) +
+      dashSection('My work', workMain, workMore, { moreId: 'more-work' }) + myUnitsLeaveCard() + dashLinks());
   };
 
   // ---------- pre-trip / post-trip form ----------

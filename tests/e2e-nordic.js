@@ -41,7 +41,15 @@ const syncNow = async p => {
   });
   await synced(p);
 };
-const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
+const openLoadsMore = async p => { await p.evaluate(() => { const d = document.querySelector('.page-head .more-menu'); if (d) d.open = true; }); };
+const go = async (p, hash, sel) => {
+  await p.goto(APP + hash);
+  if (sel && /^#(lt-export|lt-nordic-export|lt-nordic-report|lt-csv|lt-print)$/.test(sel)) {
+    await p.waitForSelector('.page-head .more-menu > summary');
+    await openLoadsMore(p);
+  }
+  if (sel) await p.waitForSelector(sel);
+};
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const today = ymd(new Date()), month = today.slice(0, 7);
 
@@ -101,11 +109,13 @@ const today = ymd(new Date()), month = today.slice(0, 7);
   ok(fs.existsSync(SHOTS + '/nordic-buttons.png'), 'saved admin screenshot with the two new buttons');
 
   await go(A.p, '#/loads?month=all', '#lt-nordic-export');
+  await openLoadsMore(A.p);
   await A.p.click('#lt-nordic-export');
   await A.p.waitForSelector('.toast');
   ok(await A.p.evaluate(() => /Pick a month/.test((document.querySelector('.toast') || {}).textContent || '')), 'Nordic invoice asks the admin to pick a month when All months is selected');
 
   await go(A.p, '#/loads?month=' + month, '#lt-nordic-export');
+  await openLoadsMore(A.p);
   await A.p.click('#lt-nordic-export');
   await A.p.waitForSelector('#lt-nordic-dialog');
   const dlg = await A.p.evaluate(() => ({
@@ -119,6 +129,7 @@ const today = ymd(new Date()), month = today.slice(0, 7);
   await A.p.click('#lt-nordic-cancel');
   ok(await A.p.evaluate(() => !document.getElementById('lt-nordic-dialog')), 'Cancel closes the export dialog without downloading');
 
+  await openLoadsMore(A.p);
   await A.p.click('#lt-nordic-export');
   await A.p.waitForSelector('#lt-nordic-dialog');
   await A.p.fill('#lt-nordic-invoice-no', '130');
@@ -134,6 +145,7 @@ const today = ymd(new Date()), month = today.slice(0, 7);
   const dest = await dl.path();
   ok(name === month + ' ContractorInvoice_AnarchyLogisticsLtd_.xlsx', 'Nordic download uses YYYY-MM ContractorInvoice_AnarchyLogisticsLtd_.xlsx (got ' + name + ')');
   ok(fs.statSync(dest).size > 1000, 'Nordic invoice file is a real workbook');
+  await openLoadsMore(A.p);
   await A.p.click('#lt-nordic-export');
   await A.p.waitForSelector('#lt-nordic-dialog');
   ok(await A.p.evaluate(() => document.getElementById('lt-nordic-invoice-no').value === '131'), 'next export is prefilled with 131 after a one-truck invoice starting at 130');
