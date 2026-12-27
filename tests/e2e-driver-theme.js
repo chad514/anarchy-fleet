@@ -11,8 +11,36 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await wait(300); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await wait(300);
+  await synced(p);
+};
 
 (async () => {
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:54329/fleet?host=/tmp' }); await db.connect();
@@ -29,7 +57,12 @@ const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await
   };
   // an admin (first account of an empty database, otherwise the admin an earlier test created) adds the driver
   const A = await mk();
-  const users = await q('select u.email, p.role from auth.users u join public.profiles p on p.id = u.id');
+  let users = await q('select u.email, p.role from auth.users u join public.profiles p on p.id = u.id');
+  const knownAdmin = users.find(u => u.role === 'admin' && (u.email === 'owner@anarchy.test' || u.email === 'sample@anarchy.test'));
+  if (users.length && !knownAdmin) {
+    await db.query("delete from storage.objects; truncate public.wallet_cards, public.tickets, public.worker_records, public.binder_docs, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', primary_color='#ac322e', header_color='#2b2b2b'");
+    users = [];
+  }
   if (!users.length) {
     await A.p.goto(APP); await A.p.waitForSelector('form[data-form=login]'); await A.p.click('text=Create an account');
     await A.p.fill('form[data-form=signup] [name=name]', 'Olivia Owner'); await A.p.fill('form[data-form=signup] [name=email]', 'owner@anarchy.test'); await A.p.fill('form[data-form=signup] [name=password]', 'OwnerPass1!');

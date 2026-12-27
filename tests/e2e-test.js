@@ -226,7 +226,7 @@ const shot = (p, name, full) => p.screenshot({ path: SHOTS + '/' + name + '.png'
   await syncNow(E.p); ok(await E.p.evaluate(id => !__fleet.store.get('units', id), t202), "deleted unit disappears from the employee's phone");
 
   // ---------- branding settings sync ----------
-  await A.p.goto(APP + '#/settings'); await A.p.setInputFiles('#logo-file', '/workspace/fleet-app-sync/img/icon-192.png');
+  await A.p.goto(APP + '#/settings'); await A.p.setInputFiles('#logo-file', path.join(__dirname, '..', 'img', 'icon-192.png'));
   await A.p.waitForSelector('text=Logo updated'); await A.p.fill('[name=window_1_days]', '45'); await A.p.click('form[data-form=settings] button'); await A.p.waitForSelector('text=Settings saved'); await synced(A.p);
   ok((await q("select logo like 'data:image/png%' l, window_1_days w from settings"))[0].w === 45, 'logo (data URL) and reminder window saved to the shared settings row');
   await syncNow(E.p); await E.p.goto(APP + '#/dashboard'); await E.p.waitForSelector('text=Reminders');

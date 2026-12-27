@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sql-and-stable-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Postgres, Chrome, and Excel lint tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib python3-openpyxl poppler-utils
+          if [ ! -x /usr/bin/google-chrome ]; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y google-chrome-stable || true
+          fi
+          if [ ! -x /usr/bin/google-chrome ] && [ -x /usr/bin/google-chrome-stable ]; then
+            sudo ln -sf /usr/bin/google-chrome-stable /usr/bin/google-chrome
+          fi
+          test -x /usr/bin/google-chrome
+          google-chrome --version
+
+      - name: Install npm test dependencies
+        run: npm ci
+
+      - name: Run SQL tests and the stable e2e subset
+        run: npm run test:ci
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

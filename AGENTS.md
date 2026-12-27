@@ -32,4 +32,4 @@ Docs-only changes do not bump the version.
 
 ## Tests
 
-See `docs/TESTING.md`. `tests/run-tests.sh` is the intended full run, but this checkout is missing several files that script names (including `tests/fake-supabase.js`). Do not point tests at the live project.
+See `docs/TESTING.md`. Run `npm test`. Pull requests run `npm run test:ci` (SQL tests plus a stable e2e subset). Do not point tests at the live project.

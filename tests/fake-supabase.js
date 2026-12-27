@@ -11,7 +11,8 @@ const API_PORT = +process.env.API_PORT || 8788, APP_PORT = +process.env.APP_PORT
 const PGRST_CONF = process.env.PGRST_CONF || '/tmp/pgrst.conf';
 const PG_PORT = process.env.PGPORT || '54329';
 const APP_DIR = path.resolve(__dirname, '..');
-const PGRST_BIN = process.env.PGRST_BIN || '/workspace/sync-tools/postgrest';
+const PGRST_BIN = process.env.PGRST_BIN
+  || (fs.existsSync(path.join(__dirname, '..', '.tools', 'postgrest')) ? path.join(__dirname, '..', '.tools', 'postgrest') : 'postgrest');
 const ANON = jwt.sign({ role: 'anon', iss: 'supabase-test' }, SECRET, { expiresIn: '10y' });
 const db = new Client({ connectionString: process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp' });
 const pool = new Pool({ connectionString: process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp', max: 4 });

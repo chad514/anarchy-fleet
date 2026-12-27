@@ -12,8 +12,35 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await synced(p);
+};
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
@@ -112,8 +139,13 @@ const hasDollar = t => /\$\s?\d/.test(t);
   ok(/K-28/.test(stOff) && /28 m³/.test(stOff) && /My pay \$201\.60/.test(stOff) && /Rates are turned off/.test(stOff) && !/\$672|\$24\.00|\/m³/.test(stOff) && await D.p.evaluate(() => !document.getElementById('lt-pay-pie') && document.getElementById('lt-pay-statement-pay').textContent === '$201.60'), 'driver, rates OFF: statement lists the ticket with MY PAY $201.60 (total $201.60) but no rate, line-haul total or pie');
   await phoneShot(D.p, 'pay-type-06-driver-rates-off-statement');
   // the driver cannot flip it back
-  await D.p.evaluate((id) => __fleet.store.save('driver_pay_access', { id: '00000000-0000-4000-8000-0000000000aa', driver_id: id, can_see_rates: true, pay_type: 'hourly', hourly_wage: 99 }), dan);
-  await syncNow(D.p);
+  await D.p.evaluate(async (id) => {
+    await __fleet.store.save('driver_pay_access', { id: '00000000-0000-4000-8000-0000000000aa', driver_id: id, can_see_rates: true, pay_type: 'hourly', hourly_wage: 99 });
+    // The refusal queues an automatic bug report after bug_reports have already been pushed, so a second sync is what uploads it.
+    await __fleet.store.sync();
+    await __fleet.store.sync();
+  }, dan);
+  await synced(D.p);
   acc = (await q('select can_see_rates, pay_type, hourly_wage from driver_pay_access where driver_id=$1', [dan]))[0];
   ok(acc.can_see_rates === false && acc.pay_type === 'percent' && acc.hourly_wage == null && (await q('select count(*)::int n from driver_pay_access where driver_id=$1', [dan]))[0].n === 1, 'the server refused the driver\'s own attempt to switch rates on / become hourly');
   ok(await D.p.evaluate(() => __fleet.store.rejected().some(r => r.table === 'driver_pay_access')), 'the refused change shows up under "Not accepted by the server" on the phone');

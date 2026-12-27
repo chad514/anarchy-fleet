@@ -7,7 +7,7 @@ const { chromium, devices } = require('playwright-core');
 const { Client } = require('pg');
 const fs = require('fs'), path = require('path');
 const APP = 'http://localhost:9661/', API = 'http://localhost:9662';
-const PHOTO = path.join(__dirname, 'fixtures', 'ocr', 's01-printed-clean.jpg');
+const PHOTO = [path.join(__dirname, 'fixtures', 'ocr', 's01-printed-clean.jpg'), path.join(__dirname, 'fixtures', 'ocr', 's11-nordic-waybill.jpg')].find(f => fs.existsSync(f));
 let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); passed++; console.log('PASS:', m); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const ctl = p => fetch(API + '/__test/' + p).then(r => r.json());
@@ -16,13 +16,40 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await synced(p);
+};
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
 const thumbs = p => p.evaluate(() => document.querySelectorAll('#lt-thumbs img').length);
 
 (async () => {
-  const db = new Client({ connectionString: process.env.PGURL || 'postgresql://postgres@localhost:54941/fleet?host=/tmp' }); await db.connect();
+  const db = new Client({ connectionString: process.env.PGURL || 'postgresql://postgres@localhost:54329/fleet?host=/tmp' }); await db.connect();
   const q = (s, a) => db.query(s, a).then(r => r.rows);
   await ctl('up'); await ctl('appup');
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
@@ -50,7 +77,7 @@ const thumbs = p => p.evaluate(() => document.querySelectorAll('#lt-thumbs img')
   const D = await mk();
   await go(D.p, '', 'form[data-form=login]');
   await D.p.fill('form[data-form=login] [name=email]', drv[0]); await D.p.fill('form[data-form=login] [name=password]', drv[1]);
-  await D.p.click('form[data-form=login] button'); await D.p.waitForSelector('text=Reminders'); await synced(D.p);
+  await D.p.click('form[data-form=login] button'); await D.p.waitForSelector('#todo'); await synced(D.p);
 
   // 1. ordinary single pick still shows exactly one photo
   await go(D.p, '#/loads', 'h1'); await go(D.p, '#/load/new', '#lt-form');

@@ -13,7 +13,12 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept());
   // sign in as an admin of the local test database: the first account if it is empty, otherwise the admin an earlier test created
-  const users = (await db.query('select u.email, p.role from auth.users u join public.profiles p on p.id = u.id')).rows;
+  let users = (await db.query('select u.email, p.role from auth.users u join public.profiles p on p.id = u.id')).rows;
+  const knownAdmin = users.some(u => u.role === 'admin' && (u.email === 'owner@anarchy.test' || u.email === 'sample@anarchy.test'));
+  if (users.length && !knownAdmin) {
+    await db.query("delete from storage.objects; truncate public.wallet_cards, public.tickets, public.worker_records, public.binder_docs, public.driver_equipment, public.defects, public.inspections, public.maintenance_logs, public.maintenance_schedules, public.units, public.invites, public.profiles cascade; delete from auth.users; update public.settings set company_name='Anarchy Logistics Ltd', logo='', logo_mode='header', primary_color='#ac322e', header_color='#2b2b2b'");
+    users = [];
+  }
   const login = async (email, pw) => {
     await p.goto(APP); await p.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) { } }); await p.goto(APP);
     await p.waitForSelector('form[data-form=login]');
@@ -57,12 +62,40 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await p.reload(); await p.waitForSelector('#bg-logo-card');
   ok(await p.evaluate(() => /on/.test(document.getElementById('bg-logo-state').textContent)), 'after reload the background logo is still on');
   // upload a picture as the background logo
+  // store.sync() returns the in-flight sync if one is already running. Reload starts a
+  // sync, so a logo saved during that pass stays in the outbox until a later sync.
+  const syncNow = () => p.evaluate(async () => {
+    const s = window.__fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
   await p.setInputFiles('#bg-logo-file', require('path').resolve(__dirname, '..', 'img/icon-192.png'));
-  await wait(1500);
-  row = (await db.query("select logo, logo_mode from public.settings where id='company'")).rows[0];
-  ok(/^data:image\/png/.test(row.logo) && row.logo_mode === 'both', 'Upload background logo saves the picture as the company logo (shared settings) and turns the background on');
-  await p.click('[data-act=default-logo]'); await wait(1200);
-  await p.click('#bg-logo-remove'); await wait(1200);
+  const localDeadline = Date.now() + 15000;
+  let localLogo = '';
+  do {
+    localLogo = await p.evaluate(() => {
+      const s = window.__fleet && __fleet.store && __fleet.store.get('settings', 'company');
+      return (s && s.logo) || '';
+    });
+    if (/^data:image\/png/.test(localLogo)) break;
+    await wait(250);
+  } while (Date.now() < localDeadline);
+  await syncNow();
+  const logoDeadline = Date.now() + 15000;
+  do {
+    row = (await db.query("select logo, logo_mode from public.settings where id='company'")).rows[0];
+    if (row && /^data:image\/png/.test(row.logo || '') && row.logo_mode === 'both') break;
+    await wait(250);
+  } while (Date.now() < logoDeadline);
+  ok(row && /^data:image\/png/.test(row.logo || '') && row.logo_mode === 'both', 'Upload background logo saves the picture as the company logo (shared settings) and turns the background on');
+  await p.click('[data-act=default-logo]'); await wait(400);
+  await syncNow();
+  await p.click('#bg-logo-remove'); await wait(400);
+  await syncNow();
   ok((await wm()).img === '', 'Remove background: watermark gone');
   row = (await db.query("select logo, logo_mode from public.settings where id='company'")).rows[0];
   ok(row.logo_mode === 'header' && row.logo === '', 'Remove background keeps the header logo (logo_mode=header, built-in logo)');

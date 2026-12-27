@@ -22,7 +22,7 @@ function loadApi(isAdmin) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'tickets.js'), 'utf8'), ctx);
   const units = { u3: '03', u4: '04', t2: 'T-02' };
   const C = {
-    esc: s => s, icon: () => '', S: () => ({}),
+    esc: s => s, icon: () => '', S: { get: () => null, list: () => [], outbox: {}, pendingFiles: () => [] },
     user: { id: 'd1', name: 'Dan Driver' },
     adminView: () => !!isAdmin, isAdmin: () => !!isAdmin,
     today: () => '2026-12-02', pad: n => String(n).padStart(2, '0'),

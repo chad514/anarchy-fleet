@@ -15,7 +15,21 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) {} await wait(100); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
 const hashOf = p => p.evaluate(() => location.hash || '#/');
 const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
 
@@ -51,7 +65,9 @@ const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
     p.on('dialog', d => d.accept());
     await p.goto('about:blank');
     await p.addInitScript(v => { try { localStorage.setItem('fleet-view-as', v); } catch (e) {} }, employee ? 'employee' : 'admin');
-    await p.goto(APP);
+    // waitUntil load can hang if a service worker or leftover request never finishes.
+    try { await p.goto(APP, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
+    catch (e) { await p.goto(APP, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
     await p.waitForSelector('#tile-expired, .tabbar', { timeout: 30000 });
     await wait(300);
     return p;
@@ -74,9 +90,10 @@ const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
     while (!isHome(await hashOf(p)) && n < 15) {
       n++;
       const arrow = how === 'app' ? await p.$('#app-back') : null;
-      if (arrow) await arrow.click();
+      // Locator click, not ElementHandle: a sync redraw can detach #app-back between query and click.
+      if (arrow) await p.click('#app-back');
       else if (how === 'app') await p.click('.tabbar a.tab:first-child');   // top screens have no arrow: the Home tab is the in-app way
-      else await p.evaluate(() => history.back());
+      else { try { await p.evaluate(() => history.back()); } catch (e) { /* leaving a page can destroy the context */ } }
       await wait(350);
       trail.push(await hashOf(p));
     }
@@ -104,7 +121,8 @@ const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
       ok(isHome(await hashOf(p)) && r.n <= MAX, '[' + (how === 'hw' ? 'phone' : 'in-app') + '] ' + name + ': Home in ' + r.n + ' Back press(es) (max ' + MAX + ')');
       if (how === 'hw') {
         // one more Back from Home leaves the app as before (nothing traps the user)
-        await p.evaluate(() => history.back()); await wait(500);
+        try { await p.evaluate(() => history.back()); } catch (e) { /* leaving the app destroys the page context */ }
+        await wait(500);
         if (!NOASSERT || true) ok(p.url() === 'about:blank', '[phone] ' + name + ': Back from Home leaves the app (not trapped)');
       }
       await p.close();
