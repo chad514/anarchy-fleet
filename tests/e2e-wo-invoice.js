@@ -12,8 +12,35 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const ctl = p => fetch(API + '/__test/' + p).then(r => r.json());
 async function until(page, fn, arg, ms = 15000, what = 'condition') { const t = Date.now(); while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); } throw new Error('Timed out waiting for ' + what); }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await synced(p);
+};
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
 // every screenshot carries a label so nobody mistakes the made-up data for the real fleet; full = whole page (the app frame unrolled)
 const shot = async (p, name, full) => {

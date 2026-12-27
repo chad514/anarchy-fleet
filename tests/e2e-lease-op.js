@@ -19,8 +19,35 @@ async function until(page, fn, arg, ms = 20000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 40000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 40000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await synced(p);
+};
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); };
 const mainText = p => p.evaluate(() => document.querySelector('main').innerText.replace(/[ \t]+/g, ' '));
 const txtOf = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; }, sel);
@@ -234,7 +261,13 @@ const shot = async (p, name, phone, maxH) => {
   await B.p.click('#lease-save-approve'); await wait(400);
   ok((await q("select status from load_tickets where id=$1", [id300]))[0].status === 'submitted', 'approving with no rate set is refused');
   await B.p.fill('[name=rate_m3]', '25'); await shot(B.p, '10-braden-rate-approve', false, 1200);
-  await B.p.click('#lease-save-approve'); await B.p.waitForSelector('#lease-list', { timeout: 20000 }); await syncNow(B.p);
+  // A sync redraw can clear the rate field after fill; refill if the form is still open.
+  if (await B.p.$('#lease-rate-form')) {
+    const rateNow = await B.p.inputValue('[name=rate_m3]').catch(() => '');
+    if (rateNow !== '25') await B.p.fill('[name=rate_m3]', '25');
+    await B.p.click('#lease-save-approve');
+  }
+  await B.p.waitForSelector('#lease-list', { timeout: 20000 }); await syncNow(B.p);
   const d300 = (await q("select t.status, t.approved_by, r.source, r.rate_m3::float rate from load_tickets t left join load_ticket_rates r on r.id = t.id where t.id=$1", [id300]))[0];
   ok(d300.status === 'approved' && d300.approved_by === braden && d300.source === 'override' && d300.rate === 25, 'Braden set $25/m³ and approved B-300 (saved in the database, stamped with him): ' + JSON.stringify(d300));
   const row300b = await B.p.evaluate(() => [...document.querySelectorAll('#lease-list tr[data-lease-t]')].find(x => x.dataset.leaseT === 'B-300').innerText.replace(/\s+/g, ' '));

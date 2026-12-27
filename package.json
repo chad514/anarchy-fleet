@@ -1,0 +1,18 @@
+{
+  "name": "anarchy-fleet",
+  "private": true,
+  "description": "Anarchy Logistics Ltd Fleet Manager. The app itself is static files; this package is only for developer tests.",
+  "scripts": {
+    "test": "bash tests/run-tests.sh",
+    "test:sql": "bash tests/run-tests.sh sql",
+    "test:ci": "bash tests/run-tests.sh ci"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "^2.49.8",
+    "archiver": "^7.0.1",
+    "exceljs": "^4.4.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.16.3",
+    "playwright-core": "^1.52.0"
+  }
+}

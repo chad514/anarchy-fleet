@@ -9,8 +9,35 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const ctl = p => fetch(API + '/__test/' + p).then(r => r.json());
 async function until(page, fn, arg, ms = 15000, what = 'condition') { const t = Date.now(); while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); } throw new Error('Timed out waiting for ' + what); }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync, so wait, then sync again.
+  await p.evaluate(async () => {
+    const s = __fleet.store;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await synced(p);
+};
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
 const shot = async (p, name, full) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); await wait(300); await p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full }); };
 const SHOTS_PREFIX = 'auto-bug-sample-';
@@ -85,8 +112,13 @@ const SHOTS_PREFIX = 'auto-bug-sample-';
   await shot(D.p, SHOTS_PREFIX + '04-driver-phone-nothing-visible'); // the driver's screen right after errors and a failed sync were filed
 
   // 4. The server refuses a record (a driver may not add a unit): one report
-  await D.p.evaluate(() => __fleet.store.save('units', { id: crypto.randomUUID(), unit_number: 'ZZ-1', type: 'truck', status: 'active' }, 'insert'));
-  await syncNow(D.p); await syncNow(D.p);
+  await D.p.evaluate(async () => {
+    await __fleet.store.save('units', { id: crypto.randomUUID(), unit_number: 'ZZ-1', type: 'truck', status: 'active' }, 'insert');
+    // The refusal queues a bug report after that table was already pushed, so a second sync is what uploads it.
+    await __fleet.store.sync();
+    await __fleet.store.sync();
+  });
+  await synced(D.p);
   r = await autos(kyle);
   ok(r.length === 4 && /^Auto: Sync refused a record - The server refused a units record/.test(r[3].title), 'a record the server refuses files exactly one report (' + (r[3] && r[3].title) + ')');
   ok(await D.p.evaluate(() => __fleet.store.rejected().length === 1), 'the existing "refused" list behaves as before');

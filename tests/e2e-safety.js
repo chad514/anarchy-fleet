@@ -12,8 +12,22 @@ async function until(page, fn, arg, ms = 15000, what = 'condition') {
   while (Date.now() - t < ms) { try { if (await page.evaluate(fn, arg)) return true; } catch (e) { } await wait(150); }
   throw new Error('Timed out waiting for ' + what);
 }
-const synced = p => until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
-const syncNow = async p => { await p.evaluate(() => __fleet.store.sync()); await synced(p); };
+const synced = async p => {
+  // store.sync() returns the in-flight sync if one is already running. A save that
+  // lands during that pass stays pending until a later sync (auto-sync is 60s).
+  await p.evaluate(async () => {
+    const s = window.__fleet && __fleet.store;
+    if (!s || navigator.onLine === false) return;
+    if (s.syncing) await s.syncing;
+    await s.sync();
+    if (s.pendingCount()) {
+      if (s.syncing) await s.syncing;
+      await s.sync();
+    }
+  });
+  await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
+};
+const syncNow = synced;
 const shot = async (p, name, full) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); return p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full }); };
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 async function sign(p, sel) {
@@ -315,7 +329,10 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   }), 'Undo autofill clears the fields filled from the photo');
 
   await go(A.p, '#/tickets', 'h1');
+  await A.p.evaluate(() => { Object.keys(sessionStorage).forEach(k => { if (k.indexOf('fleet-draft:') === 0) sessionStorage.removeItem(k); }); });
   await go(A.p, '#/ticket/new?worker=' + wes, 'form[data-form=sf-ticket]');
+  if (await A.p.$('.draft-note [data-act=draft-discard]')) await A.p.click('.draft-note [data-act=draft-discard]');
+  await A.p.waitForSelector('form[data-form=sf-ticket] [name=ticket_type]');
   await A.p.fill('form[data-form=sf-ticket] [name=issuer]', 'I already typed this');
   await A.p.setInputFiles('form[data-form=sf-ticket] input[data-sf-file=card]', card('first-aid-stjohn.png'));
   await A.p.waitForSelector('#sf-ocr:not([hidden])');
