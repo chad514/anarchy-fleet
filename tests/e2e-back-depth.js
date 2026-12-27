@@ -82,6 +82,7 @@ const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
   const menu = async (p, href) => {
     await p.click('button.menu[data-act=menu]');
     await until(p, () => document.getElementById('nav').classList.contains('open'), null, 5000, 'menu open');
+    await p.evaluate(h => { const a = document.querySelector('#nav a[href="' + h + '"]'); const d = a && a.closest('details'); if (d) d.open = true; }, href);
     await p.click('#nav a[href="' + href + '"]'); await arrive(p, href);
   };
   // Back until Home; returns { n, trail }

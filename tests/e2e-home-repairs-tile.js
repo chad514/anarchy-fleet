@@ -88,14 +88,16 @@ const shot = async (p, name, full) => {
   const kyle = (await q("select id from profiles where email='kyle@anarchy.test'"))[0].id;
 
   // Empty state: Today tile says None, still opens the Repairs needed page.
-  await go(A.p, '#/portal', '#tile-repairs');
+  await go(A.p, '#/portal', '#more-today');
+  await A.p.click('#more-today > summary');
+  await A.p.waitForSelector('#tile-repairs');
   let empty = await A.p.evaluate(() => {
     const a = document.getElementById('tile-repairs');
-    const today = [...document.querySelector('.dash-grid.big-actions').querySelectorAll('a.stat')].map(t => t.id);
+    const today = [...document.querySelectorAll('#more-today .dash-more-grid a.stat, .dash-sec .dash-main a.stat')].map(t => t.id);
     return { href: a.getAttribute('href'), text: a.innerText.replace(/\s+/g, ' ').trim(), cls: a.className, today, ic: !!a.querySelector('.stat-ic, .ic') };
   });
-  ok(empty.today.join(',') === 'tile-pretrip,tile-posttrip,go-flha,go-incident,go-inspector,tile-repairs', 'Today grid has six tiles, Repairs needed last (beside Show inspector)');
-  ok(/^None\b/.test(empty.text) && /Repairs needed/.test(empty.text) && /Every unit is all good/.test(empty.text), 'with nothing open the tile shows None / Repairs needed / Every unit is all good');
+  ok(empty.today.indexOf('go-inspector') >= 0 && empty.today.indexOf('tile-repairs') === empty.today.indexOf('go-inspector') + 1, 'Repairs needed stays next to Show inspector, under Today → More');
+  ok(/\bNone\b/.test(empty.text) && /Repairs needed/.test(empty.text) && /Every unit is all good/.test(empty.text), 'with nothing open the tile shows None / Repairs needed / Every unit is all good');
   ok(empty.href === '#/repairs' && /s-ok/.test(empty.cls) && empty.ic, 'None tile is green, has the wrench icon, and links to #/repairs');
 
   const U = {};
@@ -122,13 +124,15 @@ const shot = async (p, name, full) => {
   // On a narrow phone the Admin/Employee switch lives in the menu, not the top bar.
   await AP.p.click('button.menu[data-act=menu]');
   await AP.p.click('#nav-view-as-employee');
+  await AP.p.waitForSelector('#more-today');
+  await AP.p.click('#more-today > summary');
   await AP.p.waitForSelector('#tile-repairs');
   const adminTile = await AP.p.evaluate(() => {
     const a = document.getElementById('tile-repairs');
     return { href: a.getAttribute('href'), text: a.innerText.replace(/\s+/g, ' ').trim(), cls: a.className, hi: document.querySelector('h1').innerText };
   });
   ok(/Hi Chad/.test(adminTile.hi), 'admin in Employee view is on the Today home');
-  ok(/^2\b/.test(adminTile.text) && /Repairs needed/.test(adminTile.text) && /2 units with open repairs/.test(adminTile.text) && /2 items/.test(adminTile.text) && /do not drive/.test(adminTile.text), 'admin tile counts 2 units / 2 items and flags do not drive: ' + adminTile.text);
+  ok(/\b2\b/.test(adminTile.text) && /Repairs needed/.test(adminTile.text) && /2 units with open repairs/.test(adminTile.text) && /2 items/.test(adminTile.text) && /do not drive/.test(adminTile.text), 'admin tile counts 2 units / 2 items and flags do not drive: ' + adminTile.text);
   ok(adminTile.href === '#/repairs' && /s-expired/.test(adminTile.cls), 'two units (one DND) open the all-units Repairs needed page in red');
   await shot(AP.p, 'repairs-tile-admin-home');
 
@@ -138,7 +142,9 @@ const shot = async (p, name, full) => {
   await D.p.fill('form[data-form=login] [name=email]', 'kyle@anarchy.test');
   await D.p.fill('form[data-form=login] [name=password]', 'Driver123!');
   await D.p.click('form[data-form=login] button');
-  await D.p.waitForSelector('#tile-repairs'); await synced(D.p);
+  await D.p.waitForSelector('#more-today'); await synced(D.p);
+  await D.p.click('#more-today > summary');
+  await D.p.waitForSelector('#tile-repairs');
   const drvTile = await D.p.evaluate(() => {
     const a = document.getElementById('tile-repairs');
     const insp = document.getElementById('go-inspector');

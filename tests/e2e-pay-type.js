@@ -171,7 +171,9 @@ const hasDollar = t => /\$\s?\d/.test(t);
 
   const S = await mk();
   await login(S.p, 'sam@anarchy.test', 'Driver123!', '#tile-pretrip');
-  await go(S.p, '#/', '#tile-pay-wage');
+  await go(S.p, '#/', '#lt-pay-month');
+  await S.p.evaluate(() => { const d = document.getElementById('more-pay'); if (d) d.open = true; });
+  await S.p.waitForSelector('#tile-pay-wage');
   const sh = await S.p.evaluate(() => ({ tiles: ['tile-pay-loads', 'tile-pay-hours', 'tile-pay-wage', 'tile-pay-mine'].map(id => (document.getElementById(id) || {}).textContent || ''), gone: ['tile-pay-linehaul', 'lt-pay-pie', 'lt-pay-pct-edit'].map(id => !!document.getElementById(id)), card: document.getElementById('lt-pay-overview').textContent }));
   ok(/2/.test(sh.tiles[0]) && /11/.test(sh.tiles[1]) && /\$28\.00\/h/.test(sh.tiles[2]) && /\$308\.00/.test(sh.tiles[3]), 'hourly Home tiles: 2 loads, 11 hours (6 + 1 wait + 4), $28.00/h, my pay $308.00');
   ok(sh.gone.join() === 'false,false,false' && !/%/.test(sh.card) && /\$308\.00/.test(sh.card), 'hourly Home: no pay-base tile, no pie, no % editor; the card shows hours × wage');

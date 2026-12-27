@@ -5,3 +5,4 @@
 | 2026-12-27 | Project context docs PR | grok-4.7 | Default Grok model for this project. |
 | 2026-12-27 | Test harness + PR CI | grok-4.7 | Default Grok model for this project. |
 | 2026-12-27 | Look sample (calmer UI) | grok-4.7 | Default for this project. |
+| 2026-12-27 | Look sample v2 (fewer tiles, More, menu drop-downs) | grok-4.7 | Default for this project. |

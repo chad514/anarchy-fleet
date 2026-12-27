@@ -46,7 +46,15 @@ const syncNow = async p => {
   });
   await synced(p);
 };
-const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); };
+const openLoadsMore = async p => { await p.evaluate(() => { const d = document.querySelector('.page-head .more-menu'); if (d) d.open = true; }); };
+const go = async (p, hash, sel) => {
+  await p.goto(APP + hash);
+  if (sel && /^#(lt-export|lt-nordic-export|lt-nordic-report|lt-csv|lt-print)$/.test(sel)) {
+    await p.waitForSelector('.page-head .more-menu > summary');
+    await openLoadsMore(p);
+  }
+  if (sel) await p.waitForSelector(sel, { timeout: 30000 });
+};
 const mainText = p => p.evaluate(() => document.querySelector('main').innerText.replace(/[ \t]+/g, ' '));
 const txtOf = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; }, sel);
 const money = n => '$' + (Math.round(n * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -116,7 +124,7 @@ const shot = async (p, name, phone, maxH) => {
   ok(beforeUnits.length === 4 && beforeUnits.some(r => /^C855/.test(r)), 'before the switch the By unit table lists C855 with the others: ' + beforeUnits.map(r => r.split(' ')[0]).join(', '));
   await go(A.p, '#/', '#tile-loads');
   const tileBefore = await txtOf(A.p, '#tile-loads');
-  ok(/^6 Load tickets this month/.test(tileBefore) && !A.p.isClosed() && !/separate/i.test(tileBefore), 'before the switch the dashboard tile counts all 6: ' + tileBefore);
+  ok(/Load tickets this month/.test(tileBefore) && /\b6\b/.test(tileBefore) && !A.p.isClosed() && !/separate/i.test(tileBefore), 'before the switch the dashboard tile counts all 6: ' + tileBefore);
   await shot(A.p, '03-admin-loads-before', false, 1500);
 
   // ================= The setting (Edit unit) =================
@@ -174,11 +182,12 @@ const shot = async (p, name, phone, maxH) => {
   // ================= dashboard tile =================
   await go(A.p, '#/', '#tile-loads');
   const tileAfter = await txtOf(A.p, '#tile-loads');
-  ok(/^3 Load tickets this month/.test(tileAfter) && /\b60 m³/.test(tileAfter) && /C855 separate: 3 · \$1,452/.test(tileAfter), 'dashboard tile: company 3 tickets / 60 m³ plus a "C855 separate: 3 · $1,452" line: ' + tileAfter);
+  ok(/Load tickets this month/.test(tileAfter) && /\b3\b/.test(tileAfter) && /\b60 m³/.test(tileAfter) && /C855 separate: 3 · \$1,452/.test(tileAfter), 'dashboard tile: company 3 tickets / 60 m³ plus a "C855 separate: 3 · $1,452" line: ' + tileAfter);
   await shot(A.p, '06-dashboard-tile', false, 1100);
 
   // ================= Excel export =================
   await go(A.p, '#/loads?view=month&month=' + month, '#lt-list');
+  await openLoadsMore(A.p);
   const [dl] = await Promise.all([A.p.waitForEvent('download'), A.p.click('#lt-export')]); const xf = await dl.path();
   const wb = X.read(fs.readFileSync(xf), { cellDates: true });
   const sum = X.utils.sheet_to_json(wb.Sheets['Summary'], { header: 1, defval: '' });
@@ -198,6 +207,7 @@ const shot = async (p, name, phone, maxH) => {
   const card = await txtOf(A.p, '#lt-nordic-history');
   ok(/Total due as submitted \$4,000\.00/.test(card) && /130/.test(card) && !/\b131\b[^C]*\$1,500/.test(card.split('C855 – reported separately')[0]) && /C855 – reported separately: Nordic invoice 131 \(\$1,500\.00 total due\) is not in the figures above/i.test(card), 'Nordic card: company invoices exclude C855 invoice 131 ($4,000 only) and it is listed on its own line: ' + card.slice(0, 400));
   await shot(A.p, '05-nordic-card-and-sep', false, 2500);
+  await openLoadsMore(A.p);
   const [pop] = await Promise.all([A.c.waitForEvent('page', { timeout: 30000 }), A.p.click('#lt-nordic-report')]);
   await pop.waitForLoadState('domcontentloaded'); await pop.waitForSelector('.kpis', { timeout: 15000 });
   const kp = await pop.evaluate(() => { const o = {}; document.querySelectorAll('.kpi').forEach(k => { o[k.querySelector('.k-lab').textContent.replace(/\d+$/, '').trim()] = k.querySelector('.k-val').textContent.trim(); }); return { o, txt: document.body.innerText }; });
@@ -211,7 +221,7 @@ const shot = async (p, name, phone, maxH) => {
   await A.p.waitForSelector('#lt-approve-all'); await A.p.click('#lt-approve-all');
   await A.p.waitForFunction(() => !document.getElementById('lt-approve-all'), null, { timeout: 15000 }); await syncNow(A.p);
   ok((await db.query("select count(*)::int n from load_tickets where status='approved' and not deleted")).rows[0].n === 6, 'all 6 tickets approved');
-  await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-go', { timeout: 6000 }).catch(async e => { throw new Error('no dialog; toast=' + await A.p.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) + ' statuses=' + await A.p.evaluate(() => __fleet.store.list('load_tickets').map(t => t.status).join())); });
+  await openLoadsMore(A.p); await A.p.click('#lt-nordic-export'); await A.p.waitForSelector('#lt-nordic-go', { timeout: 6000 }).catch(async e => { throw new Error('no dialog; toast=' + await A.p.evaluate(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join('|')) + ' statuses=' + await A.p.evaluate(() => __fleet.store.list('load_tickets').map(t => t.status).join())); });
   const [dlI] = await Promise.all([A.p.waitForEvent('download', { timeout: 60000 }), A.p.click('#lt-nordic-go')]);
   const wbI = X.read(fs.readFileSync(await dlI.path()), { cellDates: true });
   const invAll = wbI.SheetNames.map(n => JSON.stringify(X.utils.sheet_to_json(wbI.Sheets[n], { header: 1, defval: '' }))).join('\n');
@@ -256,6 +266,7 @@ const shot = async (p, name, phone, maxH) => {
   ok(/^\$/.test(bEarnedOn) && /^\$/.test(bEarned0) && bEarned0 !== bEarnedOn, 'his Earned this year tile shows his own pay, lower while C855 is reported separately (' + bEarnedOn + ') than with the switch off (' + bEarned0 + ')');
 
   // Braden's own Excel export: still his, still without company rates or dollar amounts
+  await openLoadsMore(B.p);
   const [dl2] = await Promise.all([B.p.waitForEvent('download'), B.p.click('#lt-export')]); const wb2 = X.read(fs.readFileSync(await dl2.path()), { cellDates: true });
   const bSum = JSON.stringify(X.utils.sheet_to_json(wb2.Sheets['Summary'], { header: 1, defval: '' }));
   ok(wb2.SheetNames.includes('Summary') && !/separate/i.test(bSum) && /driver copy has no company rates/.test(bSum), "Braden's Excel export still works: his driver copy, no company rates, no 'separate' block");
@@ -268,7 +279,7 @@ const shot = async (p, name, phone, maxH) => {
   await go(B.p, '#/my-pay?month=' + month, '#lt-pay-statement');
   const bPayH = await mainText(B.p);
   ok(/\$86\.40/.test(bPayH) && !/\$482\.40|\$1,608/.test(bPayH) && (bPayH.match(/not paid by Anarchy · no pay line/g) || []).length === 3, 'rates hidden: pay statement is $86.40 for B-100 and the 3 C855 loads have no pay line');
-  const [dl3] = await Promise.all([B.p.waitForEvent('download'), (async () => { await go(B.p, '#/loads', '#lt-export'); await B.p.click('#lt-export'); })()]);
+  const [dl3] = await Promise.all([B.p.waitForEvent('download'), (async () => { await go(B.p, '#/loads', '#lt-export'); await openLoadsMore(B.p); await B.p.click('#lt-export'); })()]);
   const wb3 = X.read(fs.readFileSync(await dl3.path()), { cellDates: true });
   const hRows = X.utils.sheet_to_json(wb3.Sheets[wb3.SheetNames[0]]).filter(r => /"B-\d+"/.test(JSON.stringify(r)));
   ok(hRows.length === 4 && hRows.filter(r => /B-20|B-300/.test(JSON.stringify(r))).every(r => r['My %'] === 0) && hRows.filter(r => /B-100/.test(JSON.stringify(r))).every(r => r['My %'] !== 0), "rates hidden: Braden's Excel copy sets My % to 0 on the C855 rows and leaves B-100 on his normal %");

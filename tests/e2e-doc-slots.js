@@ -202,7 +202,7 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   await shot(A.p, 'doc-slots-06-reminder-list-desktop', true);
   await shot(A.p, 'doc-slots-sign-02-admin-owed-desktop');
   // admin dashboard tile
-  await go(A.p, '#/', '#tile-doc-slots');
+  await go(A.p, '#/', '#more-fleet'); await A.p.click('#more-fleet > summary'); await A.p.waitForSelector('#tile-doc-slots');
   ok(/8 signatures owed \(2 people\)/.test(await text(A.p, '#tile-doc-slots')), 'dashboard tile shows the owed signatures');
   ok(await A.p.evaluate(() => document.getElementById('tile-doc-slots').getAttribute('href')) === '#/doc-slots', 'dashboard tile opens the reminder list');
   await shot(A.p, 'doc-slots-07-dashboard-tile-desktop', true);

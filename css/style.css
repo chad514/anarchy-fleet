@@ -1325,3 +1325,69 @@ html[data-theme=dark] .more-panel{background:var(--card);border-color:var(--line
 html[data-theme=dark] .flash.warn,html[data-theme=dark] .tile-why{background:#1b212b;border-color:var(--line);color:var(--text)}
 html[data-theme=dark] #watermark{opacity:.08}
 html[data-theme=dark] .st-oos{color:#fca5a5}
+
+/* ===== SAMPLE look v2: fewer tiles, section More, menu drop-downs. Layout only. ===== */
+.topbar{border-bottom:3px solid var(--primary)}
+nav#nav details.nav-drop{display:flex;flex-direction:column}
+nav#nav details.nav-drop>summary.nav-h{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between}
+nav#nav details.nav-drop>summary.nav-h::-webkit-details-marker{display:none}
+nav#nav details.nav-drop>summary.nav-h::after{content:"";width:.45rem;height:.45rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);opacity:.55;margin-right:.35rem}
+nav#nav details.nav-drop[open]>summary.nav-h::after{transform:rotate(45deg)}
+nav#nav details.nav-drop:not([open])>:not(summary){display:none}
+
+.dash-sec{margin:0 0 1.35rem}
+.dash-sec .dash-h{margin:1.15rem 0 .65rem}
+.sec-flag{font-size:.72rem;font-weight:650;letter-spacing:0;text-transform:none;border-radius:999px;padding:.08rem .45rem}
+.sec-flag.bad{background:#fef2f2;color:#b91c1c}
+.sec-flag.soon{background:#fff7ed;color:#9a3412}
+main .dash-sec .dash-grid{display:flex;flex-direction:column;gap:.55rem;margin-bottom:.55rem}
+main .dash-sec .dash-grid>:last-child:nth-child(odd){grid-column:auto}
+main .dash-sec .stat.dash-row,main .dash-sec .todo-tile.dash-row{
+  display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:.75rem;
+  min-height:72px;padding:.85rem 1rem;justify-content:stretch
+}
+main .dash-sec .dash-row .stat-ic,main .dash-sec .dash-row .tile-ic{
+  position:static;width:36px;height:36px;padding:7px;margin:0
+}
+main .dash-sec .dash-copy{display:flex;flex-direction:column;gap:.1rem;min-width:0}
+main .dash-sec .dash-name{font-weight:650;color:#111827;font-size:.98rem}
+main .dash-sec .dash-row b,main .dash-sec .dash-grid .stat.dash-row b{
+  font-size:1.35rem;line-height:1.2;padding:0;margin:0;text-align:right;color:#111827
+}
+main .dash-sec .dash-row b.lbl{font-size:1rem}
+main .dash-sec .tile-sub{margin:0}
+
+.dash-more{margin:.15rem 0 .4rem}
+.dash-more>summary{list-style:none;cursor:pointer}
+.dash-more>summary::-webkit-details-marker{display:none}
+.dash-more:not([open])>:not(summary){display:none}
+.dash-more-sum{
+  display:flex;align-items:center;gap:.55rem;min-height:48px;padding:.55rem .9rem;
+  background:#f3f4f6;border:1px solid var(--line);border-radius:12px;color:#4b5563;font-weight:650
+}
+.dash-more[open] .dash-more-sum{margin-bottom:.55rem;background:#fff}
+.dash-more-grid .dash-row{opacity:.92;min-height:64px}
+
+.admin-block{background:#2b2b2b;color:#fff;border-radius:16px;padding:1rem 1rem 1.05rem;margin:.2rem 0 1.2rem}
+.admin-h{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin:0 0 .75rem;color:#fff}
+.admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:.55rem}
+.admin-pill{display:flex;align-items:center;gap:.5rem;background:#fff;color:#1f2937;text-decoration:none;border-radius:999px;padding:.7rem .85rem;font-weight:650;min-height:48px}
+.admin-pill .ic{width:18px;height:18px;color:#4b5563}
+.admin-pill .nav-n{margin-left:auto}
+.dash-links{display:flex;flex-wrap:wrap;gap:.85rem 1.1rem;margin:1.2rem 0 .4rem}
+.dash-links a{color:#4b5563;text-decoration:none;font-weight:600}
+
+@media (max-width:799px){
+  main .dash-sec .dash-more-grid{display:flex;flex-direction:column}
+}
+@media (min-width:800px){
+  main .dash-sec .dash-main,main .dash-sec .dash-more-grid{display:flex;flex-direction:column;gap:.55rem}
+}
+
+html[data-theme=dark] .dash-more-sum{background:#232a36;border-color:var(--line);color:#d1d7e0}
+html[data-theme=dark] .dash-sec .dash-name,html[data-theme=dark] main .dash-sec .dash-row b{color:#f3f4f6}
+html[data-theme=dark] .admin-block{background:#161b22}
+html[data-theme=dark] .admin-pill{background:#232a36;color:#f3f4f6}
+html[data-theme=dark] .dash-links a{color:#c3cad6}
+html[data-theme=dark] .sec-flag.bad{background:#3f1d24;color:#fca5a5}
+html[data-theme=dark] .sec-flag.soon{background:#3a2a16;color:#fdba74}

@@ -94,7 +94,9 @@ const shot = async (p, name, full) => { await p.evaluate(() => document.querySel
   await go(P.p, '', 'form[data-form=login]');
   await P.p.fill('form[data-form=login] [name=email]', 'kyle@anarchy.test'); await P.p.fill('form[data-form=login] [name=password]', 'Driver123!');
   await P.p.click('form[data-form=login] button'); await P.p.waitForSelector('button.menu'); await synced(P.p);
-  await P.p.click('.menu'); await P.p.waitForSelector('#nav-bug-new');
+  await P.p.click('.menu'); await P.p.waitForSelector('#nav');
+  await P.p.evaluate(() => { const a = document.getElementById('nav-bug-new'); const d = a && a.closest('details'); if (d) d.open = true; });
+  await P.p.waitForSelector('#nav-bug-new');
   await P.p.click('#nav-bug-new'); await P.p.waitForSelector('#bug-form');
   await P.p.fill('#bug-form [name=what_went_wrong]', 'The Loads page would not open after I tapped My load tickets.');
   await P.p.fill('#bug-form [name=steps]', '1. Open the app\n2. Tap My load tickets\n3. The page stays blank');

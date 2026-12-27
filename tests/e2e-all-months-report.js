@@ -48,7 +48,15 @@ const syncNow = async p => {
   });
   await synced(p);
 };
-const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); };
+const openLoadsMore = async p => { await p.evaluate(() => { const d = document.querySelector('.page-head .more-menu'); if (d) d.open = true; }); };
+const go = async (p, hash, sel) => {
+  await p.goto(APP + hash);
+  if (sel && /^#(lt-export|lt-nordic-export|lt-nordic-report|lt-csv|lt-print)$/.test(sel)) {
+    await p.waitForSelector('.page-head .more-menu > summary');
+    await openLoadsMore(p);
+  }
+  if (sel) await p.waitForSelector(sel, { timeout: 30000 });
+};
 const num = s => { s = String(s || '').replace(/m3|m³|h\b/g, '').replace(/[^0-9.\-]/g, ''); return s === '' || s === '-' ? null : +s; };
 const r2 = n => Math.round(n * 100) / 100;
 
@@ -113,7 +121,7 @@ const r2 = n => Math.round(n * 100) / 100;
     const P = await mk(PHONE);
     await login(P.p, 'chad@anarchy.test', 'OwnerPass1!', '#tile-expired'); await syncNow(P.p);
     await go(P.p, '#/loads' + (rv ? '?rv=' + rv : ''), '#lt-nordic-report');
-    if (await P.p.$('#lt-allmonths')) { await P.p.click('#lt-allmonths'); await P.p.waitForSelector('#lt-nordic-report'); }
+    if (await P.p.$('#lt-allmonths')) { await P.p.click('#lt-allmonths'); await openLoadsMore(P.p); await P.p.waitForSelector('#lt-nordic-report'); }
     ok(await P.p.evaluate(() => { const i = document.querySelector('#lt-filter [name=month]'); return !i || !i.value; }), label + ': Overview is on All months (month picker blank)');
     const pop = await (async () => { const [pp] = await Promise.all([P.c.waitForEvent('page', { timeout: 30000 }), P.p.click('#lt-nordic-report')]); await pp.waitForLoadState('domcontentloaded'); await pp.waitForSelector('.kpis', { timeout: 15000 }); return pp; })();
     const k = await kpiMap(pop), title = await pop.title(), txt = await pop.evaluate(() => document.body.innerText);

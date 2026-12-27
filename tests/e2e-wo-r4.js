@@ -68,7 +68,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
     const c = await browser.newContext(Object.assign({}, opts)); if (dark) await c.addInitScript(() => { try { localStorage.setItem('fleet-colour-mode', 'dark'); } catch (e) { } });
     const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); return { c, p };
   };
-  const login = async (X, email, pw) => { await go(X.p, '', 'form[data-form=login]'); await X.p.fill('form[data-form=login] [name=email]', email); await X.p.fill('form[data-form=login] [name=password]', pw); await X.p.click('form[data-form=login] button'); await X.p.waitForSelector('.tabbar, #tile-maint, .todo-tile'); await synced(X.p); };
+  const login = async (X, email, pw) => { await go(X.p, '', 'form[data-form=login]'); await X.p.fill('form[data-form=login] [name=email]', email); await X.p.fill('form[data-form=login] [name=password]', pw); await X.p.click('form[data-form=login] button'); await X.p.waitForSelector('#tile-expired, #tile-pretrip, .tabbar'); await synced(X.p); };
 
   // ---------- made-up fleet ----------
   const A = await mk(DESK, false);

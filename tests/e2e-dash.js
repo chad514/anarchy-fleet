@@ -63,10 +63,15 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
     const groups = [...document.querySelectorAll('h2.dash-h')].map(h => h.childNodes[0].textContent.trim());
     return { n: tiles.length, ids: tiles.map(t => t.id), groups, hrefs: tiles.map(t => t.getAttribute('href')), tables: !!document.querySelector('#current-equipment table, #binder-gaps, #dnd-list, #people-expiries') };
   });
-  ok(admin.n === 20 && admin.groups.join('|') === 'Reminders|Equipment|Loads|Safety & people', 'admin dashboard: 20 tiles in Reminders, Equipment, Loads, Safety & people; 20 includes the new Documents & signatures tile (' + admin.n + ' / ' + admin.groups.join(', ') + ')');
+  ok(admin.groups.join('|') === 'Fleet|Drivers & Safety|Billing & Pay', 'admin dashboard groups tiles under Fleet, Drivers & Safety, Billing & Pay (' + admin.groups.join(', ') + ')');
+  ok(await A.p.evaluate(() => {
+    const vis = sel => [...document.querySelectorAll(sel)].filter(el => el.offsetParent !== null).map(el => el.id);
+    return vis('.dash-sec .dash-main a.stat').join() === 'tile-expired,tile-dnd,tile-units,tile-workers,tile-incidents,tile-people,tile-loads,tile-driver-pay';
+  }), 'admin dashboard shows only the main tiles until More is opened');
   ok(!admin.tables, 'admin dashboard has no long lists or tables');
-  const need = ['#/?level=expired', '#/?level=window1', '#/?level=window2', '#/?level=unknown', '#/?cat=document', '#/?cat=maintenance', '#/units', '#/units?dnd=1', '#/inspections?defects=1', '#/binders', '#/equipment', '#/inspections?pretrip=missing', '#/loads?month=', '#/compliance', '#/incidents?status=open', '#/actions', '#/portal'];
-  ok(need.every(h => admin.hrefs.some(x => x === h || x.indexOf(h) === 0)), 'admin tiles link to the demo destinations');
+  const needIds = ['tile-expired', 'tile-dnd', 'tile-units', 'tile-w1', 'tile-missing', 'tile-maint', 'tile-defects', 'tile-binder', 'tile-current', 'no-pretrip', 'tile-doc-slots', 'tile-workers', 'tile-incidents', 'tile-people', 'tile-actions', 'tile-mine', 'tile-loads', 'tile-driver-pay', 'tile-rates'];
+  ok(needIds.every(id => admin.ids.includes(id)), 'admin dashboard still has every kept tile, including ones behind More');
+  ok(admin.ids.indexOf('tile-w2') < 0 && admin.ids.indexOf('tile-docs') < 0 && admin.ids.indexOf('tile-comp') < 0, 'merged or duplicate tiles are gone from the dashboard: Due ≤ 60, Insurance/reg/CVIP, Team compliance');
 
   await A.p.click('#tile-expired'); await A.p.waitForSelector('tr.r-expired, .card table, main');
   ok(await A.p.evaluate(() => /level=expired/.test(location.hash) && !!document.getElementById('app-back')), 'expired tile opens the reminder list with a back button');
@@ -75,7 +80,8 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
 
   await A.p.click('#tile-dnd'); await A.p.waitForSelector('h1');
   ok(/dnd=1/.test(await A.p.evaluate(() => location.hash)), 'do-not-drive tile goes to #/units?dnd=1');
-  await A.p.goto(APP + '#/'); await A.p.waitForSelector('#no-pretrip');
+  await A.p.goto(APP + '#/'); await A.p.waitForSelector('#more-fleet');
+  await A.p.click('#more-fleet > summary'); await A.p.waitForSelector('#no-pretrip');
   await A.p.click('#no-pretrip'); await A.p.waitForSelector('#no-pretrip-list, h1');
   ok(/pretrip=missing/.test(await A.p.evaluate(() => location.hash)), 'no-pre-trip tile goes to #/inspections?pretrip=missing');
 
@@ -92,7 +98,8 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
     const groups = [...document.querySelectorAll('h2.dash-h')].map(h => h.childNodes[0].textContent.trim());
     return { n: tiles.length, groups, ids: tiles.map(t => t.id), dollars: /\$/.test(document.querySelector('main').textContent), toggle: !!document.querySelector('.view-as') };
   });
-  ok(drv.n === 27 && drv.groups.join('|') === 'Today|This month|Things to do|My work', 'driver Home: 27 tiles in Today, This month, Things to do, My work (' + drv.n + ' / ' + drv.groups.join(', ') + ')');
+  ok(drv.groups.join('|') === 'Today|This month|Things to do|My work', 'driver Home: Today, This month, Things to do, My work (' + drv.n + ' / ' + drv.groups.join(', ') + ')');
+  ok(await D.p.evaluate(() => [...document.querySelectorAll('.dash-sec .dash-main a.stat, .dash-sec .dash-main a.todo-tile')].length <= 12), 'driver Home shows a short set of main tiles until More is opened');
   const payIds = ['tile-pay-loads', 'tile-pay-m3', 'tile-pay-linehaul', 'tile-pay-mine', 'tile-pay-pct'];
   ok(!drv.toggle, 'driver Home has no View as toggle');
   ok(await D.p.evaluate(() => {
@@ -106,7 +113,7 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
   const dids = ['tile-pretrip', 'tile-posttrip', 'go-flha', 'go-incident', 'go-inspector', 'tile-repairs', 'todo-docs', 'todo-bulletins', 'todo-training', 'todo-tickets', 'todo-wallet', 'todo-actions', 'todo-flha', 'todo-binder', 'lt-mine', 'lt-add-home', 'tile-equip', 'tile-my-units', 'tile-expiries', 'tile-defects', 'tile-dnd', 'tile-recent'].concat(payIds);
   ok(dids.every(id => drv.ids.includes(id)), 'driver Home has all original tiles plus This month pay tiles including Wallet cards');
   ok(drv.ids.indexOf('tile-repairs') === drv.ids.indexOf('go-inspector') + 1, 'Repairs needed is the sixth Today tile, beside Show inspector');
-  ok(await D.p.evaluate(() => { const a = document.getElementById('tile-repairs'); return a && a.getAttribute('href').indexOf('#/repairs') === 0 && /Repairs needed/.test(a.innerText); }), 'Repairs needed tile opens the Repairs needed page');
+  ok(await D.p.evaluate(() => { const a = document.getElementById('tile-repairs'); return a && a.getAttribute('href').indexOf('#/repairs') === 0 && /Repairs needed/.test(a.textContent); }), 'Repairs needed tile opens the Repairs needed page');
 
   ok(await D.p.evaluate(() => !!document.getElementById('lt-pay-pct-edit') && !!document.getElementById('lt-pay-pie')), 'driver Home has a pay % editor and a truck vs driver pie');
 
