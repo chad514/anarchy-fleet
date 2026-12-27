@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v99'; // keep in step with sw.js cache VERSION fleet-sync-v94
+  var APP_VERSION = 'v100'; // keep in step with sw.js cache VERSION fleet-sync-v94
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -1900,7 +1900,7 @@
     }
     if (recovery && p !== '/account') return go('#/account');
     rememberBugFrom();
-    if (p === '/') return inLeaseMode() ? (LE && LE.route('/lease', r.q)) : (adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal());
+    if (p === '/') return (inLeaseMode() && FL) ? FL.route('/lease', r.q) : (adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal());
     if (p === '/dashboard') return pages.dashboard(r.q);
     if (p === '/portal') return pages.portal();
     if (p === '/pretrip') return pages.pretrip(r.q);
@@ -3012,9 +3012,15 @@
       authEvents.splice(0).forEach(function (ev) { authHandler(ev); });
     }
     if (linkError && !user) { flash('err', linkError); try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch (e) { } }
-    render();
+    try {
+      render();
+    } catch (e) {
+      autoBug('Startup render failed', e);
+      app.innerHTML = '<main class="bare"><div class="card"><h1>App error</h1><p>Something went wrong starting the app. Tap Reload to try again.</p><p class="muted">' + esc(errText(e)) + '</p><p><button type="button" onclick="location.reload()">Reload</button></p></div></main>';
+      return;
+    }
     if (user) S.sync();
-  }).catch(function (e) {
+  }, function (e) {
     app.innerHTML = '<main class="bare"><div class="card"><h1>Storage problem</h1><p>This browser blocked offline storage (IndexedDB). Private/incognito mode can cause this.</p><p class="muted">' + esc(errText(e)) + '</p></div></main>';
   });
   window.__fleet = { get store() { return S; }, get user() { return user; }, get client() { return sb; }, get binder() { return BD; },
