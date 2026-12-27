@@ -1322,7 +1322,6 @@ html[data-theme=dark] .stat.s-window1,html[data-theme=dark] .stat.s-window2,html
 html[data-theme=dark] .b-ok,html[data-theme=dark] .p-green,html[data-theme=dark] .badge.b-full{background:transparent;color:#aab3c2}
 html[data-theme=dark] .more-panel{background:var(--card);border-color:var(--line)}
 html[data-theme=dark] .flash.warn,html[data-theme=dark] .tile-why{background:#1b212b;border-color:var(--line);color:var(--text)}
-html[data-theme=dark] #watermark{opacity:.08}
 html[data-theme=dark] .st-oos{color:#fca5a5}
 
 /* ===== SAMPLE look v2: fewer tiles, section More, menu drop-downs. Layout only. ===== */
