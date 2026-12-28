@@ -45,9 +45,11 @@ const syncNow = async p => {
 };
 const shot = async (p, name, full) => { await p.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); return p.screenshot({ path: SHOTS + '/' + name + '.png', fullPage: !!full }); };
 async function sign(p, sel) {
+  // Compact tall test scribble (not a real signature). A short stroke that is
+  // scaled up to the full line width would sprawl over the printed name.
   await p.locator(sel).scrollIntoViewIfNeeded(); const b = await (await p.$(sel)).boundingBox();
-  await p.mouse.move(b.x + 20, b.y + 90); await p.mouse.down();
-  for (let k = 1; k <= 12; k++) await p.mouse.move(b.x + 20 + k * 16, b.y + 90 - Math.sin(k / 2) * 35);
+  await p.mouse.move(b.x + 40, b.y + 16); await p.mouse.down();
+  for (let k = 1; k <= 14; k++) await p.mouse.move(b.x + 40 + k * 5, b.y + (k % 2 ? 16 : 140));
   await p.mouse.up();
 }
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
@@ -77,6 +79,26 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   };
   return { worker: count(arg.worker), employer: count(arg.employer), w: W, h: H };
 }, { orig: origPath, worker: FRONT.worker, employer: FRONT.employer });
+const inkBounds = async (page, origPath) => page.evaluate(async (orig) => {
+  const img = document.getElementById('wc-preview');
+  if (!img || !img.complete || !img.naturalWidth) return null;
+  const o = new Image(); o.src = await __fleet.store.fileUrl(orig); await o.decode();
+  const W = o.naturalWidth, H = o.naturalHeight;
+  const mk = (el) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(el, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; };
+  const d1 = mk(img), d2 = mk(o);
+  let minX = W, minY = H, maxX = 0, maxY = 0, n = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (Math.abs(d1[i] - d2[i]) + Math.abs(d1[i + 1] - d2[i + 1]) + Math.abs(d1[i + 2] - d2[i + 2]) > 80) {
+        n++;
+        if (x < minX) minX = x; if (y < minY) minY = y;
+        if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return n ? { minX, minY, maxX, maxY, n, w: W, h: H } : null;
+}, origPath);
 
 (async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -142,6 +164,12 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   ok(diff && diff.w === FRONT.w && diff.h === FRONT.h, 'the signed preview is the WorkHub front-panel size (' + (diff && diff.w) + '×' + (diff && diff.h) + ')');
   ok(diff && diff.worker > 80, 'the worker (left) line box has the new signature in it (' + (diff && diff.worker) + ' pixels changed)');
   ok(diff && diff.employer < 30, 'the employer (right) line box is unchanged — the worker signature does not overlap it (' + (diff && diff.employer) + ' pixels changed)');
+  const box = await inkBounds(E.p, prevPath);
+  // Front panel 653×455: printed name ends ~231, left signature line ~372, employer line starts ~435.
+  ok(box && box.minY >= 236 && box.maxY <= 380 && box.minX >= 230 && box.maxX <= 420,
+    'the worker signature bounding box stays inside the box above the left line (got ' + JSON.stringify(box) + ')');
+  ok(box && (box.maxY - box.minY) <= 140 && box.maxY >= 350,
+    'the worker signature is no taller than the gap above the line and its bottom sits on the line (h=' + (box && (box.maxY - box.minY)) + ', bottom=' + (box && box.maxY) + ')');
 
   await syncNow(A.p);
   await go(A.p, '#/wallet-cards/' + wc, '#signed-box');
@@ -152,7 +180,7 @@ const inkDiff = async (page, origPath) => page.evaluate(async (arg) => {
   const ad = await inkDiff(A.p, prevPath);
   ok(ad && ad.worker > 80 && ad.employer < 30, 'admin view of the same card also keeps the signature on the left line (worker ' + (ad && ad.worker) + ', employer ' + (ad && ad.employer) + ')');
 
-  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-fit.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -fit name');
+  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-box.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -box name');
   ok(await A.p.evaluate(() => /America\/Edmonton/.test(document.getElementById('signed-box').textContent) && !/America\/Winnipeg/.test(document.body.innerText)),
     'the signed timestamp is labelled America/Edmonton, not America/Winnipeg');
 

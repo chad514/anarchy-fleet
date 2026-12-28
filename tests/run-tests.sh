@@ -148,6 +148,7 @@ CI_E2E=(
   e2e-driver-cost-leak.js
   e2e-legislation.js
   e2e-category-menu.js
+  e2e-wallet-placement.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
