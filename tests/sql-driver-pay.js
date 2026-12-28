@@ -145,7 +145,8 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const tp = await as(driver, () => q('select * from public.driver_ticket_pay order by ticket_date, id'));
   const tpKeys = (await q("select attname from pg_attribute where attrelid='public.driver_ticket_pay'::regclass and attnum>0 and not attisdropped")).rows.map(r => r.attname);
   ok(tp.rowCount === 2 && tp.rows.map(r => Number(r.driver_pay)).sort((x, y) => x - y).join() === '201.6,435.6' && tp.rows.every(r => r.driver_id === driver && Number(r.pay_percent) === 30 && r.matched === true), 'fleet_37 rates off: driver_ticket_pay gives the driver their own pay per ticket');
-  ok(!tpKeys.some(k => /rate|line_haul|pay_base|fsc|cost|hourly|wait|chain/i.test(k)), 'fleet_37: driver_ticket_pay has no rate, load value, FSC or cost columns: ' + tpKeys.join(', '));
+  ok(tpKeys.join() === 'id,driver_id,ticket_date,driver_pay,pay_percent,matched,deleted,created_at,updated_at,synced_at,pay_base,cube,hourly,wait,chain', 'fleet_64: driver_ticket_pay adds pay_base and cube/hourly/wait/chain, still no rate, FSC or cost columns: ' + tpKeys.join(', '));
+  ok(tp.rows.every(r => r.pay_base == null && r.cube == null && r.hourly == null && r.wait == null && r.chain == null), 'fleet_37/64 rates off: pay-base parts on driver_ticket_pay stay empty');
   const samTp = (await as(sam, () => q('select * from public.driver_ticket_pay'))).rows;
   const danIds = (await q('select id from public.load_tickets where driver_id = $1', [driver])).rows.map(r => r.id);
   ok(samTp.length === 1 && samTp.every(r => r.driver_id === sam && !danIds.includes(r.id)), 'fleet_50: driver_ticket_pay for a driver whose rates are on holds only their own row (S-99), never another driver\'s tickets');
@@ -163,6 +164,7 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   ok(Number((await as(driver, () => q("select driver_pay from public.my_ticket_pay(null, null) where ticket_number='K-28'"))).rows[0].driver_pay) === 201.6, 'fleet_37: and the % contract statement is exactly as before ($201.60)');
   const tpOn = (await as(driver, () => q('select * from public.driver_ticket_pay'))).rows;
   ok(Number((await as(driver, () => q("select line_haul from public.my_ticket_pay(null, null) where ticket_number='K-28'"))).rows[0].line_haul) === 672 && tpOn.length === 2 && tpOn.every(r => r.driver_id === driver) && tpOn.map(r => Number(r.driver_pay)).sort((x, y) => x - y).join() === '201.6,435.6', 'fleet_37/50: switching rates back on restores the rate columns; driver_ticket_pay keeps the driver\'s own pay rows (own pay only, no rates)');
+  ok(tpOn.every(r => r.pay_base != null) && tpOn.map(r => Number(r.pay_base)).sort((x, y) => x - y).join() === '672,1452' && tpOn.every(r => !('rate_m3' in r) && !('rate_hour' in r) && !('fsc_value' in r)), 'fleet_64 rates on: driver_ticket_pay carries pay base $672 / $1,452 and still no rate or FSC columns');
 
   // hourly (rates still on): pay = (hours + wait hours) x wage, not a % of the load
   await as(admin, () => q("update public.driver_pay_access set pay_type='hourly', hourly_wage=28 where driver_id=$1", [driver]));

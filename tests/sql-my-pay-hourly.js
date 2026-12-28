@@ -69,7 +69,8 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const tp1 = tp.find(r => r.id === t1), tp4 = tp.find(r => r.id === t4);
   ok(tp1 && tp1.matched === true && Number(tp1.driver_pay) === 491.25 && tp4 && tp4.matched === false, 'driver_ticket_pay: hourly ticket pay $491.25 matched; unpriced ticket not matched');
   ok(!tp.some(r => r.id === t7), "driver_ticket_pay never shows another driver's tickets");
-  ok(keys.join() === 'id,driver_id,ticket_date,driver_pay,pay_percent,matched,deleted,created_at,updated_at,synced_at', 'driver_ticket_pay columns unchanged (no rates, FSC or totals): ' + keys.join());
+  ok(keys.join() === 'id,driver_id,ticket_date,driver_pay,pay_percent,matched,deleted,created_at,updated_at,synced_at,pay_base,cube,hourly,wait,chain', 'fleet_64: driver_ticket_pay columns include pay_base and cube/hourly/wait/chain (no rates or FSC): ' + keys.join());
+  ok(tp1 && Number(tp1.pay_base) === 1965 && Number(tp1.hourly) === 1665 && Number(tp1.wait) === 300 && tp1.cube == null, 'fleet_64: hourly override row carries pay base $1,965, hourly $1,665, wait $300, no cube');
   ok((await rows(dan, 'select * from public.load_ticket_rates')).length === 0, 'driver still cannot read load_ticket_rates');
   const sp = await rows(sam, 'select * from public.driver_ticket_pay');
   ok(sp.length === 1 && sp[0].id === t7 && Number(sp[0].driver_pay) === 226.8, "Sam sees only his own row");
@@ -79,6 +80,7 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const off = await rows(dan, "select * from public.my_ticket_pay('2026-12', null) where ticket_number='H-153520'");
   ok(off[0].matched === true && Number(off[0].driver_pay) === 491.25 && off[0].rate_hour == null && off[0].pay_base == null && off[0].hourly == null, 'rates off: hourly ticket pay $491.25, rate and pay-base columns empty');
   ok((await rows(dan, 'select * from public.driver_ticket_pay')).length === 5, 'rates off: driver_ticket_pay still gives own rows (4 app + 1 imported)');
+  ok((await rows(dan, 'select * from public.driver_ticket_pay')).every(r => r.pay_base == null && r.cube == null && r.hourly == null && r.wait == null && r.chain == null), 'rates off: driver_ticket_pay pay-base parts stay empty');
 
   // hourly pay type unchanged: (hours + wait) x wage
   await q("update public.driver_pay_access set pay_type='hourly', hourly_wage=30 where driver_id=$1", [dan]);
