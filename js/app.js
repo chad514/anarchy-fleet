@@ -932,13 +932,13 @@
     var dueSoon = w1.concat(w2);
     var fleetMain = [
       { id: 'tile-expired', ic: 'alert', cls: dashTone(expired.length, 's-expired'), val: expired.length, title: 'Expired / overdue', sub: expired.length ? itemBits(expired) : 'Nothing expired', href: remHref(expired, '#/?level=expired') },
-      { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: dndHref },
-      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' }
-    ];
-    var fleetMore = [
       { id: 'tile-w1', ic: 'clock', cls: dashTone(dueSoon.length, 's-window1'), val: dueSoon.length, title: 'Due soon', sub: w1.length + ' within ' + w.w1 + ' days, ' + w2.length + ' within ' + w.w2 + ' days', href: remHref(dueSoon, '#/?level=window1,window2') },
       { id: 'tile-missing', ic: 'search', cls: dashTone(missing.length, 's-missing'), val: missing.length, title: 'Missing dates', sub: missing.length ? itemBits(missing) : 'Every unit has dates on file', href: remHref(missing, '#/?level=unknown') },
-      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: remHref(maint, '#/?cat=maintenance') },
+      { id: 'tile-units', ic: 'truck', cls: 's-units', val: inService.length, title: 'Units in service', sub: trucks + ' trucks · ' + light + ' light duty · ' + trailers + ' trailers', href: '#/units' },
+      { id: 'tile-maint', ic: 'wrench', cls: dashTone(maint.filter(function (i) { return i.level === 'expired'; }).length, 's-expired', 's-window1'), val: maint.length, title: 'Maintenance due', sub: maint.length ? itemBits(maint) : 'No maintenance due', href: remHref(maint, '#/?cat=maintenance') }
+    ];
+    var fleetMore = [
+      { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: dndHref },
       { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: defHref },
       { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
       { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' }
