@@ -564,10 +564,17 @@ button.stat{display:flex;font:inherit;width:100%;text-align:left;cursor:pointer;
 /* WorkHub wallet cards */
 .wc-intro{max-width:42rem;margin:.25rem 0 1rem}
 .wc-list{display:flex;flex-direction:column;gap:.65rem;margin:0 0 1.5rem}
-a.card.wc-row{display:flex;gap:.75rem;align-items:center;text-decoration:none;color:inherit;padding:.7rem .85rem}
-a.card.wc-row.done{opacity:.92}
+a.card.wc-row{display:flex;gap:.75rem;align-items:flex-start;text-decoration:none;color:inherit;padding:.7rem .85rem}
+a.card.wc-row.done{opacity:1}
 .wc-thumb{width:92px;height:58px;object-fit:cover;border-radius:6px;background:#ececec;flex:0 0 auto;border:1px solid #e2e2e2}
 .wc-side{margin-left:auto;text-align:right;flex:0 0 auto}
+.wc-row .bd-main{flex:1 1 auto;min-width:0}
+.wc-row .bd-title{overflow-wrap:anywhere}
+.wc-status{margin-top:.35rem}
+.wc-status .badge{font-size:.72rem}
+.wc-status .badge.b-full{background:#dcfce7;color:#166534;padding:.12rem .55rem}
+.wc-status .badge.b-full::before{display:inline-block}
+.wc-status .badge.b-wait{padding:.12rem .55rem}
 .badge.b-wait{background:#fef3c7;color:#92400e}
 .badge.b-full{background:#dcfce7;color:#166534}
 .wc-preview-wrap{margin:1rem 0 .4rem;background:#1a1a1a;border-radius:10px;overflow:hidden;text-align:center}
@@ -1411,3 +1418,31 @@ html[data-theme=dark] .sec-flag.soon{background:#3a2a16;color:#fdba74}
 html[data-theme=dark] .stat b,html[data-theme=dark] .todo-tile b,html[data-theme=dark] .dash-grid .stat b,html[data-theme=dark] .todo-tile.t-done b,html[data-theme=dark] .stat.s-ok b,html[data-theme=dark] .stat.s-comp b,html[data-theme=dark] .todo-tile.t-info b{color:#f3f4f6}
 /* v103 fix: the grouped-dashboard rule (.dash-sec .dash-grid .stat.dash-row b) out-ranked the dark override, so numbers stayed near-black */
 html[data-theme=dark] main .dash-sec .dash-row b,html[data-theme=dark] main .dash-sec .dash-grid .stat.dash-row b,html[data-theme=dark] main .dash-sec .dash-grid .todo-tile.dash-row b{color:#f3f4f6}
+
+/* v108: Wallet cards were see-through (done-row opacity + watermark) and the date
+   line stayed the light-mode grey from `.muted`. High-specificity dark rules so
+   cards match the other solid dark cards and the dates stay readable. */
+html[data-theme=dark] #app > .syncbar{background:#11151c;color:#d1d7e0;border-bottom:1px solid var(--line);z-index:6}
+#app > .syncbar{background:var(--bg);border-bottom:1px solid var(--line);z-index:6}
+.page-scroll > main{padding-top:.35rem}
+html[data-theme=dark] main a.card.wc-row,
+html[data-theme=dark] main a.card.wc-row.done,
+html[data-theme=dark] main .card.list-card,
+html[data-theme=dark] main .list-card .bd-row,
+html[data-theme=dark] main .card.wc-ticket-sig{
+  background:var(--card);opacity:1;color:var(--text);border-color:var(--line)
+}
+html[data-theme=dark] main a.card.wc-row .bd-title,
+html[data-theme=dark] main .list-card .bd-title{color:#f3f4f6}
+html[data-theme=dark] main a.card.wc-row .bd-meta,
+html[data-theme=dark] main a.card.wc-row .bd-meta.muted,
+html[data-theme=dark] main .wc-card-meta,
+html[data-theme=dark] main .list-card .bd-meta{color:#d1d7e0}
+html[data-theme=dark] main a.card.wc-row .badge.b-full,
+html[data-theme=dark] main a.card.wc-row .wc-status .badge.b-full{
+  background:#1d3b2a;color:#86efac;padding:.12rem .55rem
+}
+html[data-theme=dark] main a.card.wc-row .badge.b-wait,
+html[data-theme=dark] main a.card.wc-row .wc-status .badge.b-wait{
+  background:#4a3c1f;color:#fcd34d;padding:.12rem .55rem
+}

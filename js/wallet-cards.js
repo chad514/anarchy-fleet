@@ -51,11 +51,12 @@
     }
     // the signed picture sits beside its signed PDF: <id>-signed.pdf -> <id>-front-signed.png (a re-sign uses <id>-signed-<tag>.pdf -> <id>-front-signed-<tag>.png)
     function signedPicFor(card, signedPath) {
-      // -fit is the preview with the worker signature placed on the left line
-      // (older -front-signed.png files baked the signature into the wrong spot)
+      // -line is the preview with the worker signature fitted just above the left line.
+      // Older -front-signed.png, -front-signed-fit.png, and -front-signed-box.png files
+      // are rebuilt on first open (same as the Dec 6 redraw) so nobody has to sign again.
       var m = /-signed(-[a-z0-9]+)?\.pdf$/.exec(signedPath || '');
-      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed-fit' + (m[1] || '') + '.png');
-      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed-fit.png';
+      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed-line' + (m[1] || '') + '.png');
+      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed-line.png';
     }
     function signedPathFor(card) {
       var dir = 'wallet-cards/' + card.worker_id + '/', plain = dir + card.id + '-signed.pdf', st = S(), FS = window.FleetSync;
@@ -165,14 +166,27 @@
     function clearPad(canvas) { PAD.strokes = []; PAD.signed = false; redraw(canvas); }
     function undoPad(canvas) { PAD.strokes.pop(); PAD.signed = PAD.strokes.length > 0; redraw(canvas); }
 
+    // Signature sits in a short box just above the left line. The printed name ends
+    // near y=231 and the line is near y=372 on the 653×455 front; the box is the
+    // lower part of that gap so a tall stroke cannot reach the name.
+    var SIG_MAX_H_FRAC = 0.11;
+    function fitInBox(imgW, imgH, maxW, maxH) {
+      var scale = Math.min(maxW / Math.max(1, imgW), maxH / Math.max(1, imgH));
+      return { w: imgW * scale, h: imgH * scale };
+    }
     function workerPlacement(imgW, imgH, pageH) {
       var along = (WORKER_LINE.y1 - WORKER_LINE.y0) - 2 * END_INSET;
-      var across = along * (imgH / imgW);
+      // Max height is the short box just above the line, in PDF points (preview px / ~2.5).
+      var maxAcross = Math.min(along * 0.35, 20);
+      var fit = fitInBox(imgW, imgH, along, maxAcross);
+      var offset = (along - fit.w) / 2;
+      // rotate -90: width runs down the line, height runs across it. Shift y so the
+      // fitted stroke stays centred on the left line, bottom on the line.
       return {
         x: Math.max(WORKER_LINE.x0, WORKER_LINE.x1) + LINE_GAP,
-        y: pageH - (WORKER_LINE.y0 + END_INSET),
-        width: along,
-        height: across,
+        y: pageH - (WORKER_LINE.y0 + END_INSET) - offset,
+        width: fit.w,
+        height: fit.h,
         rotate: -90
       };
     }
@@ -242,7 +256,14 @@
       var cs = frontClipSize();
       return closeRatio(imgW / imgH, cs.h / cs.w);
     }
-    // Tight crop to the ink (plus a 2 px pad) so empty pad space does not shrink the signature on the line.
+    // Tight crop to the stroke bounds (plus a 2 px pad). Transparent and near-white
+    // pixels are empty, so a white pad background does not count as ink.
+    function isInkPixel(data, i) {
+      var a = data[i + 3];
+      if (a <= 16) return false;
+      if (data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245) return false;
+      return true;
+    }
     function cropInk(img) {
       var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
       var src = document.createElement('canvas'); src.width = w; src.height = h;
@@ -251,7 +272,7 @@
       var minX = w, minY = h, maxX = 0, maxY = 0, found = false;
       for (var y = 0; y < h; y++) {
         for (var x = 0; x < w; x++) {
-          if (data[(y * w + x) * 4 + 3] > 16) {
+          if (isInkPixel(data, (y * w + x) * 4)) {
             found = true;
             if (x < minX) minX = x; if (y < minY) minY = y;
             if (x > maxX) maxX = x; if (y > maxY) maxY = y;
@@ -271,19 +292,29 @@
       return bytesToImage(pngBytes).then(function (img) { return padPngBytes(cropInk(img)); });
     }
     // Map the worker line from the letter-page PDF onto the upright cropped preview.
-    function stampFrontPreview(ctx, sig, W, H) {
+    // Fit the cropped stroke inside a box just above the left line: keep aspect ratio,
+    // centre on the line, bottom on the line, never into the printed name or the right signature.
+    function workerBoxOnPreview(W, H) {
       var cs = frontClipSize(), sx = W / cs.h, sy = H / cs.w;
       var x0 = (WORKER_LINE.y0 - FRONT_CLIP.y0) * sx + END_INSET * sx;
       var x1 = (WORKER_LINE.y1 - FRONT_CLIP.y0) * sx - END_INSET * sx;
       var emp0 = (EMPLOYER_LINE.y0 - FRONT_CLIP.y0) * sx;
-      var along = x1 - x0;
-      if (x0 + along > emp0 - LINE_GAP * sx) along = Math.max(8, emp0 - LINE_GAP * sx - x0);
+      var maxW = x1 - x0;
+      if (x0 + maxW > emp0 - LINE_GAP * sx) maxW = Math.max(8, emp0 - LINE_GAP * sx - x0);
+      var yLine = (cs.w - (Math.max(WORKER_LINE.x0, WORKER_LINE.x1) - FRONT_CLIP.x0)) * sy - LINE_GAP * sy;
+      // Keep the top of the box well below the printed name (name ends ~0.51 of height).
+      var maxH = Math.min(H * SIG_MAX_H_FRAC, Math.max(12, yLine - H * 0.62));
+      return { x0: x0, maxW: maxW, yLine: yLine, maxH: maxH, emp0: emp0 };
+    }
+    function stampFrontPreview(ctx, sig, W, H) {
+      var box = workerBoxOnPreview(W, H);
       var sw = sig.naturalWidth || sig.width, sh = sig.naturalHeight || sig.height;
-      var across = along * (sh / Math.max(1, sw));
-      var yLine = (cs.w - (Math.max(WORKER_LINE.x0, WORKER_LINE.x1) - FRONT_CLIP.x0)) * sy;
-      var y = yLine - LINE_GAP * sy - across;
-      if (y < 0) { across = Math.max(4, across + y); y = 0; }
-      ctx.drawImage(sig, x0, y, along, across);
+      var fit = fitInBox(sw, sh, box.maxW, box.maxH);
+      var x = box.x0 + (box.maxW - fit.w) / 2;
+      var y = box.yLine - fit.h;
+      if (x + fit.w > box.emp0 - 4) x = Math.max(box.x0, box.emp0 - 4 - fit.w);
+      if (y < 4) y = 4;
+      ctx.drawImage(sig, x, y, fit.w, fit.h);
     }
     function stampPdfSpace(ctx, sig, scaleX, scaleY) {
       var place = workerPlacement(sig.naturalWidth || sig.width, sig.naturalHeight || sig.height, PAGE_H);
@@ -448,6 +479,13 @@
       });
     }
 
+    function metaBits(c) {
+      var bits = [];
+      if (c.certificate_number) bits.push('Cert. #' + esc(c.certificate_number));
+      if (c.issued_on) bits.push('Issued ' + esc(fmtDay(c.issued_on)));
+      if (c.expires_on) bits.push('Expires ' + esc(fmtDay(c.expires_on)));
+      return bits.join(' · ');
+    }
     function listPage() {
       var A = adminView(), cards = A ? list() : mine();
       if (A) return C.go('#/wallet-cards/admin');
@@ -462,11 +500,9 @@
         return '<a class="card wc-row' + (waiting ? '' : ' done') + '" href="#/wallet-cards/' + c.id + '" id="card-' + c.id + '">' +
           thumbHtml +
           '<div class="bd-main"><div class="bd-title">' + esc(c.title) + '</div>' +
-          '<div class="bd-meta muted">' + (c.certificate_number ? 'Cert. #' + esc(c.certificate_number) : '') +
-            (c.issued_on ? ' · Issued ' + esc(fmtDay(c.issued_on)) : '') +
-            (c.expires_on ? ' · Expires ' + esc(fmtDay(c.expires_on)) : '') + '</div></div>' +
-          '<div class="wc-side"><span class="badge ' + (waiting ? 'b-wait' : 'b-full') + '">' + (waiting ? 'Awaiting your signature' : 'Fully signed') + '</span>' +
-            (C.pending('wallet_cards', c.id) || '') + '</div></a>';
+          '<div class="bd-meta muted">' + metaBits(c) + '</div>' +
+          '<div class="wc-status"><span class="badge ' + (waiting ? 'b-wait' : 'b-full') + '">' + (waiting ? 'Awaiting your signature' : 'Fully signed') + '</span>' +
+            (C.pending('wallet_cards', c.id) || '') + '</div></div></a>';
       };
       C.layout('Sign my wallet cards',
         '<div class="page-head"><div><div class="eyebrow">Driver portal · ' + esc(me().name) + '</div>' +
@@ -520,9 +556,7 @@
       var body = back(adminView() ? '#/wallet-cards/admin' : '#/wallet-cards', 'Wallet cards') +
         '<div class="page-head"><div><div class="eyebrow">' + esc(name(card.worker_id)) + ' · WorkHub wallet card</div>' +
         '<h1>' + esc(card.title) + '</h1></div></div>' +
-        '<div class="muted">' + (card.certificate_number ? 'Cert. #' + esc(card.certificate_number) : '') +
-          (card.issued_on ? ' · Issued ' + esc(fmtDay(card.issued_on)) : '') +
-          (card.expires_on ? ' · Expires ' + esc(fmtDay(card.expires_on)) : '') + '</div>' +
+        '<div class="muted wc-card-meta">' + metaBits(card) + '</div>' +
         previewHtml(card);
       if (done) {
         body += '<div class="card signed-box" id="signed-box">✅ Fully signed ' + esc(fmtDT(card.driver_signed_at)) + '.' +
