@@ -86,6 +86,24 @@
     function itemCount(w) { return (w.defect_ids || []).length + (w.schedule_ids || []).length + (w.other_items || []).length; }
     function startHref(uid) { return '#/workorder/new' + (uid ? '?unit=' + uid : ''); }
     function startButton(uid, cls) { return C.user ? '<a class="btn ' + (cls || '') + '" id="wo-start-btn" href="' + startHref(uid) + '">+ Start work order</a>' : ''; }
+    var DONE_PAGE = 20;
+    function monthKey(d) {
+      if (!d) return '';
+      if (d instanceof Date && !isNaN(d.getTime())) return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      var s = String(d); return s.length >= 7 ? s.slice(0, 7) : '';
+    }
+    function monthLabel(m) {
+      if (!m || m === 'all') return 'All';
+      var d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1);
+      return d.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+    }
+    function woListHref(q, extra) {
+      var copy = Object.assign({}, q || {}, extra || {});
+      if (!copy.month || copy.month === 'all') delete copy.month;
+      if (!copy.n || +copy.n <= DONE_PAGE) delete copy.n;
+      var qs = Object.keys(copy).filter(function (k) { return copy[k] != null && copy[k] !== ''; }).map(function (k) { return k + '=' + encodeURIComponent(copy[k]); }).join('&');
+      return '#/workorders' + (qs ? '?' + qs : '');
+    }
 
 
     // ---------- shop invoice PDF (pdf-lib, in the browser) ----------
@@ -196,13 +214,33 @@
     function listPage(q) {
       if (!C.user) return C.denied();
       var list = all().filter(function (w) { var u = S().get('units', w.unit_id); return !u || !C.maintUnitInScope || C.maintUnitInScope(u, q && q.mv); }).sort(function (a, b) { return (b.wo_number || 0) - (a.wo_number || 0); });
-      var open = list.filter(function (w) { return w.status === 'open'; }), done = list.filter(function (w) { return w.status === 'completed'; }).slice(0, 20);
+      var open = list.filter(function (w) { return w.status === 'open'; });
+      var doneAll = list.filter(function (w) { return w.status === 'completed'; });
+      var months = [], seenM = {};
+      doneAll.forEach(function (w) { var k = monthKey(w.completed_on); if (k && !seenM[k]) { seenM[k] = 1; months.push(k); } });
+      months.sort().reverse();
+      var month = (q && q.month && seenM[q.month]) ? q.month : 'all';
+      var filtered = month === 'all' ? doneAll : doneAll.filter(function (w) { return monthKey(w.completed_on) === month; });
+      var shownN = Math.max(DONE_PAGE, parseInt(q && q.n, 10) || DONE_PAGE);
+      var done = filtered.slice(0, shownN);
+      var more = filtered.length > done.length;
+      var doneHead = month === 'all'
+        ? 'Completed <span class="muted">(latest ' + done.length + ')</span>'
+        : 'Completed - ' + esc(monthLabel(month)) + ' <span class="muted">(' + filtered.length + ')</span>';
+      var monthPick = doneAll.length
+        ? '<label class="wo-done-month">Month<select id="wo-done-month" data-wo-done-month>' +
+          '<option value="all"' + (month === 'all' ? ' selected' : '') + '>All</option>' +
+          months.map(function (m) { return '<option value="' + esc(m) + '"' + (month === m ? ' selected' : '') + '>' + esc(monthLabel(m)) + '</option>'; }).join('') +
+          '</select></label>'
+        : '';
       var mineOpen = !A() && open.length ? '<p class="muted" id="wo-mine-note">You can change or complete the open work orders you started. The office can change any.</p>' : '';
       C.layout('Work orders', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc((C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Work orders</h1></div></div>' + (C.maintScopeBar ? C.maintScopeBar('#/workorders', q) : '') +
         '<p class="muted">Start a work order when a unit goes in for repairs or service, pick what is being fixed, and complete it when the work is done. Completing it marks the defects repaired, the maintenance items done and adds one entry to the unit’s history.</p>' +
         '<div class="actions">' + startButton('', '') + '<a class="btn sec" href="#/repairs">Repairs needed</a></div>' +
         mineOpen + '<h2>Open <span class="muted">(' + open.length + ')</span></h2><div class="card">' + (open.length ? '<div class="rp-items">' + open.map(function (w) { return row(w, true); }).join('') + '</div>' : '<p class="muted">No open work orders.</p>') + '</div>' +
-        '<h2>Completed <span class="muted">(latest ' + done.length + ')</span></h2><div class="card">' + (done.length ? '<div class="rp-items">' + done.map(function (w) { return row(w, true); }).join('') + '</div>' : '<p class="muted">Nothing completed yet.</p>') + '</div>');
+        '<div class="wo-done-bar"><h2 id="wo-done-head">' + doneHead + '</h2>' + monthPick + '</div>' +
+        '<div class="card" id="wo-done-card">' + (done.length ? '<div class="rp-items">' + done.map(function (w) { return row(w, true); }).join('') + '</div>' : '<p class="muted">Nothing completed yet.</p>') +
+        (more ? '<div class="actions"><button type="button" class="btn sec" id="wo-done-more" data-act="wo-done-more">Show more</button></div>' : '') + '</div>');
     }
 
     // ---------- the checklist form (start + edit) ----------
@@ -569,6 +607,11 @@
         return;
       }
       if (t.hasAttribute('data-wo-unit')) { C.go('#/workorder/new' + (t.value ? '?unit=' + t.value : '')); return; }
+      if (t.hasAttribute('data-wo-done-month')) {
+        var hq = (C.parseHash && C.parseHash().q) || {};
+        C.go(woListHref(hq, { month: t.value, n: '' }));
+        return;
+      }
       if (t.hasAttribute('data-wo-photo')) {
         var file = t.files[0], key = t.getAttribute('data-wo-photo'); t.value = ''; if (!file) return;
         C.compressImage(file).then(function (blob) { (PH[key] = PH[key] || []).push({ blob: blob, url: URL.createObjectURL(blob) }); C.setDirty(true); thumbs(); }).catch(function (er) { C.toast(er.message); });
@@ -586,6 +629,11 @@
       var row = el.closest('.wo-partline'), f = el.closest('form'); if (!row) return;
       Array.prototype.forEach.call(row.querySelectorAll('input'), function (i) { i.value = ''; });
       row.remove(); C.setDirty(true); if (f) calc(f);
+    };
+    C.acts['wo-done-more'] = function () {
+      var hq = (C.parseHash && C.parseHash().q) || {};
+      var n = Math.max(DONE_PAGE, parseInt(hq.n, 10) || DONE_PAGE) + DONE_PAGE;
+      C.go(woListHref(hq, { n: String(n) }));
     };
     C.acts['wo-add-other'] = function () {
       var box = document.getElementById('wo-others'); if (!box) return;

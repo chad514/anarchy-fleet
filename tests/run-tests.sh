@@ -153,6 +153,7 @@ CI_E2E=(
   e2e-pay-totals.js
   e2e-pay-period-deductions.js
   e2e-pay-reimbursements.js
+  e2e-wo-completed-more.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -201,6 +202,7 @@ ALL_E2E=(
   e2e-worker-tile.js
   e2e-auto-bug.js
   e2e-pay-totals.js
+  e2e-wo-completed-more.js
 )
 
 start_fake() {

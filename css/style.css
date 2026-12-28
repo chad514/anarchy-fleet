@@ -1462,3 +1462,7 @@ html[data-theme=dark] main a.card.wc-row .badge.b-wait,
 html[data-theme=dark] main a.card.wc-row .wc-status .badge.b-wait{
   background:#4a3c1f;color:#fcd34d;padding:.12rem .55rem
 }
+.wo-done-bar{display:flex;align-items:flex-end;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin:1.4rem 0 .6rem}
+.wo-done-bar h2{margin:0}
+.wo-done-month{min-width:11rem;margin:0;flex:0 1 14rem}
+#wo-done-card .actions{margin:.75rem 0 0}
