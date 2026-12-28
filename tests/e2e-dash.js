@@ -66,8 +66,16 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
   ok(admin.groups.join('|') === 'Fleet|Drivers & Safety|Billing & Pay', 'admin dashboard groups tiles under Fleet, Drivers & Safety, Billing & Pay (' + admin.groups.join(', ') + ')');
   ok(await A.p.evaluate(() => {
     const vis = sel => [...document.querySelectorAll(sel)].filter(el => el.offsetParent !== null).map(el => el.id);
-    return vis('.dash-sec .dash-main a.stat').join() === 'tile-expired,tile-dnd,tile-units,tile-workers,tile-incidents,tile-people,tile-loads,tile-driver-pay';
+    return vis('.dash-sec .dash-main a.stat').join() === 'tile-expired,tile-w1,tile-missing,tile-units,tile-maint,tile-workers,tile-incidents,tile-people,tile-loads,tile-driver-pay';
   }), 'admin dashboard shows only the main tiles until More is opened');
+  ok(await A.p.evaluate(() => {
+    const fleet = document.querySelector('.dash-sec');
+    const fleetMain = fleet ? [...fleet.querySelectorAll('.dash-main a.stat')].map(el => el.id) : [];
+    const more = document.getElementById('more-fleet');
+    const moreIds = more ? [...more.querySelectorAll('a.stat')].map(el => el.id) : [];
+    return fleetMain.join() === 'tile-expired,tile-w1,tile-missing,tile-units,tile-maint'
+      && more && !more.open && moreIds[0] === 'tile-dnd' && moreIds.indexOf('tile-dnd') >= 0;
+  }), 'Fleet main tiles are Expired / overdue, Due soon, Missing dates, Units in service, Maintenance due; Do not drive is behind More');
   ok(!admin.tables, 'admin dashboard has no long lists or tables');
   const needIds = ['tile-expired', 'tile-dnd', 'tile-units', 'tile-w1', 'tile-missing', 'tile-maint', 'tile-defects', 'tile-binder', 'tile-current', 'no-pretrip', 'tile-doc-slots', 'tile-workers', 'tile-incidents', 'tile-people', 'tile-actions', 'tile-mine', 'tile-loads', 'tile-driver-pay', 'tile-rates'];
   ok(needIds.every(id => admin.ids.includes(id)), 'admin dashboard still has every kept tile, including ones behind More');
@@ -78,6 +86,7 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
   await A.p.click('#app-back'); await A.p.waitForSelector('#tile-expired');
   ok(await A.p.evaluate(() => location.hash === '#/' || location.hash === ''), 'header back returns to the tiled dashboard');
 
+  await A.p.click('#more-fleet > summary'); await A.p.waitForSelector('#tile-dnd');
   await A.p.click('#tile-dnd'); await A.p.waitForSelector('h1');
   ok(/dnd=1/.test(await A.p.evaluate(() => location.hash)), 'do-not-drive tile goes to #/units?dnd=1');
   await A.p.goto(APP + '#/'); await A.p.waitForSelector('#more-fleet');
