@@ -1061,13 +1061,22 @@
     C.forms['lt-filter'] = function (f, d) { var view = d.view === 'month' ? 'month' : 'all'; C.go(qs({ view: view, month: d.month || (view === 'month' ? month0() : 'all'), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q })); };
     C.forms['lt-pay-month'] = function (f, d) {
       var base = f.getAttribute('data-base') || '#/my-pay';
-      C.go(base + (d.month ? ((base.indexOf('?') >= 0 ? '&' : '?') + 'month=' + encodeURIComponent(d.month)) : ''));
+      var ym = d.month || month0();
+      C.go(payPageHash(base, ym, f.getAttribute('data-part')));
     };
     C.forms['lt-pay-stmt'] = function (f, d) {
       if (!(C.isAdmin && C.isAdmin())) return;
       var part = STMT_PARTS.some(function (x) { return x[0] === d.part; }) ? d.part : 'month';
       C.go('#/driver-pay/' + f.getAttribute('data-driver') + '/statement?month=' + encodeURIComponent(f.getAttribute('data-month') || month0()) + '&part=' + part);
     };
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t || t.name !== 'part' || !t.closest) return;
+      var f = t.closest('#lt-pay-stmt-pick');
+      if (!f || !(C.isAdmin && C.isAdmin())) return;
+      var part = payPartOf({ part: t.value });
+      C.go(payPageHash('#/driver-pay/' + f.getAttribute('data-driver'), f.getAttribute('data-month') || month0(), part));
+    });
     C.forms['driver-pay-pct'] = function (f, d) {
       var uid = f.getAttribute('data-driver');
       savePayPercent(uid, d.pay_percent).then(function () { C.flash('ok', 'Pay % saved.'); C.render(); }).catch(function (e) { C.flash('err', C.errText(e)); });
@@ -2658,10 +2667,20 @@
       if (part === '16-end') return { from: ym + '-16', to: ym + '-' + C.pad(last), label: mn + ' 16–' + last + ', ' + y };
       return { from: ym + '-01', to: ym + '-' + C.pad(last), label: monthLabel(ym) + ' (whole month)' };
     }
-    function payStatementPicker(uid, ym, base) {
+    function payPartOf(q) {
+      var part = q && q.part;
+      return STMT_PARTS.some(function (x) { return x[0] === part; }) ? part : 'month';
+    }
+    function payPageHash(base, ym, part) {
+      var h = base + '?month=' + encodeURIComponent(ym);
+      if (part && part !== 'month') h += '&part=' + encodeURIComponent(part);
+      return h;
+    }
+    function payStatementPicker(uid, ym, base, part) {
+      part = payPartOf({ part: part });
       return '<form data-form="lt-pay-stmt" data-driver="' + esc(uid) + '" data-month="' + esc(ym) + '" data-base="' + esc(base) + '" class="card" id="lt-pay-stmt-pick">' +
-        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
-        C.select('Period', 'part', STMT_PARTS, 'month') +
+        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Changing Period also filters the deductions list below. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
+        C.select('Period', 'part', STMT_PARTS, part) +
         '<div class="actions"><button class="btn" id="lt-pay-stmt-btn">🧾 Pay statement</button></div></form>';
     }
     // imported Nordic history: same rule as the server's my_imported_ticket_pay (fleet_58) behind the driver's "Earned this year" tile.
@@ -2704,7 +2723,7 @@
       var lane = function (t) { return (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '—'; };
       var st = C.DB.settings || {}, logo = C.logoSrc ? C.logoSrc() : '';
       var addr = String(st.company_address || '9716 62 Ave\nGrande Prairie, AB T8W 2J4').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
-      var back = '#/driver-pay/' + uid + '?month=' + ym;
+      var back = payPageHash('#/driver-pay/' + uid, ym, part);
       var row = function (t, amt) {
         return '<tr><td class="ps-date">' + esc(stmtShortDate(t.ticket_date)) + '</td><td>' + esc(t.ticket_number || '') + '</td><td>' + esc(unitTxt(t)) + '</td><td>' + esc(t.customer || '') + '</td><td>' + lane(t) + '</td>' +
           '<td class="num">' + stmtNum(t.volume_m3) + '</td><td class="num">' + stmtNum(t.hours) + '</td><td class="num">' + stmtNum(t.wait_hours) + '</td><td class="num">' + stmtNum(t.chain_ups) + '</td><td class="num">' + amt + '</td></tr>';
@@ -2812,19 +2831,27 @@
         C.field('Note', 'note', r ? (r.note || '') : '', { placeholder: 'optional' }) +
         C.select('Pay period', 'pay_period_start', periodChoices(period), period) + '</div>';
     }
-    function deductionsCard(uid, ym) {
-      var list = deductionsOf(uid), cur = periodStartOf(C.today());
+    function dedDefaultPeriod(ym, part) {
+      if (part === '16-end') return ym + '-16';
+      if (part === '1-15') return ym + '-01';
+      var cur = periodStartOf(C.today());
+      return cur.slice(0, 7) === ym ? cur : ym + '-01';
+    }
+    function deductionsCard(uid, ym, part) {
+      part = payPartOf({ part: part });
+      var list = stmtDeductions(uid, ym, part), cur = dedDefaultPeriod(ym, part);
+      var periodTxt = part === '1-15' || part === '16-end' ? stmtRange(ym, part).label : monthLabel(ym);
       var rows = list.map(function (r) {
-        var p = dedDay(r.pay_period_start), inMonth = p.slice(0, 7) === ym;
-        return '<li class="ded-item' + (inMonth ? ' ded-in-month' : '') + '" data-ded="' + esc(r.id) + '"><div class="ded-top"><b>' + esc(dedText(r)) + '</b><b class="ded-amt">' + money(r.amount) + '</b></div>' +
+        var p = dedDay(r.pay_period_start);
+        return '<li class="ded-item ded-in-month" data-ded="' + esc(r.id) + '" data-period="' + esc(p) + '"><div class="ded-top"><b>' + esc(dedText(r)) + '</b><b class="ded-amt">' + money(r.amount) + '</b></div>' +
           '<div class="muted">Pay period: ' + esc(periodLabelOf(p)) + '</div>' +
           '<div class="actions ded-acts"><button type="button" class="btn sm sec" data-act="ded-next" data-id="' + esc(r.id) + '">Move to next period (' + esc(periodLabelOf(nextPeriodStart(p))) + ')</button>' +
           '<button type="button" class="btn sm danger" data-act="ded-delete" data-id="' + esc(r.id) + '">Delete</button></div>' +
           '<details class="ded-edit"><summary>Edit</summary><form data-form="ded-edit" data-id="' + esc(r.id) + '">' + dedFields(r, p) + '<div class="actions"><button class="btn sm">Save</button></div></form></details></li>';
       }).join('');
-      return '<div class="card" id="lt-deductions"><b>Deductions (fuel card)</b>' +
-        '<p class="muted" style="margin:.25rem 0 .5rem">Taken off this driver\'s pay statement for the pay period chosen. Enter the full card amount, GST included. If the fuel statement comes in after pay, move the deduction to the next period.</p>' +
-        (list.length ? '<ul class="ded-list" id="ded-list">' + rows + '</ul>' : '<p class="muted" id="ded-none">No deductions entered for this driver.</p>') +
+      return '<div class="card" id="lt-deductions" data-month="' + esc(ym) + '" data-part="' + esc(part) + '"><b>Deductions (fuel card)</b>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Taken off this driver\'s pay statement for ' + esc(periodTxt) + '. Enter the full card amount, GST included. If the fuel statement comes in after pay, move the deduction to the next period.</p>' +
+        (list.length ? '<ul class="ded-list" id="ded-list">' + rows + '</ul>' : '<p class="muted" id="ded-none">No deductions for this pay period.</p>') +
         '<form data-form="ded-add" data-driver="' + esc(uid) + '" id="ded-add"><b>Add a deduction</b>' + dedFields(null, cur) + '<div class="actions"><button class="btn" id="ded-add-btn">Add deduction</button></div></form></div>';
     }
     function dedAmount(v) { var n = +String(v == null ? '' : v).replace(/[$,\s]/g, ''); return isNaN(n) || n <= 0 ? null : r2(n); }
@@ -2870,9 +2897,11 @@
       users.forEach(function (x) { if (x.id === uid) u = x; });
       var ym = (q && q.month) || month0();
       if (!/^\d{4}-\d{2}$/.test(ym)) ym = month0();
+      var part = (C.isAdmin && C.isAdmin()) ? payPartOf(q) : 'month';
       var s = monthPay(uid, ym);
       var months = {};
       all().forEach(function (t) { if (t.driver_id === uid) { var m = String(t.ticket_date).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; } });
+      if (C.isAdmin && C.isAdmin()) deductionsOf(uid).forEach(function (r) { var m = dedDay(r.pay_period_start).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; });
       months[month0()] = 1; months[ym] = 1;
       var monthOpts = Object.keys(months).sort().reverse().map(function (m) { return [m, monthLabel(m)]; });
       var title = isOwn ? 'My pay' : ('Pay — ' + ((u && (u.name || u.email)) || 'driver'));
@@ -2919,9 +2948,9 @@
           : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket.';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
         '<p class="page-lead">' + lead + '</p>' +
-        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
-        (C.isAdmin && C.isAdmin() ? payStatementPicker(uid, ym, base) : '') + // SAMPLE v84: admin-only printable pay statement
-        (C.isAdmin && C.isAdmin() ? deductionsCard(uid, ym) : '') + // SAMPLE v85: admin-only deductions (fuel card)
+        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" data-part="' + esc(part) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
+        (C.isAdmin && C.isAdmin() ? payStatementPicker(uid, ym, base, part) : '') + // SAMPLE v84: admin-only printable pay statement
+        (C.isAdmin && C.isAdmin() ? deductionsCard(uid, ym, part) : '') + // SAMPLE v85: admin-only deductions (fuel card)
         (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
     }
     function pagePayList() {

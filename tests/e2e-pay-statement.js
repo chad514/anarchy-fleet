@@ -125,14 +125,15 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   ok(/TEST fuel card A/i.test(e1.sum) && /TEST fuel card B/i.test(e1.sum) && e1.net === '$189.95', 'the moved (late) deduction comes off the 16th-end statement: 340.20 − 150.25 = net $189.95 (' + e1.net + ')');
   // and from a 16th-end to the next month's 1st-15th
   const idB = rows.find(r => r.note === 'TEST fuel card B').id;
-  await payPage(); await a.click('#ded-list .ded-item[data-ded="' + idB + '"] [data-act=ded-next]'); await wait(3500);
+  await payPage(); await a.selectOption('#lt-pay-stmt-pick select[name=part]', '16-end'); await wait(1500);
+  await a.click('#ded-list .ded-item[data-ded="' + idB + '"] [data-act=ded-next]'); await wait(3500);
   rows = (await deds()).filter(r => !r.deleted);
   ok(rows.find(r => r.id === idB).p === N1, 'Move to next period moves a 16th-end deduction to the next month 1st-15th (' + rows.find(r => r.id === idB).p + ')');
   m1 = await stmt(ym, 'month');
   ok(/TEST fuel card A/i.test(m1.sum) && !/TEST fuel card B/i.test(m1.sum) && m1.net === '$707.98', 'whole month after moves: only the 16th-end deduction, net $707.98 (' + m1.net + ')');
 
   // edit: change amount, note and period
-  await payPage();
+  await a.goto(APP + '#/'); await wait(600); await a.goto(APP + '#/driver-pay/' + bid + '?month=' + nym + '&part=1-15'); await a.waitForSelector('#lt-deductions', { timeout: 15000 }); await wait(1200);
   const ed = '#ded-list .ded-item[data-ded="' + idB + '"]';
   await a.click(ed + ' summary'); await a.fill(ed + ' [name=amount]', '60'); await a.fill(ed + ' [name=note]', 'TEST fuel card B edited'); await a.selectOption(ed + ' select[name=pay_period_start]', P1);
   await a.click(ed + ' button:not([data-act])'); await wait(3500);
