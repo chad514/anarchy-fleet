@@ -591,7 +591,7 @@ create table if not exists public.tickets (
 -- Policies, safe job procedures, SDS sheets and other documents.
 create table if not exists public.documents (
   id                uuid primary key default gen_random_uuid(),
-  category          text not null default 'policy' check (category in ('policy', 'procedure', 'sds', 'form', 'other')),
+  category          text not null default 'policy' check (category in ('policy', 'procedure', 'sds', 'form', 'other', 'legislation')),
   title             text not null,
   code              text,
   body              text,
@@ -606,6 +606,7 @@ create table if not exists public.documents (
   product           text,           -- SDS: product name
   supplier          text,           -- SDS: supplier / manufacturer
   sds_revision      date,           -- SDS: revision date printed on the sheet
+  jurisdiction      text,           -- legislation: canada / alberta / bc
   created_by        uuid default auth.uid() references public.profiles (id) on delete set null,
   deleted           boolean not null default false,
   created_at        timestamptz not null default now(),
@@ -7019,3 +7020,16 @@ do $$ begin
       with check (public.is_lease_admin() and exists (select 1 from public.work_orders w where w.id = work_order_costs.id and public.lease_unit(w.unit_id)));
   end if;
 end $$;
+
+-- ---- fleet_62_legislation (also in supabase/fleet_62_legislation.sql) ----
+-- Safety library: legislation links. Seed rows live in fleet_62_legislation_seed.sql and are not applied here.
+
+alter table public.documents add column if not exists jurisdiction text;
+
+alter table public.documents drop constraint if exists documents_category_check;
+alter table public.documents add constraint documents_category_check
+  check (category in ('policy', 'procedure', 'sds', 'form', 'other', 'legislation'));
+
+alter table public.documents drop constraint if exists documents_jurisdiction_check;
+alter table public.documents add constraint documents_jurisdiction_check
+  check (jurisdiction is null or jurisdiction in ('canada', 'alberta', 'bc'));

@@ -472,6 +472,7 @@
     };
     pages.doc = function (q, id) {
       var d = get('documents', id); if (!d || (!d.published && !admin())) { C.flash('err', 'That document is not available.'); return C.go('#/library'); }
+      if (d.category === 'legislation') return C.go('#/legislation');
       newDraft();
       var A = admin(), mine = d.requires_signoff && required(d, me().id), a = ackOf('document', d, me().id), old = !a && lastAck('document', d, me().id);
       var body = '<div class="card doc-body">' + (d.category === 'sds' ? sdsMeta(d) : '') + (d.body ? '<div class="doc-text">' + nl2br(d.body) + '</div>' : '') +
@@ -523,6 +524,7 @@
     pages.docForm = function (q, id) {
       if (!admin()) return C.denied();
       var d = id ? get('documents', id) : null; if (id && !d) return C.go('#/library');
+      if (d && d.category === 'legislation') return C.go('#/legislation/' + d.id + '/edit');
       newDraft();
       var cat = d ? d.category : (DOC_CATS[q.cat] ? q.cat : 'policy'), isNew = !d; d = d || { category: cat, version: 1, published: true, requires_signoff: cat === 'policy' || cat === 'procedure', audience: 'all' };
       C.layout(isNew ? 'New ' + DOC_ONE[cat] : 'Edit ' + d.title, back(isNew ? (cat === 'sds' ? '#/sds' : '#/library?cat=' + cat) : '#/doc/' + d.id, 'Back') + '<h1>' + (isNew ? 'New ' + DOC_ONE[cat] : 'Edit: ' + esc(d.title)) + '</h1>' +
@@ -585,6 +587,73 @@
         }).join('') + '</tbody></table></div>' : '<div class="card muted">No safety data sheets' + (s ? ' match “' + esc(q.s) + '”' : ' yet') + '.</div>'));
     };
     forms['sf-sds-search'] = function (f, d) { C.go('#/sds' + (str(d.s) ? '?s=' + encodeURIComponent(d.s) : '')); };
+
+    // ---------- Legislation (official government pages) ----------
+    var LEG_JUR = [['canada', 'Canada (federal)'], ['alberta', 'Alberta'], ['bc', 'British Columbia']];
+    var LEG_ORDER = { canada: 0, alberta: 1, bc: 2 };
+    function legLabel(j) { for (var i = 0; i < LEG_JUR.length; i++) if (LEG_JUR[i][0] === j) return LEG_JUR[i][1]; return 'Other'; }
+    function legDocs() {
+      return list('documents').filter(function (d) { return d.category === 'legislation' && (d.published || admin()); })
+        .sort(function (a, b) {
+          var ja = LEG_ORDER[a.jurisdiction] != null ? LEG_ORDER[a.jurisdiction] : 9, jb = LEG_ORDER[b.jurisdiction] != null ? LEG_ORDER[b.jurisdiction] : 9;
+          return ja - jb || String(a.title || '').localeCompare(String(b.title || ''), 'en', { numeric: true });
+        });
+    }
+    pages.legislation = function (q) {
+      var s = (q.s || '').toLowerCase(), A = admin();
+      var all = legDocs().filter(function (d) { return !s || [d.title, d.body, d.jurisdiction, legLabel(d.jurisdiction)].join(' ').toLowerCase().indexOf(s) >= 0; });
+      var groups = [], seen = {};
+      all.forEach(function (d) {
+        var key = d.jurisdiction || 'other';
+        if (!seen[key]) { seen[key] = { key: key, label: legLabel(d.jurisdiction), rows: [] }; groups.push(seen[key]); }
+        seen[key].rows.push(d);
+      });
+      C.layout('Legislation', '<h1>Legislation</h1><p class="muted">Official government pages for federal, Alberta, and British Columbia rules that apply to this fleet. Titles open the official page in a new tab.</p>' +
+        '<form class="filters card" data-form="sf-leg-search"><label>Search<input type="search" name="s" value="' + esc(q.s || '') + '" placeholder="e.g. hours of service, TDG, OHS"></label><button class="sm">Search</button>' +
+        (A ? '<a class="btn sm" href="#/legislation/new" id="new-leg">+ Add legislation</a>' : '') + '</form>' +
+        (groups.length ? groups.map(function (g) {
+          return '<h2>' + esc(g.label) + '</h2><div class="doc-list">' + g.rows.map(function (d) {
+            var href = d.link_url ? esc(d.link_url) : '';
+            var title = href ? '<a href="' + href + '" target="_blank" rel="noopener"><b>' + esc(d.title) + '</b></a>' : '<b>' + esc(d.title) + '</b>';
+            return '<div class="card doc-row" data-leg="' + d.id + '"><div>' + title + (d.body ? '<div class="muted">' + esc(d.body) + '</div>' : '') +
+              (d.published ? '' : ' <span class="badge b-window2">Draft — not published</span>') + '</div><div>' +
+              (A ? '<a class="btn sm sec" href="#/legislation/' + d.id + '/edit">Edit</a>' : '') + stamp(d.id, 'documents') + '</div></div>';
+          }).join('') + '</div>';
+        }).join('') : '<div class="card muted">No legislation' + (s ? ' matches “' + esc(q.s) + '”' : ' yet') + '.</div>'));
+    };
+    forms['sf-leg-search'] = function (f, d) { C.go('#/legislation' + (str(d.s) ? '?s=' + encodeURIComponent(d.s) : '')); };
+    pages.legislationForm = function (q, id) {
+      if (!admin()) return C.denied();
+      var d = id ? get('documents', id) : null; if (id && (!d || d.category !== 'legislation')) return C.go('#/legislation');
+      var isNew = !d; d = d || { jurisdiction: 'alberta', published: true };
+      C.layout(isNew ? 'New legislation' : 'Edit ' + d.title, back('#/legislation', 'Legislation') + '<h1>' + (isNew ? 'Add legislation' : 'Edit: ' + esc(d.title)) + '</h1>' +
+        '<form class="card" data-form="sf-leg" data-id="' + (isNew ? '' : d.id) + '"><div class="grid">' +
+        field('Title *', 'title', d.title, { required: true }) +
+        select('Jurisdiction', 'jurisdiction', LEG_JUR, d.jurisdiction || 'alberta') +
+        field('Official URL *', 'link_url', d.link_url, { type: 'url', required: true, placeholder: 'https://…' }) + '</div>' +
+        field('Short note (optional)', 'body', d.body, { type: 'textarea', placeholder: 'Optional note. Do not put prices here.' }) +
+        '<div class="actions"><button>Save</button></div></form>' +
+        (isNew ? '' : '<div class="card"><b>Remove</b><p class="muted">Removes this link for everyone.</p><button class="danger" data-act="sf-del" data-t="documents" data-id="' + d.id + '" data-name="' + esc(d.title || 'legislation') + '" data-back="#/legislation">Delete</button></div>'));
+    };
+    forms['sf-leg'] = function (f, dd) {
+      if (!admin()) return;
+      var old = f.dataset.id ? get('documents', f.dataset.id) : null, errs = [];
+      var title = str(dd.title), url = str(dd.link_url), jur = str(dd.jurisdiction);
+      if (!title) errs.push('Enter a title.');
+      if (!url || !/^https:\/\//i.test(url)) errs.push('Enter an official https:// URL.');
+      if (!LEG_ORDER.hasOwnProperty(jur)) errs.push('Choose Canada, Alberta, or British Columbia.');
+      if (errs.length) return errBox(f, errs);
+      var id = old ? old.id : uuid();
+      var row = Object.assign({}, old || {}, {
+        id: id, category: 'legislation', title: title, body: str(dd.body), link_url: url, jurisdiction: jur,
+        published: true, requires_signoff: false, audience: 'all', assigned_to: [], version: old ? (old.version || 1) : 1,
+        created_by: old ? old.created_by : me().id
+      });
+      var done = busy(f);
+      S().save('documents', row).then(function () {
+        C.flash('ok', (old ? 'Saved' : 'Added') + ': ' + row.title + '.' + offlineNote()); C.go('#/legislation');
+      }).catch(function (e) { done(); errBox(f, ['Could not save: ' + C.errText(e)]); });
+    };
     acts['sf-sds-offline'] = function () {
       if (C.needOnline()) return;
       var ds = docs('sds').filter(function (d) { return d.file_path; }), n = 0;
@@ -1446,6 +1515,9 @@
       var R = function (re) { return (m = p.match(new RegExp('^' + re + '$'))); };
       if (p === '/library') { pages.library(q); return true; }
       if (p === '/sds') { pages.sds(q); return true; }
+      if (p === '/legislation') { pages.legislation(q); return true; }
+      if (p === '/legislation/new') { pages.legislationForm(q); return true; }
+      if (R('/legislation/' + U + '/edit')) { pages.legislationForm(q, m[1]); return true; }
       if (p === '/doc/new') { pages.docForm(q); return true; }
       if (R('/doc/' + U + '/edit')) { pages.docForm(q, m[1]); return true; }
       if (R('/doc/' + U)) { pages.doc(q, m[1]); return true; }
