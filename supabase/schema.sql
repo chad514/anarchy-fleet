@@ -7033,3 +7033,53 @@ alter table public.documents add constraint documents_category_check
 alter table public.documents drop constraint if exists documents_jurisdiction_check;
 alter table public.documents add constraint documents_jurisdiction_check
   check (jurisdiction is null or jurisdiction in ('canada', 'alberta', 'bc'));
+
+-- ---- fleet_64_driver_ticket_pay_base (also in supabase/fleet_64_driver_ticket_pay_base.sql) ----
+-- Own-pay view also carries pay_base / cube / hourly / wait / chain from my_ticket_pay (nulled when rates are hidden).
+-- No client rates, no FSC. Own-driver-only behaviour unchanged.
+
+create or replace view public.driver_ticket_pay
+  with (security_barrier = true) as
+select
+  p.ticket_id                 as id,
+  auth.uid()                  as driver_id,
+  p.ticket_date,
+  p.driver_pay,
+  p.pay_percent,
+  p.matched,
+  false                       as deleted,
+  now()                       as created_at,
+  now()                       as updated_at,
+  now()                       as synced_at,
+  p.pay_base,
+  p.line_haul                 as cube,
+  p.hourly,
+  p.wait,
+  p.chain
+from (
+  select distinct to_char(t.ticket_date, 'YYYY-MM') as ym
+  from public.load_tickets t
+  where t.driver_id = auth.uid() and not t.deleted and t.source = 'app'
+) m
+cross join lateral public.my_ticket_pay(m.ym) p
+union all
+select
+  h.ticket_id,
+  auth.uid(),
+  h.ticket_date,
+  h.driver_pay,
+  h.pay_percent,
+  h.matched,
+  false,
+  now(),
+  now(),
+  now(),
+  null::numeric,
+  null::numeric,
+  null::numeric,
+  null::numeric,
+  null::numeric
+from public.my_imported_ticket_pay() h;
+
+revoke all on public.driver_ticket_pay from anon, public, authenticated;
+grant select on public.driver_ticket_pay to authenticated;

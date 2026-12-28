@@ -129,7 +129,8 @@ const phoneShot = async (p, name) => {
   await phoneShot(B.p, 'hourly-override-driver-ticket');
   await go(B.p, '#/my-pay', '#lt-pay-statement');
   ok(await B.p.evaluate(() => !/FSC|fuel surcharge|Example data/i.test(document.querySelector('main').textContent) && __fleet.store.list('load_ticket_rates').length === 0), 'driver sees no FSC and holds no raw ticket rates');
-  ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length > 0 && r.every(x => !('rate_hour' in x) && !('rate_m3' in x) && !('pay_base' in x) && !('fsc_value' in x)); }), 'driver phone own-pay rows carry no rate, pay base or FSC fields');
+  ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length > 0 && r.every(x => !('rate_hour' in x) && !('rate_m3' in x) && !('fsc_value' in x)); }), 'driver phone own-pay rows carry no rate or FSC fields');
+  ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); const ov = r.find(x => x.matched && +x.driver_pay === 237.6); return ov && +ov.pay_base === 880 && +ov.hourly === 430 && +ov.wait === 450; }), 'fleet_64: own-pay row for the special-rate hourly ticket carries pay base $880, hourly $430, wait $450');
   await phoneShot(B.p, 'hourly-override-driver-mypay');
   await phoneShot(B.p, 'brandon-pay-driver');
 

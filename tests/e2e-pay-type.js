@@ -125,7 +125,7 @@ const hasDollar = t => /\$\s?\d/.test(t);
 
   await syncNow(D.p);
   ok(await D.p.evaluate(() => __fleet.store.list('driver_line_haul_lanes').length === 0 && __fleet.store.list('driver_customer_pay_rates').length === 0), 'rates OFF: after one sync the phone has dropped the lane and card rates it already held');
-  ok(await D.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length === 1 && +r[0].driver_pay === 201.6 && !('rate_m3' in r[0]) && !('pay_base' in r[0]); }), 'rates OFF: the phone holds Dan\'s own pay per ticket ($201.60) and no rate fields');
+  ok(await D.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length === 1 && +r[0].driver_pay === 201.6 && !('rate_m3' in r[0]) && (r[0].pay_base == null || r[0].pay_base === ''); }), 'rates OFF: the phone holds Dan\'s own pay per ticket ($201.60), no rate fields, and empty pay base');
   await go(D.p, '#/', '#lt-pay-rates-off');
   home = await D.p.evaluate(() => ({ ids: ['tile-pay-loads', 'tile-pay-m3', 'tile-pay-linehaul', 'tile-pay-mine', 'tile-pay-pct'].map(id => !!document.getElementById(id)), pie: !!document.getElementById('lt-pay-pie'), txt: document.getElementById('lt-pay-month').textContent + document.getElementById('lt-pay-overview').textContent }));
   ok(home.ids.join() === 'true,true,false,true,true' && !home.pie && /\$201\.60/.test(home.txt) && !/\$672|\$24\.00|\$215/.test(home.txt) && await D.p.evaluate(() => /\$201\.60/.test(document.getElementById('tile-pay-mine').textContent) && /30%/.test(document.getElementById('tile-pay-pct').textContent)), 'driver, rates OFF: Home still shows MY PAY $201.60 and my %, but no pay-base tile, no pie, no load value or rate');
@@ -204,7 +204,7 @@ const hasDollar = t => /\$\s?\d/.test(t);
   ok(await Ph.p.evaluate(() => !document.getElementById('user-can-see-rates').checked), 'admin Edit user shows Dan\'s switch OFF');
   await Ph.p.click('#user-rates-switch'); await Ph.p.click('#user-save'); await Ph.p.waitForSelector('text=User saved'); await syncNow(Ph.p);
   await syncNow(D.p); await go(D.p, '#/', '#lt-pay-pie');
-  ok(await D.p.evaluate(() => /\$672\.00/.test(document.getElementById('tile-pay-linehaul').textContent) && /\$201\.60/.test(document.getElementById('tile-pay-mine').textContent) && __fleet.store.list('driver_line_haul_lanes').length === 1 && __fleet.store.list('driver_ticket_pay').every(x => !('rate_m3' in x) && !('pay_base' in x))), 'switching rates back ON restores Dan\'s lanes, pay tiles ($672.00 / $201.60) and pie; own-pay rows carry no rate fields (fleet_50)');
+  ok(await D.p.evaluate(() => /\$672\.00/.test(document.getElementById('tile-pay-linehaul').textContent) && /\$201\.60/.test(document.getElementById('tile-pay-mine').textContent) && __fleet.store.list('driver_line_haul_lanes').length === 1 && __fleet.store.list('driver_ticket_pay').every(x => !('rate_m3' in x))), 'switching rates back ON restores Dan\'s lanes, pay tiles ($672.00 / $201.60) and pie; own-pay rows carry no rate fields (fleet_50)');
 
   // ---- office side ----
   const Ap = await mk();

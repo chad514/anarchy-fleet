@@ -149,6 +149,7 @@ CI_E2E=(
   e2e-legislation.js
   e2e-category-menu.js
   e2e-wallet-placement.js
+  e2e-pay-totals.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -194,6 +195,7 @@ ALL_E2E=(
   e2e-service-schedules.js
   e2e-worker-tile.js
   e2e-auto-bug.js
+  e2e-pay-totals.js
 )
 
 start_fake() {
