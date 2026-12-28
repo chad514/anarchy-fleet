@@ -14,3 +14,4 @@
 | 2026-12-28 | Reimbursements added after total pay, outside GST | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | Pay statement follows dark mode on screen | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | Pay reimbursements sample bumped to v111 | grok-4.7 | Default Grok model for this project. |
+| 2026-12-28 | Completed work orders Show more and month filter sample (v112) | grok-4.7 | Default Grok model for this project. |
