@@ -12,3 +12,5 @@
 | 2026-12-28 | My pay totals include hourly tickets in employee view (v110) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | Driver own pay statement, deductions read, reimbursements | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | Reimbursements added after total pay, outside GST | grok-4.7 | Default Grok model for this project. |
+| 2026-12-28 | Pay statement follows dark mode on screen | grok-4.7 | Default Grok model for this project. |
+| 2026-12-28 | Pay reimbursements sample bumped to v111 | grok-4.7 | Default Grok model for this project. |

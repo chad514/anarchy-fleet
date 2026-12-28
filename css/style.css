@@ -1148,12 +1148,21 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .ded-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.3rem .6rem}
 #ded-add,#rmb-add{border-top:1px solid var(--line,#e5e7eb);padding-top:.6rem;margin-top:.4rem}
 .pay-stmt .ps-sum-reimb th,.pay-stmt .ps-sum-reimb td{color:inherit}
-/* Printable statement stays paper-like in dark mode so the GST and Reimbursements lines stay readable. */
-html[data-theme=dark] .print-page,html[data-theme=dark] .print-page table{background:#fff;color:#000}
-html[data-theme=dark] .print-page th,html[data-theme=dark] .print-page td{background:transparent;color:#000;border-bottom-color:#ccc}
-html[data-theme=dark] .print-page .print-items th,html[data-theme=dark] .print-page .print-kv th,html[data-theme=dark] .pay-stmt .ps-foot th{background:#f0f0f0;color:#000}
-html[data-theme=dark] .pay-stmt .ps-sum-tbl th,html[data-theme=dark] .pay-stmt .ps-sum-tbl td{background:transparent;color:#000}
-html[data-theme=dark] .pay-stmt .ps-card-lane,html[data-theme=dark] .pay-stmt .ps-card-q,html[data-theme=dark] .pay-stmt .muted{color:#333}
+/* On screen, the pay statement follows dark mode. Print / PDF stays paper-like. */
+@media screen{
+  html[data-theme=dark] .print-page.pay-stmt,html[data-theme=dark] .pay-stmt{background:var(--bg);color:var(--text)}
+  html[data-theme=dark] .pay-stmt table{background:var(--bg);color:var(--text)}
+  html[data-theme=dark] .pay-stmt th,html[data-theme=dark] .pay-stmt td{background:transparent;color:var(--text);border-color:var(--line)}
+  html[data-theme=dark] .pay-stmt .ps-sum-tbl th,html[data-theme=dark] .pay-stmt .ps-sum-tbl td{background:transparent;color:var(--text);border-bottom-color:var(--line)}
+  html[data-theme=dark] .pay-stmt .ps-sum-tbl .ps-sum-sub th,html[data-theme=dark] .pay-stmt .ps-sum-tbl .ps-sum-sub td{border-top-color:var(--line)}
+  html[data-theme=dark] .pay-stmt .ps-meta,html[data-theme=dark] .pay-stmt .ps-card,html[data-theme=dark] .pay-stmt .ps-card-tot,html[data-theme=dark] .pay-stmt .ps-total-box{border-color:var(--line);color:var(--text)}
+  html[data-theme=dark] .pay-stmt .print-head{border-bottom-color:var(--line)}
+  html[data-theme=dark] .pay-stmt .ps-meta span,html[data-theme=dark] .pay-stmt .ps-gstno,html[data-theme=dark] .pay-stmt .ps-card-lane,html[data-theme=dark] .pay-stmt .ps-card-q,html[data-theme=dark] .pay-stmt .muted,html[data-theme=dark] .pay-stmt .print-foot{color:var(--muted)}
+  html[data-theme=dark] .pay-stmt .ps-foot th{background:#202734;color:var(--text)}
+}
+@media print{
+  html[data-theme=dark] .print-page.pay-stmt,html[data-theme=dark] .print-page.pay-stmt table,html[data-theme=dark] .print-page.pay-stmt th,html[data-theme=dark] .print-page.pay-stmt td{background:#fff!important;color:#000!important}
+}
 
 /* v86 fix: printable pay statement scrolls inside #page-scroll on screen (bottom tab bar hidden on this view, so no extra bottom padding) */
 #page-scroll.stmt-scroll{padding-bottom:env(safe-area-inset-bottom)}
