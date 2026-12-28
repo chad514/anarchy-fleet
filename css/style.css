@@ -1397,7 +1397,10 @@ main .dash-sec .tile-sub{margin:0}
   main .dash-sec .dash-main,main .dash-sec .dash-more-grid{display:flex;flex-direction:column;gap:.55rem}
 }
 
-html[data-theme=dark] .dash-more-sum{background:#232a36;border-color:var(--line);color:#d1d7e0}
+/* Dark More row: the light open rule `.dash-more[open] .dash-more-sum` (0,3,0) out-ranked
+   `html[data-theme=dark] .dash-more-sum` (0,2,1), so the expander stayed white with light text. */
+html[data-theme=dark] main .dash-sec details.dash-more > summary.dash-more-sum{background:var(--card);border-color:var(--line);color:#f3f4f6}
+html[data-theme=dark] main .dash-sec details.dash-more > summary.dash-more-sum .muted{color:#c3cad6}
 html[data-theme=dark] .dash-sec .dash-name,html[data-theme=dark] main .dash-sec .dash-row b{color:#f3f4f6}
 html[data-theme=dark] .admin-block{background:#161b22}
 html[data-theme=dark] .admin-pill{background:#232a36;color:#f3f4f6}
