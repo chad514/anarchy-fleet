@@ -104,7 +104,14 @@ const go = async (p, hash, sel) => {
   ok(rid && rid.status === 'pending' && /^reimbursements\//.test(rid.receipt_path || ''), 'reimbursement saved pending with a receipt path');
 
   await go(D.p, '#/driver-pay/' + dana + '/statement?month=' + ym + '&part=' + part, '#pay-stmt-net');
-  const before = await D.p.evaluate(() => document.getElementById('pay-stmt-net').textContent.trim());
+  const before = await D.p.evaluate(() => ({
+    gst: document.getElementById('pay-stmt-gst').textContent.trim(),
+    gross: document.getElementById('pay-stmt-gross').textContent.trim(),
+    sub: document.getElementById('pay-stmt-subtotal').textContent.trim(),
+    totalPay: document.getElementById('pay-stmt-totalpay').textContent.trim(),
+    net: document.getElementById('pay-stmt-net').textContent.trim(),
+    earned: ((__fleet.store && document.getElementById('lt-stat-earned')) || {}).textContent || ''
+  }));
   ok(await D.p.evaluate(() => /Dana fuel/.test(document.getElementById('pay-stmt-sum').innerText) && !/Shop gloves/.test(document.getElementById('pay-stmt-sum').innerText) && !/FSC|fuel surcharge/i.test(document.body.innerText)), 'pending reimbursement is not on the statement; deduction is; no FSC');
 
   const S = await mk();
@@ -124,14 +131,32 @@ const go = async (p, hash, sel) => {
   ok((await q("select status from driver_pay_reimbursements where id=$1", [rid.id]))[0].status === 'approved', 'admin approve saved');
 
   await go(A.p, '#/driver-pay/' + dana + '/statement?month=' + ym + '&part=' + part, '#pay-stmt-net');
-  const after = await A.p.evaluate(() => ({ net: document.getElementById('pay-stmt-net').textContent.trim(), sum: document.getElementById('pay-stmt-sum').innerText }));
+  const after = await A.p.evaluate(() => ({
+    gst: document.getElementById('pay-stmt-gst').textContent.trim(),
+    gross: document.getElementById('pay-stmt-gross').textContent.trim(),
+    sub: document.getElementById('pay-stmt-subtotal').textContent.trim(),
+    totalPay: document.getElementById('pay-stmt-totalpay').textContent.trim(),
+    net: document.getElementById('pay-stmt-net').textContent.trim(),
+    sum: document.getElementById('pay-stmt-sum').innerText,
+    payable: document.querySelector('.ps-total-box').innerText
+  }));
   const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
-  ok(/Shop gloves/.test(after.sum) && /\+\$22\.50/.test(after.sum.replace(/\s/g, '')), 'approved reimbursement is its own plus line on the statement');
-  ok(Math.abs(money(after.net) - (money(before) + 22.50)) < 0.001, 'approved reimbursement adds to the statement net (' + before + ' -> ' + after.net + ')');
+  ok(/Reimbursements/.test(after.sum) && /Shop gloves/.test(after.sum) && /\+\$22\.50/.test(after.sum.replace(/\s/g, '')), 'approved reimbursement is its own Reimbursements line after total pay');
+  ok(after.gst === before.gst && after.gross === before.gross && after.sub === before.sub && after.totalPay === before.totalPay, 'approving a reimbursement leaves GST, pay subtotal, and total pay unchanged (' + before.gst + ', ' + before.totalPay + ')');
+  ok(Math.abs(money(after.net) - (money(before.net) + 22.50)) < 0.001, 'amount payable rises by exactly the reimbursement (' + before.net + ' -> ' + after.net + ')');
+  ok(/Amount payable/.test(after.payable) && /Total pay/.test(after.sum), 'statement shows Total pay and Amount payable');
 
   await D.p.evaluate(() => __fleet.store.sync()); await synced(D.p);
   await go(D.p, '#/my-pay?month=' + ym + '&part=' + part, '#lt-reimbursements');
   ok(await D.p.evaluate(() => /Approved/.test(document.getElementById('lt-reimbursements').innerText) && !document.querySelector('[data-act=rmb-approve]')), 'driver sees Approved and still cannot approve');
+  await go(D.p, '#/driver-pay/' + dana + '/statement?month=' + ym + '&part=' + part, '#pay-stmt-net');
+  const driverAfter = await D.p.evaluate(() => ({
+    gst: document.getElementById('pay-stmt-gst').textContent.trim(),
+    totalPay: document.getElementById('pay-stmt-totalpay').textContent.trim(),
+    net: document.getElementById('pay-stmt-net').textContent.trim(),
+    sum: document.getElementById('pay-stmt-sum').innerText
+  }));
+  ok(driverAfter.gst === before.gst && driverAfter.totalPay === before.totalPay && driverAfter.net === after.net && /Reimbursements/.test(driverAfter.sum), 'driver statement matches the admin statement: GST unchanged, reimbursements after total pay');
 
   ok(errors.length === 0, 'no page errors: ' + errors.join('; '));
   await browser.close(); await db.end();

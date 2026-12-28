@@ -214,12 +214,12 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   const s2 = await sc();
   ok(s2.max > 50 && s2.top > 0 && s2.top >= s2.max - 2, 'touch swipes scroll the statement to the bottom (' + s2.top + ' of ' + s2.max + ')');
   const vis = sel => sp.evaluate(s => { const e = document.querySelector(s); if (!e) return false; const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 1; }, sel);
-  ok(await vis('#pay-stmt-net'), 'after scrolling, Net pay is on screen');
+  ok(await vis('#pay-stmt-net'), 'after scrolling, Amount payable is on screen');
   ok(await sp.evaluate(() => { const c = [...document.querySelectorAll('#pay-stmt .ps-card')].filter(x => /PS-04/.test(x.textContent))[0]; if (!c) return false; const r = c.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight + 1; }), 'after scrolling, the last ticket (PS-04, not priced yet) is on screen');
   // printing / save as PDF: the scrolling wrapper must not clip the statement in print
   await sp.pdf({ path: (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', preferCSSPageSize: true, printBackground: true });
   const pdfTxt = require('child_process').execFileSync('pdftotext', ['-layout', (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', '-']).toString();
-  ok(/PS-01/.test(pdfTxt) && /PS-02/.test(pdfTxt) && /PS-03/.test(pdfTxt) && /PS-04/.test(pdfTxt) && /Net pay/.test(pdfTxt) && /Gross pay/.test(pdfTxt), 'printed PDF still has every ticket, Gross pay and Net pay');
+  ok(/PS-01/.test(pdfTxt) && /PS-02/.test(pdfTxt) && /PS-03/.test(pdfTxt) && /PS-04/.test(pdfTxt) && /Amount payable/.test(pdfTxt) && /Pay subtotal/.test(pdfTxt), 'printed PDF still has every ticket, Pay subtotal and Amount payable');
   await sp.evaluate(() => { const ps = document.getElementById('page-scroll'); if (ps) ps.scrollTop = 0; });
   await sp.click('#pay-stmt a[href="#/driver-pay/' + bid + '?month=' + ym + '"]'); await wait(2500);
   ok(await sp.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick') && document.querySelectorAll('#page-scroll').length === 1), 'Back to pay returns to the Pay page with one scrolling area');

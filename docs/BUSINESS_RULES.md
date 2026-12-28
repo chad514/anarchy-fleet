@@ -53,7 +53,7 @@ Hourly: wage × (ticket hours + wait hours).
 
 Drivers can read and change **their own** `driver_pay_settings.pay_percent`. Office sets pay type, wage, and "Can see rates".
 
-Printable pay statement: gross + **GST 5%**, minus period deductions, plus approved reimbursements, = net. Drivers can open their own statement, pick the month and period, and see their own deductions (read-only) and reimbursements. Admins add deductions. Drivers submit reimbursements with a receipt; only an admin approves.
+Printable pay statement: pay subtotal + **GST 5%**, minus period deductions, = total pay. Approved reimbursements are added after that as their own line and are not in the GST base, taxable pay, YTD earned pay, or the % share math. Amount payable = total pay + reimbursements. Drivers can open their own statement, pick the month and period, and see their own deductions (read-only) and reimbursements. Admins add deductions. Drivers submit reimbursements with a receipt; only an admin approves.
 
 `schema.sql` comments on `fleet_59` still say sample / not applied live. Whether the live database has that table was **not** checked.
 

@@ -2749,26 +2749,29 @@
         '<div class="ps-card ps-card-tot"><div class="ps-card-top"><b>Gross pay · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</b><b class="ps-card-pay">' + money(tot.pay) + '</b></div>' +
         '<div class="ps-card-q">' + esc([(n2(tot.m3) || '0') + ' m³', (n2(tot.hours) || '0') + ' h', 'wait ' + (n2(tot.wait) || '0') + ' h', (tot.chain || '0') + ' chain-ups'].join(' · ')) + '</div></div></div>';
       var head = '<thead><tr><th>Date</th><th>Ticket #</th><th>Unit / trailer</th><th>Customer</th><th>From → to</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th><th class="num">Pay</th></tr></thead>';
-      // SAMPLE v85: gross + GST 5% = subtotal; minus deductions for this pay period = net pay
+      // SAMPLE v85: pay subtotal + GST 5% = subtotal; minus deductions = total pay.
+      // Approved reimbursements are not taxable pay and are not in the GST base. They are added after total pay.
       var gross = r2(tot.pay), gst = r2(gross * GST_RATE), sub = r2(gross + gst);
       var deds = stmtDeductions(uid, ym, part), dedTot = r2(deds.reduce(function (a, x) { return a + (+x.amount || 0); }, 0));
+      var totalPay = r2(sub - dedTot);
       var reimbs = stmtReimbursements(uid, ym, part).filter(function (x) { return x.status === 'approved'; });
-      var reimbTot = r2(reimbs.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)), net = r2(sub - dedTot + reimbTot);
+      var reimbTot = r2(reimbs.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)), net = r2(totalPay + reimbTot);
       var gstNo = String(st.gst_number || GST_NO_DEFAULT).trim();
       var dedLabel = function (x) { return esc(dedText(x)) + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
       var reimbLabel = function (x) { return esc(x.description || 'Reimbursement') + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
       var paySummary = '<div class="ps-sum" id="pay-stmt-sum"><table class="ps-sum-tbl"><tbody>' +
-        '<tr><th>Gross pay</th><td class="num" id="pay-stmt-gross">' + money(gross) + '</td></tr>' +
+        '<tr><th>Pay subtotal</th><td class="num" id="pay-stmt-gross">' + money(gross) + '</td></tr>' +
         '<tr><th>GST (5%) <span class="muted ps-gstno" id="pay-stmt-gstno">GST # ' + esc(gstNo) + '</span></th><td class="num" id="pay-stmt-gst">' + money(gst) + '</td></tr>' +
         '<tr class="ps-sum-sub"><th>Subtotal</th><td class="num" id="pay-stmt-subtotal">' + money(sub) + '</td></tr>' +
         (deds.length ? deds.map(function (x) { return '<tr class="ps-sum-ded"><th>Less: ' + dedLabel(x) + '</th><td class="num">−' + money(x.amount) + '</td></tr>'; }).join('') +
           (deds.length > 1 ? '<tr class="ps-sum-ded"><th>Total deductions</th><td class="num" id="pay-stmt-dedtotal">−' + money(dedTot) + '</td></tr>' : '')
           : '<tr class="ps-sum-ded"><th>Less: deductions</th><td class="num muted">none</td></tr>') +
-        (reimbs.length ? reimbs.map(function (x) { return '<tr class="ps-sum-reimb"><th>Plus: ' + reimbLabel(x) + '</th><td class="num">+' + money(x.amount) + '</td></tr>'; }).join('') +
+        '<tr class="ps-sum-sub"><th>Total pay</th><td class="num" id="pay-stmt-totalpay">' + money(totalPay) + '</td></tr>' +
+        (reimbs.length ? reimbs.map(function (x) { return '<tr class="ps-sum-reimb"><th>Reimbursements: ' + reimbLabel(x) + '</th><td class="num">+' + money(x.amount) + '</td></tr>'; }).join('') +
           (reimbs.length > 1 ? '<tr class="ps-sum-reimb"><th>Total reimbursements</th><td class="num" id="pay-stmt-reimbtotal">+' + money(reimbTot) + '</td></tr>' : '')
-          : '<tr class="ps-sum-reimb"><th>Plus: reimbursements</th><td class="num muted">none</td></tr>') +
+          : '<tr class="ps-sum-reimb"><th>Reimbursements</th><td class="num muted" id="pay-stmt-reimbtotal">none</td></tr>') +
         '</tbody></table></div>' +
-        '<div class="ps-total-box"><span>Net pay</span><b id="pay-stmt-net">' + money(net) + '</b></div>';
+        '<div class="ps-total-box"><span>Amount payable</span><b id="pay-stmt-net">' + money(net) + '</b></div>';
       var html = '<div class="print-page pay-stmt" id="pay-stmt"><div class="no-print actions"><button onclick="window.print()" id="pay-stmt-print">🖨 Print / Save as PDF</button><a class="btn sec" href="' + esc(back) + '">Back to pay</a></div>' +
         '<div class="print-head ps-head"><div class="ps-co">' + (logo ? '<img src="' + esc(logo) + '" alt="logo">' : '') + '<div><h1>' + esc(st.company_name || 'Anarchy Logistics Ltd') + '</h1>' + addr.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div></div><div class="ps-doctitle">Driver pay<br>statement</div></div>' +
         
@@ -2792,8 +2795,9 @@
     }
 
     // ---------- SAMPLE v85 (Chad, Dec 21): GST 5% on driver pay + deductions (fuel card) on the pay statement ----------
-    // Gross pay + 5% GST = subtotal; minus the deductions for the pay period = net pay. A deduction is the full card amount (GST included,
-    // no GST math on deductions). pay_period_start is the 1st (1st-15th pay) or the 16th (16th-end pay); a whole-month statement takes both.
+    // Pay subtotal + 5% GST = subtotal; minus the deductions for the pay period = total pay. A deduction is the full card amount (GST included,
+    // no GST math on deductions). Approved reimbursements are added after total pay and are not part of GST or taxable pay.
+    // pay_period_start is the 1st (1st-15th pay) or the 16th (16th-end pay); a whole-month statement takes both.
     // A fuel statement that arrives after pay is moved to the next pay period. Admin only (fleet_59 table is admin-only).
     var GST_RATE = 0.05, GST_NO_DEFAULT = '729736512 RT0001';
     function dedDay(p) { return String(p || '').slice(0, 10); }
@@ -2915,7 +2919,7 @@
           (r.receipt_path ? '<div class="photo-row">' + receiptHtml(r.receipt_path) + '</div>' : '') + acts + '</li>';
       }).join('');
       var add = admin ? '' : '<form data-form="rmb-add" data-driver="' + esc(uid) + '" id="rmb-add"><b>Add a reimbursement</b>' +
-        '<p class="muted" id="rmb-add-lead">Amount as on the receipt, GST included. The office approves it before it is added to pay.</p>' +
+        '<p class="muted" id="rmb-add-lead">Amount as on the receipt, GST included. The office approves it before it is added after total pay. It is not part of GST or taxable pay.</p>' +
         '<div class="ded-fields">' + C.field('Date', 'receipt_date', C.today(), { type: 'date', required: true }) +
         C.field('Description', 'description', '', { required: true, placeholder: 'what it was for' }) +
         C.field('Amount ($)', 'amount', '', { type: 'number', step: '0.01', required: true, extra: 'min="0.01" inputmode="decimal"' }) + '</div>' +
@@ -2924,7 +2928,7 @@
         '<p class="muted" id="rmb-file-hint">Photo or PDF of the receipt.</p>' +
         '<div class="actions"><button class="btn" id="rmb-add-btn">Submit reimbursement</button></div></form>';
       return '<div class="card" id="lt-reimbursements" data-month="' + esc(ym) + '" data-part="' + esc(part) + '"><b>Reimbursements</b>' +
-        '<p class="muted" style="margin:.25rem 0 .5rem">Receipts for ' + esc(periodTxt) + '. Approved amounts are added to the pay statement. Pending and rejected ones are not.</p>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Receipts for ' + esc(periodTxt) + '. Approved amounts are added after total pay. They are not part of GST or taxable pay. Pending and rejected ones are not added.</p>' +
         (list.length ? '<ul class="ded-list" id="rmb-list">' + rows + '</ul>' : '<p class="muted" id="rmb-none">No reimbursements for this pay period.</p>') + add + '</div>';
     }
     function reimbAmount(v) { return dedAmount(v); }

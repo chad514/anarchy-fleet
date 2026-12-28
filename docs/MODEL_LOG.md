@@ -11,3 +11,4 @@
 | 2026-12-28 | Wallet worker signature kept just above the left line (v108) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | My pay totals include hourly tickets in employee view (v110) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-28 | Driver own pay statement, deductions read, reimbursements | grok-4.7 | Default Grok model for this project. |
+| 2026-12-28 | Reimbursements added after total pay, outside GST | grok-4.7 | Default Grok model for this project. |
