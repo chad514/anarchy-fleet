@@ -1389,3 +1389,5 @@ html[data-theme=dark] .admin-pill{background:#232a36;color:#f3f4f6}
 html[data-theme=dark] .dash-links a{color:#c3cad6}
 html[data-theme=dark] .sec-flag.bad{background:#3f1d24;color:#fca5a5}
 html[data-theme=dark] .sec-flag.soon{background:#3a2a16;color:#fdba74}
+/* v102 fix: dark mode tile numbers were near-black (#111827) and unreadable */
+html[data-theme=dark] .stat b,html[data-theme=dark] .todo-tile b,html[data-theme=dark] .dash-grid .stat b,html[data-theme=dark] .todo-tile.t-done b,html[data-theme=dark] .stat.s-ok b,html[data-theme=dark] .stat.s-comp b,html[data-theme=dark] .todo-tile.t-info b{color:#f3f4f6}
