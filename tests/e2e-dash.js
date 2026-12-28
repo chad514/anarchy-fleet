@@ -71,9 +71,10 @@ const shot = async (p, name) => { await p.evaluate(() => document.querySelectorA
   ok(await A.p.evaluate(() => {
     const fleet = document.querySelector('.dash-sec');
     const fleetMain = fleet ? [...fleet.querySelectorAll('.dash-main a.stat')].map(el => el.id) : [];
-    const dnd = document.getElementById('tile-dnd');
+    const more = document.getElementById('more-fleet');
+    const moreIds = more ? [...more.querySelectorAll('a.stat')].map(el => el.id) : [];
     return fleetMain.join() === 'tile-expired,tile-w1,tile-missing,tile-units,tile-maint'
-      && dnd && dnd.closest('#more-fleet') && dnd.offsetParent === null;
+      && more && !more.open && moreIds[0] === 'tile-dnd' && moreIds.indexOf('tile-dnd') >= 0;
   }), 'Fleet main tiles are Expired / overdue, Due soon, Missing dates, Units in service, Maintenance due; Do not drive is behind More');
   ok(!admin.tables, 'admin dashboard has no long lists or tables');
   const needIds = ['tile-expired', 'tile-dnd', 'tile-units', 'tile-w1', 'tile-missing', 'tile-maint', 'tile-defects', 'tile-binder', 'tile-current', 'no-pretrip', 'tile-doc-slots', 'tile-workers', 'tile-incidents', 'tile-people', 'tile-actions', 'tile-mine', 'tile-loads', 'tile-driver-pay', 'tile-rates'];
