@@ -263,6 +263,7 @@
     if (p === '/binders' || p === '/compliance') return !!A;
     if (p === '/flha') return !A;
     if (p === '/wallet-cards' || p === '/wallet-cards/admin') return true;
+    if (/^\/cat\/[a-z0-9-]+$/.test(p)) return true;
     return false;
   }
   function parentHash(h) {
@@ -707,52 +708,79 @@
 
   // ---------- navigation (sections) ----------
   function initials(n) { return String(n || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join(''); }
+  function navItemOn(href, h) {
+    var path = h.split('?')[0];
+    var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && path === href);
+    if (href === '#/loads' && /^#\/load(\/|$)/.test(path)) on = true;
+    if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
+    if (href === '#/my-pay' && /^#\/my-pay/.test(path)) on = true;
+    if (href === '#/driver-pay' && /^#\/driver-pay/.test(path)) on = true;
+    if (href === '#/bugs' && /^#\/bug\//.test(path) && path !== '#/bug/new') on = true;
+    if (href === '#/bug/new' && path === '#/bug/new') on = true;
+    return on;
+  }
+  function navLinkHtml(it, h) {
+    if (it.html) return it.html;
+    var on = navItemOn(it.href, h);
+    return '<a href="' + it.href + '"' + (on ? ' class="on"' : '') + (it.id ? ' id="' + it.id + '"' : '') + '>' + icon(it.ic || 'chevron') + '<span class="nav-t">' + esc(it.text) + '</span>' + (it.count ? ' <span class="nav-n">' + it.count + '</span>' : '') + '</a>';
+  }
+  function navItem(href, text, count, id, ic) { return { href: href, text: text, count: count || 0, id: id || '', ic: ic || 'file' }; }
+  // Same items the side menu shows for this role. Landing pages reuse this list (no counts).
+  function navSections() {
+    var A = adminView(), n = SF ? SF.navCounts() : {}, bg = BD ? BD.myGaps() : 0;
+    var secs = [];
+    secs.push({ id: 'home', title: 'Home', drop: false, items: [navItem('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')] });
+    if (A) secs.push({ id: 'loads', title: 'Loads & Billing', drop: true, items: [navItem('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), navItem('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), navItem('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')] });
+    if (!A) secs.push({ id: 'my-work', title: 'My work', drop: true, items: [navItem('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), navItem('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')] });
+    if (!A && isLeaseAdmin()) secs.push({ id: 'lease', title: inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', drop: true, items: [navItem('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), navItem('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), navItem('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), navItem('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), navItem('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), navItem('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), navItem('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), navItem('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')] });
+    secs.push({ id: 'equipment', title: 'Equipment', drop: true, items: A ? [navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/binders', 'Binders', 0, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
+      navItem('#/equipment', 'Current equipment', 0, '', 'trailer'), navItem('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), navItem('#/portal', 'My units', 0, '', 'home')]
+      : [navItem('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), navItem('#/binders', 'My binders', bg, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/dashboard', 'Expiries', 0, '', 'calendar')] });
+    secs.push({ id: 'safety', title: 'Safety', drop: true, items: [navItem('#/library?cat=policy', 'Policies', n.policy, '', 'book'), navItem('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), navItem('#/meetings', 'Safety meetings', 0, '', 'users'),
+      navItem('#/flha', 'Hazard assessments', 0, '', 'hardhat'), navItem('#/incidents', 'Incidents', n.incidents, '', 'siren'), navItem('#/actions', 'Corrective actions', n.actions, '', 'target'), navItem('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), navItem('#/sds', 'SDS (WHMIS)', 0, '', 'flask'), navItem('#/legislation', 'Legislation', 0, '', 'globe')] });
+    secs.push({ id: 'people', title: 'People', drop: true, items: A ? [navItem('#/workers', 'Workers', 0, '', 'users'), navItem('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), navItem('#/training', 'Training', n.training, '', 'shield'), navItem('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), navItem('#/compliance', 'Compliance', 0, '', 'chart')]
+      : [navItem('#/me', 'My safety file', 0, '', 'user'), navItem('#/tickets', 'My tickets', n.tickets, '', 'award'), navItem('#/training', 'Training', n.training, '', 'shield'), navItem('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')] });
+    var adminItems = (A ? [navItem('#/users', 'Users', 0, '', 'users'), navItem('#/lease-log', 'Lease admin changes', 0, 'nav-lease-log', 'list'), navItem('#/settings', 'Settings', 0, '', 'settings'), navItem('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([navItem('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), navItem('#/sync', 'Sync', 0, '', 'sync'), navItem('#/account', 'My account', 0, '', 'user'),
+      { html: '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>' },
+      { html: '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>' }]);
+    secs.push({ id: 'admin', title: A ? 'Admin' : 'App', drop: true, items: adminItems });
+    return secs;
+  }
   function navHtml() {
-    var A = adminView(), n = SF ? SF.navCounts() : {}, h = location.hash || '#/', bg = BD ? BD.myGaps() : 0;
-    var L = function (href, text, count, id, ic) {
-      var path = h.split('?')[0];
-      var on = h === href || (href.indexOf('?') < 0 && href !== '#/' && path === href);
-      if (href === '#/loads' && /^#\/load(\/|$)/.test(path)) on = true;
-      if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
-      if (href === '#/my-pay' && /^#\/my-pay/.test(path)) on = true;
-      if (href === '#/driver-pay' && /^#\/driver-pay/.test(path)) on = true;
-      if (href === '#/bugs' && /^#\/bug\//.test(path) && path !== '#/bug/new') on = true;
-      if (href === '#/bug/new' && path === '#/bug/new') on = true;
-      return '<a href="' + href + '"' + (on ? ' class="on"' : '') + (id ? ' id="' + id + '"' : '') + '>' + icon(ic || 'chevron') + '<span class="nav-t">' + esc(text) + '</span>' + (count ? ' <span class="nav-n">' + count + '</span>' : '') + '</a>';
-    };
-    var sec = function (title, links, drop) {
-      var head = drop ? '<summary class="nav-h">' + esc(title) + '</summary>' : '<div class="nav-h">' + esc(title) + '</div>';
-      var open = drop && links.some(function (html) { return html.indexOf(' class="on"') >= 0; });
-      return (drop ? '<details class="nav-sec nav-drop"' + (open ? ' open' : '') + '>' : '<div class="nav-sec">') + head + links.join('') + (drop ? '</details>' : '</div>');
-    };
-    return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') +
-      sec('Home', [L('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')]) +
-      (A ? sec('Loads & Billing', [L('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), L('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), L('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')], true) : '') +
-      (!A ? sec('My work', [L('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), L('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')], true) : '') +
-      (!A && isLeaseAdmin() ? sec(inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', [L('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), L('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), L('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), L('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), L('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), L('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), L('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), L('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')], true) : '') +
-      sec('Equipment', A ? [L('#/units', 'Units', 0, '', 'truck'), L('#/binders', 'Binders', 0, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
-        L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
-        : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')], true) +
-      sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
-        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask'), L('#/legislation', 'Legislation', 0, '', 'globe')], true) +
-      sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
-        : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')], true) +
-      sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/lease-log', 'Lease admin changes', 0, 'nav-lease-log', 'list'), L('#/settings', 'Settings', 0, '', 'settings'), L('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([L('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>']), true) +
-      '</nav>';
+    var h = location.hash || '#/';
+    var path = h.split('?')[0];
+    var html = navSections().map(function (sec) {
+      var links = sec.items.map(function (it) { return navLinkHtml(it, h); });
+      if (!sec.drop) return '<div class="nav-sec"><div class="nav-h">' + esc(sec.title) + '</div>' + links.join('') + '</div>';
+      var open = path === '#/cat/' + sec.id || sec.items.some(function (it) { return it.href && navItemOn(it.href, h); });
+      return '<details class="nav-sec nav-drop" data-cat="' + esc(sec.id) + '"' + (open ? ' open' : '') + '>' +
+        '<summary class="nav-h"><a class="nav-h-go" href="#/cat/' + esc(sec.id) + '">' + esc(sec.title) + '</a>' +
+        '<button type="button" class="nav-h-chev" data-act="nav-drop" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="Show or hide ' + esc(sec.title) + ' items"></button></summary>' +
+        links.join('') + '</details>';
+    }).join('');
+    return '<nav id="nav" aria-label="Main menu">' + viewAsHtml('nav') + html + '</nav>';
   }
   // phones: bottom tab bar with the most used pages (full menu under "Menu")
   function tabBar() {
     var A = adminView(), h = (location.hash || '#/').split('?')[0], n = SF ? SF.navCounts() : {};
-    var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0) || (base === '#/workorders' && (h.indexOf('#/workorder') === 0)); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text).replace('\n', '<br>') + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
+    var T = function (href, text, ic, id, count) { var base = href.split('?')[0]; var on = base === h || (href === '#/' && (h === '#/' || h === '')) || (base === '#/wallet-cards' && h.indexOf('#/wallet-cards') === 0) || (base === '#/workorders' && (h.indexOf('#/workorder') === 0)) || (base === '#/cat/safety' && h === '#/cat/safety'); return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + icon(ic) + '<span>' + esc(text).replace('\n', '<br>') + '</span>' + (count ? '<i class="tab-n">' + count + '</i>' : '') + '</a>'; };
     var LM = !A && inLeaseMode();
-    return '<div class="tabbar tabbar-7 no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/compliance', 'Safety', 'shield') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')
+    return '<div class="tabbar tabbar-7 no-print" role="navigation" aria-label="Quick menu">' + (A ? T('#/', 'Dashboard', 'dashboard') + T('#/units', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/cat/safety', 'Safety', 'shield', 'tab-safety') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')
       : LM ? T('#/lease', 'Dashboard', 'dashboard') + T('#/units?own=1', 'Units', 'truck') + T('#/binders', 'Binders', 'binder', 'tab-binders') + T('#/lease/loads', 'Loads', 'fileText', 'tab-loads') + T('#/lease/drivers', 'Drivers', 'users', 'tab-lease-drivers') + T('#/lease/settings', 'Brand', 'settings', 'tab-lease-settings')
-      : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/flha', 'Safety', 'hardhat') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')) +
+      : T('#/', 'Home', 'home', '', n.todo) + T('#/wallet-cards', 'Wallet', 'wallet', 'tab-wallet', n.wallet) + T('#/pretrip?kind=pre_trip', 'Pre-trip', 'checkCircle') + T('#/loads', 'Loads', 'fileText', 'tab-loads') + T('#/cat/safety', 'Safety', 'hardhat', 'tab-safety') + T('#/workorders', 'Work\norders', 'wrench', 'tab-workorders')) +
       '<button class="tab" data-act="menu">' + icon('menu') + '<span>Menu</span></button></div>';
   }
 
   // ---------- pages ----------
   var pages = {};
+  pages.cat = function (q, id) {
+    var sec = navSections().filter(function (s) { return s.id === id && s.drop; })[0];
+    if (!sec) { flash('err', 'That menu was not found.'); return go('#/'); }
+    var tiles = sec.items.filter(function (it) { return it.href; }).map(function (it) {
+      return '<a class="cat-tile" href="' + it.href + '">' + icon(it.ic || 'file', 'cat-ic') + '<span>' + esc(it.text) + '</span></a>';
+    }).join('');
+    layout(sec.title, '<h1>' + esc(sec.title) + '</h1><div class="cat-grid" id="cat-landing">' + tiles + '</div>');
+  };
   function brandBlock() { var s = DB.settings; return '<div class="login-logo">' + (logoSrc() ? '<img src="' + esc(logoSrc()) + '" alt="logo"><br>' : '') + '<h1>' + esc(s.company_name) + '</h1><div class="muted">Fleet Manager</div></div>'; }
   pages.setup = function () {
     layout('Setup needed', '<div class="card">' + brandBlock() + '<h2>One-time setup needed</h2><p>This copy of the app is not connected to a database yet.</p><ol class="steps">' +
@@ -1967,6 +1995,7 @@
     if (p === '/') return (inLeaseMode() && FL) ? FL.route('/lease', r.q) : (adminView() || r.q.level || r.q.cat || r.q.upcoming ? pages.dashboard(r.q) : pages.portal());
     if (p === '/dashboard') return pages.dashboard(r.q);
     if (p === '/portal') return pages.portal();
+    if ((m = p.match(/^\/cat\/([a-z0-9-]+)$/))) return pages.cat(r.q, m[1]);
     if (p === '/pretrip') return pages.pretrip(r.q);
     if (p === '/inspections') return pages.inspections(r.q);
     if ((m = p.match(new RegExp('^/inspection/' + UUID + '/print$')))) return pages.inspectionPrint(r.q, m[1]);
@@ -2513,6 +2542,11 @@
   acts['clear-rejected'] = function () { S.clearRejected().then(render); };
   acts.menu = function () { toggleMenu(); };
   acts['menu-close'] = function () { closeMenu(); };
+  acts['nav-drop'] = function (el) {
+    var sec = el.closest('details.nav-drop'); if (!sec) return;
+    sec.open = !sec.open;
+    el.setAttribute('aria-expanded', sec.open ? 'true' : 'false');
+  };
   acts.back = function () { goBack(); };
   // floating timer (js/timer.js): on/off from the menu and from the ticket form; remembered on this device
   function timerLabel() { return 'Timer: ' + (window.FleetTimer && FleetTimer.isOn() ? 'on' : 'off'); }
@@ -2930,6 +2964,13 @@
     var el = e.target.closest('[data-act]'); if (!el || !acts[el.dataset.act]) return;
     e.preventDefault(); acts[el.dataset.act](el);
   });
+  document.addEventListener('click', function (e) {
+    var chev = e.target.closest && e.target.closest('#nav .nav-h-chev');
+    if (!chev) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (acts['nav-drop']) acts['nav-drop'](chev);
+  }, true);
   document.addEventListener('input', function (e) { if (e.target.closest('main form')) { dirty = true; draftSoon(); maybeShowUpdate(); } });
   document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main form')) draftSoon(); });
   document.addEventListener('pointerdown', function (e) { if (e.target.tagName === 'CANVAS' && e.target.id && e.target.closest('main')) { sigDrawn[e.target.id] = true; } });

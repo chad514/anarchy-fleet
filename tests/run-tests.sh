@@ -147,6 +147,7 @@ CI_E2E=(
   e2e-doc-slots.js
   e2e-driver-cost-leak.js
   e2e-legislation.js
+  e2e-category-menu.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -180,6 +181,7 @@ ALL_E2E=(
   e2e-all-months-report.js
   e2e-driver-cost-leak.js
   e2e-legislation.js
+  e2e-category-menu.js
   e2e-driver-theme.js
   e2e-home-repairs-tile.js
   e2e-hourly-pay.js
