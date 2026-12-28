@@ -162,6 +162,7 @@ nav a.on{background:rgba(255,255,255,.22);font-weight:700}
 .doc-list{display:flex;flex-direction:column;gap:.5rem}
 .doc-row{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap;text-decoration:none;color:inherit;margin:0;border-left:5px solid #c8ced6}
 .doc-row:hover{box-shadow:0 2px 8px rgba(0,0,0,.12)}.doc-row.needs{border-left-color:#c62828;background:#fffafa}
+.doc-row a{color:inherit}
 .doc-text{white-space:normal;line-height:1.55}
 .signed-box{background:#e8f5e9;border:1px solid #b9e0c2}
 .sign-card{border:2px solid var(--primary)}

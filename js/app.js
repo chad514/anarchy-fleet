@@ -289,6 +289,8 @@
     if ((m = p.match(new RegExp('^/binder/' + U + '$'))) || p === '/binders') return p === '/binders' ? '#/' : '#/binders';
     if ((m = p.match(new RegExp('^/doc/' + U + '/edit$')))) return '#/doc/' + m[1];
     if ((m = p.match(new RegExp('^/doc/' + U + '$'))) || p === '/doc/new') return '#/library';
+    if (p === '/legislation/new' || new RegExp('^/legislation/' + U + '/edit$').test(p)) return '#/legislation';
+    if (p === '/legislation') return '#/';
     if (/^\/bulletin(\/|$)/.test(p)) return p === '/bulletins' ? '#/' : '#/bulletins';
     if (/^\/meeting(\/|$)/.test(p)) return p === '/meetings' ? '#/' : '#/meetings';
     if (/^\/flha(\/|$)/.test(p)) return p === '/flha' ? '#/' : '#/flha';
@@ -732,7 +734,7 @@
         L('#/equipment', 'Current equipment', 0, '', 'trailer'), L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/portal', 'My units', 0, '', 'home')]
         : [L('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), L('#/binders', 'My binders', bg, 'nav-binders', 'binder'), L('#/inspections', 'Inspections', 0, '', 'clipboard'), L('#/units', 'Units', 0, '', 'truck'), L('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), L('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), L('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), L('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), L('#/dashboard', 'Expiries', 0, '', 'calendar')], true) +
       sec('Safety', [L('#/library?cat=policy', 'Policies', n.policy, '', 'book'), L('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), L('#/meetings', 'Safety meetings', 0, '', 'users'),
-        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask')], true) +
+        L('#/flha', 'Hazard assessments', 0, '', 'hardhat'), L('#/incidents', 'Incidents', n.incidents, '', 'siren'), L('#/actions', 'Corrective actions', n.actions, '', 'target'), L('#/bulletins', 'Bulletins', n.bulletins, '', 'megaphone'), L('#/sds', 'SDS (WHMIS)', 0, '', 'flask'), L('#/legislation', 'Legislation', 0, '', 'globe')], true) +
       sec('People', A ? [L('#/workers', 'Workers', 0, '', 'users'), L('#/tickets', 'Tickets & certificates', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards/admin', 'Wallet cards', n.wallet, 'nav-wallet', 'wallet'), L('#/compliance', 'Compliance', 0, '', 'chart')]
         : [L('#/me', 'My safety file', 0, '', 'user'), L('#/tickets', 'My tickets', n.tickets, '', 'award'), L('#/training', 'Training', n.training, '', 'shield'), L('#/wallet-cards', 'Wallet', n.wallet, 'nav-wallet', 'wallet')], true) +
       sec(A ? 'Admin' : 'App', (A ? [L('#/users', 'Users', 0, '', 'users'), L('#/lease-log', 'Lease admin changes', 0, 'nav-lease-log', 'list'), L('#/settings', 'Settings', 0, '', 'settings'), L('#/bugs', 'Bug reports', openBugCount(), 'nav-bugs', 'alert')] : []).concat([L('#/bug/new', 'Report a bug', 0, 'nav-bug-new', 'flag'), L('#/sync', 'Sync', 0, '', 'sync'), L('#/account', 'My account', 0, '', 'user'), '<button class="linkbtn" data-act="timer-toggle" id="nav-timer">' + icon('clock') + '<span class="nav-t">' + timerLabel() + '</span></button>', '<button class="linkbtn" data-act="logout">' + icon('logout') + '<span class="nav-t">Log out</span></button>']), true) +

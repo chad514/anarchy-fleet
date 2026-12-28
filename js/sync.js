@@ -53,7 +53,7 @@
       'licence_expiry', 'air_brake', 'medical_expiry', 'abstract_date', 'notes', 'deleted', 'created_at', 'updated_at'],
     tickets: ['id', 'worker_id', 'ticket_type', 'title', 'issuer', 'ticket_number', 'issued_on', 'expires_on', 'photo_paths', 'file_paths', 'verified', 'verified_by', 'signoff_path', 'signoff_on', 'signoff_label', 'notes', 'created_by', 'deleted', 'created_at', 'updated_at'],
     documents: ['id', 'category', 'title', 'code', 'body', 'file_path', 'link_url', 'version', 'revised_on', 'published', 'requires_signoff', 'audience', 'assigned_to',
-      'product', 'supplier', 'sds_revision', 'created_by', 'deleted', 'created_at', 'updated_at'],
+      'product', 'supplier', 'sds_revision', 'jurisdiction', 'created_by', 'deleted', 'created_at', 'updated_at'],
     bulletins: ['id', 'title', 'body', 'priority', 'published', 'published_at', 'expires_on', 'requires_ack', 'audience', 'assigned_to', 'attachment_path', 'created_by', 'deleted', 'created_at', 'updated_at'],
     acknowledgements: ['id', 'kind', 'item_id', 'version', 'worker_id', 'signer_name', 'signed_at', 'signature_path', 'deleted', 'created_at', 'updated_at'],
     meetings: ['id', 'meeting_type', 'held_at', 'topic', 'location', 'leader_id', 'leader_name', 'notes', 'hazards_discussed', 'attachment_paths', 'attendees', 'created_by', 'deleted', 'created_at', 'updated_at'],
