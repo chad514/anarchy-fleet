@@ -14,9 +14,9 @@ Read `docs/ARCHITECTURE.md`, `docs/BUSINESS_RULES.md`, and `docs/TESTING.md` bef
 
 ## Driver pay privacy
 
-Drivers see only their own rates and pay. They never see FSC, client rates, costs (repairs / shop), or deductions.
+Drivers see only their own rates and pay. They never see FSC, client rates, or costs (repairs / shop). They can read their own fuel-card deductions and reimbursements. They never see another driver's pay rows.
 
-- `load_ticket_rates` and `driver_pay_deductions` are admin-only.
+- `load_ticket_rates` stays admin-only. Drivers may SELECT only their own `driver_pay_deductions` and `driver_pay_reimbursements`. Deduction writes stay admin-only. Only an admin approves a reimbursement.
 - Ticket notes, `units.notes`, and `binder_docs.notes` are visible to drivers. Never put pricing there.
 - Dollar amounts on unit notes and binder notes are stripped for drivers (`office_notes_full_text` keeps the office copy). Still do not write prices into those fields.
 

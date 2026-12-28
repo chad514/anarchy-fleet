@@ -187,7 +187,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   let drvSeen = null; try { drvSeen = (await db.query('select count(*)::int as n from driver_pay_deductions')).rows[0].n; } catch (e) { drvSeen = 'denied'; }
   let drvIns = 'allowed'; try { await db.query("insert into driver_pay_deductions (driver_id, pay_period_start, amount) values ($1, $2, 5)", [bid, P1]); } catch (e) { drvIns = 'denied'; }
   await db.query('rollback');
-  ok((drvSeen === 0 || drvSeen === 'denied') && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can neither read nor add deductions (' + drvSeen + ', insert ' + drvIns + ')');
+  ok(drvSeen !== 'denied' && drvSeen >= 1 && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can read own deductions and cannot add them (' + drvSeen + ', insert ' + drvIns + ')');
 
   // ---------- v86 fix: the statement scrolls on a phone (Chad, Dec 22: "Once you click pay statement it is not scrollable") ----------
   // The statement replaces the whole #app (overflow:hidden). It must sit inside a #page-scroll wrapper, the app's only scrolling area.
@@ -233,10 +233,10 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   await d.goto(APP); await d.waitForSelector('form[data-form=login]', { timeout: 30000 });
   await d.fill('form[data-form=login] [name=email]', 'psdriver@anarchy.test'); await d.fill('form[data-form=login] [name=password]', 'Driver123!'); await d.click('form[data-form=login] button'); await wait(9000);
   await d.goto(APP + '#/my-pay'); await wait(3000);
-  ok(!(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick'))), 'driver My pay has no Pay statement button');
-  ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions') || document.querySelector('[name=type]'))), 'driver My pay has no Deductions card or Type dropdown');
+  ok(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick')), 'driver My pay has the Pay statement button');
+  ok(await d.evaluate(() => !!document.querySelector('#lt-deductions') && !document.querySelector('#ded-add')), 'driver My pay has a read-only Deductions card');
   await d.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + ym + '&part=month'); await wait(3000);
-  ok(!(await d.evaluate(() => !!document.querySelector('#pay-stmt'))) && /Admins only/.test(await d.evaluate(() => document.body.innerText)), 'driver opening a statement URL is refused');
+  ok(await d.evaluate(() => !!document.querySelector('#pay-stmt')), 'driver can open her own statement');
   await b2.close(); await db.end();
   console.log(fail ? 'FAILED ' + fail + ' of ' + (pass + fail) : 'ALL ' + pass + ' PAY-STATEMENT CHECKS PASSED');
   process.exit(fail ? 1 : 0);

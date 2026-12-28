@@ -1,6 +1,6 @@
 // Admin Pay page: Deductions list is filtered to the chosen pay period.
 // Move takes a row off the current period and it shows on the next period.
-// Drivers never see deductions. Local test users only.
+// Drivers see only their own deductions, read-only. Local test users only.
 const { chromium } = require('playwright-core');
 const { Client } = require('pg');
 const APP_PORT = process.env.APP_PORT || 8787, API_PORT = process.env.API_PORT || 8788, PGPORT = process.env.PGPORT || 54329;
@@ -135,20 +135,21 @@ const go = async (p, hash, sel) => {
 
   const D = await mk();
   await login(D, 'dana@anarchy.test', 'Driver123!');
-  ok(await D.p.evaluate(() => (__fleet.store.list('driver_pay_deductions') || []).length === 0), 'driver phone does not hold deduction rows');
-  await go(D.p, '#/my-pay', 'h1');
-  const mine = await D.p.evaluate(() => document.body.innerText);
-  ok(!documentHasDed(mine) && !(await D.p.evaluate(() => !!document.querySelector('#lt-deductions'))), 'driver My pay has no Deductions card');
-  await go(D.p, '#/driver-pay/' + bid, 'h1');
-  ok(!(await D.p.evaluate(() => !!document.querySelector('#lt-deductions') || /Deductions \(fuel card\)|TEST period|Move to next period/.test(document.body.innerText))), 'driver opening own driver-pay URL still sees no deductions');
+  ok(await D.p.evaluate(id => (__fleet.store.list('driver_pay_deductions') || []).every(r => r.driver_id === id), bid), 'driver phone holds only her own deduction rows');
+  await go(D.p, '#/my-pay?month=' + ym + '&part=16-end', '#lt-deductions');
+  const mine = await D.p.evaluate(() => ({ txt: document.getElementById('lt-deductions').innerText, edit: !!document.querySelector('#lt-deductions [data-act=ded-next], #ded-add') }));
+  ok(/TEST period B/.test(mine.txt) && !/TEST period A/.test(mine.txt) && !mine.edit, 'driver My pay shows own deductions for the chosen period, read-only');
+  await go(D.p, '#/driver-pay/' + bid + '?month=' + ym + '&part=16-end', '#lt-deductions');
+  ok(await D.p.evaluate(() => /TEST period B/.test(document.getElementById('lt-deductions').innerText) && !document.querySelector('#ded-add')), 'driver opening own driver-pay URL sees own deductions read-only');
   const ownerId = (await q("select id from profiles where email='owner@anarchy.test'"))[0].id;
   await go(D.p, '#/driver-pay/' + ownerId, 'h1');
   ok(await D.p.evaluate(() => /Admins only/.test(document.body.innerText) && !document.querySelector('#lt-deductions')), 'driver cannot open another person\'s admin pay page or deductions');
   await db.query('begin'); await db.query('set local role authenticated');
   await db.query("select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)", [bid, JSON.stringify({ sub: bid, role: 'authenticated' })]);
-  let drvSeen = null; try { drvSeen = (await db.query('select count(*)::int as n from driver_pay_deductions')).rows[0].n; } catch (e) { drvSeen = 'denied'; }
+  let drvSeen = null; try { drvSeen = (await db.query('select count(*)::int as n from driver_pay_deductions where not deleted')).rows[0].n; } catch (e) { drvSeen = 'denied'; }
+  let drvOther = null; try { drvOther = (await db.query("select count(*)::int as n from driver_pay_deductions where driver_id <> $1", [bid])).rows[0].n; } catch (e) { drvOther = 'denied'; }
   await db.query('rollback');
-  ok(drvSeen === 0 || drvSeen === 'denied', 'driver cannot read driver_pay_deductions (' + drvSeen + ')');
+  ok(drvSeen !== 'denied' && drvSeen >= 1 && (drvOther === 0 || drvOther === 'denied'), 'driver can read own deductions and not another driver\'s (' + drvSeen + ', other ' + drvOther + ')');
 
   ok(errors.length === 0, 'no page errors: ' + errors.join('; '));
   await browser.close(); await db.end();

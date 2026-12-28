@@ -108,6 +108,7 @@ SQL_TESTS=(
   sql-work-orders.js
   sql-history.js
   sql-my-pay-hourly.js
+  sql-pay-reimbursements.js
 )
 
 UNIT_TESTS=(
@@ -151,6 +152,7 @@ CI_E2E=(
   e2e-wallet-placement.js
   e2e-pay-totals.js
   e2e-pay-period-deductions.js
+  e2e-pay-reimbursements.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -186,6 +188,7 @@ ALL_E2E=(
   e2e-legislation.js
   e2e-category-menu.js
   e2e-pay-period-deductions.js
+  e2e-pay-reimbursements.js
   e2e-driver-theme.js
   e2e-home-repairs-tile.js
   e2e-hourly-pay.js

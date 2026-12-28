@@ -79,7 +79,7 @@ From `supabase/schema.sql` (plus later `fleet_*.sql` folded into that file):
 
 **Loads and rates:** `load_tickets`, `customer_rates`, `load_ticket_rates`, `lane_rates`, `lane_location_hints`, `customer_axle_rates`, `load_ticket_import`, `nordic_invoices`, `nordic_month_payments`
 
-**Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`
+**Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`, `driver_pay_reimbursements`
 
 **Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders`, `work_order_costs`, `maintenance_log_full_text`, `office_notes_full_text`
 
@@ -94,7 +94,7 @@ View: `worker_names` (id + name for members).
 Private buckets in `schema.sql`:
 
 - `inspection-photos` — JPEG/PNG, 5 MB. Inspection photos and signatures.
-- `safety-files` — JPEG/PNG/PDF, 10 MB. Folders include `docs/`, `binder/`, `loads/`, `logs/` (admin invoices), `wallet-cards/`, and others listed in `js/sync.js`.
+- `safety-files` — JPEG/PNG/PDF, 10 MB. Folders include `docs/`, `binder/`, `loads/`, `logs/` (admin invoices), `wallet-cards/`, `reimbursements/<driver id>/`, and others listed in `js/sync.js`.
 - `bug-reports` — JPEG/PNG, 5 MB. Paths `bugs/<user id>/…`.
 
 Company logo is stored on `settings.logo` as a data URL (or `none` / empty for the built-in image), not as a Storage object. Lease logos are on `lease_company_settings.logo` the same way.
