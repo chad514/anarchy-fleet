@@ -102,14 +102,14 @@ const isHome = h => ['', '#', '#/', '#/dashboard', '#/portal'].includes(h);
   }
   const U = ids;
   const scenarios = [
-    ['tabs: Units, Binders, Loads, Safety, Units, then a unit', false, async p => { await tab(p, '#/units'); await tab(p, '#/binders'); await tab(p, '#/loads'); await tab(p, '#/compliance'); await tab(p, '#/units'); await link(p, '#/unit/' + U[0]); }],
+    ['tabs: Units, Binders, Loads, Safety, Units, then a unit', false, async p => { await tab(p, '#/units'); await tab(p, '#/binders'); await tab(p, '#/loads'); await tab(p, '#/cat/safety'); await tab(p, '#/units'); await link(p, '#/unit/' + U[0]); }],
     ['unit > binder > unit edit (item, sub-item, sub-sub-item)', false, async p => { await tab(p, '#/units'); await link(p, '#/unit/' + U[0]); await link(p, '#/binder/' + U[0]); await link(p, '#/unit/' + U[0] + '/edit'); await link(p, '#/binder/' + U[0]); }],
     ['side menu: Workers, Users, Settings, Units, Loads', false, async p => { await menu(p, '#/workers'); await menu(p, '#/users'); await menu(p, '#/settings'); await menu(p, '#/units'); await menu(p, '#/loads'); }],
     ['Dashboard tab bounce between sections', false, async p => { await tab(p, '#/units'); await tab(p, '#/'); await tab(p, '#/loads'); await tab(p, '#/'); await tab(p, '#/binders'); await tab(p, '#/'); await tab(p, '#/units'); }],
     ['loads month filter switched four times', false, async p => { await tab(p, '#/loads'); for (const m of ['2026-11', '2026-10', '2026-09', '2026-08']) await link(p, '#/loads?month=' + m); }],
     ['repairs: Home tile > Repairs > one unit > its binder', false, async p => { await link(p, '#/?cat=maintenance'); await link(p, '#/repairs'); await link(p, '#/repairs?unit=' + U[0]); await link(p, '#/binder/' + U[0]); }],
     ['item to another section (unit, then Loads tab, then Repairs)', false, async p => { await tab(p, '#/units'); await link(p, '#/unit/' + U[1]); await tab(p, '#/loads'); await link(p, '#/repairs'); }],
-    ['employee view: tabs and an item', true, async p => { await tab(p, '#/loads'); await tab(p, '#/flha'); await tab(p, '#/wallet-cards'); await tab(p, '#/loads'); await link(p, '#/load/new'); }],
+    ['employee view: tabs and an item', true, async p => { await tab(p, '#/loads'); await tab(p, '#/pretrip?kind=pre_trip'); await tab(p, '#/wallet-cards'); await tab(p, '#/loads'); await link(p, '#/load/new'); }],
   ];
   const rows = [];
   for (const [name, emp, steps] of scenarios) {

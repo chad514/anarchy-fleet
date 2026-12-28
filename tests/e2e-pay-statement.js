@@ -125,14 +125,15 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   ok(/TEST fuel card A/i.test(e1.sum) && /TEST fuel card B/i.test(e1.sum) && e1.net === '$189.95', 'the moved (late) deduction comes off the 16th-end statement: 340.20 − 150.25 = net $189.95 (' + e1.net + ')');
   // and from a 16th-end to the next month's 1st-15th
   const idB = rows.find(r => r.note === 'TEST fuel card B').id;
-  await payPage(); await a.click('#ded-list .ded-item[data-ded="' + idB + '"] [data-act=ded-next]'); await wait(3500);
+  await payPage(); await a.selectOption('#lt-pay-stmt-pick select[name=part]', '16-end'); await wait(1500);
+  await a.click('#ded-list .ded-item[data-ded="' + idB + '"] [data-act=ded-next]'); await wait(3500);
   rows = (await deds()).filter(r => !r.deleted);
   ok(rows.find(r => r.id === idB).p === N1, 'Move to next period moves a 16th-end deduction to the next month 1st-15th (' + rows.find(r => r.id === idB).p + ')');
   m1 = await stmt(ym, 'month');
   ok(/TEST fuel card A/i.test(m1.sum) && !/TEST fuel card B/i.test(m1.sum) && m1.net === '$707.98', 'whole month after moves: only the 16th-end deduction, net $707.98 (' + m1.net + ')');
 
   // edit: change amount, note and period
-  await payPage();
+  await a.goto(APP + '#/'); await wait(600); await a.goto(APP + '#/driver-pay/' + bid + '?month=' + nym + '&part=1-15'); await a.waitForSelector('#lt-deductions', { timeout: 15000 }); await wait(1200);
   const ed = '#ded-list .ded-item[data-ded="' + idB + '"]';
   await a.click(ed + ' summary'); await a.fill(ed + ' [name=amount]', '60'); await a.fill(ed + ' [name=note]', 'TEST fuel card B edited'); await a.selectOption(ed + ' select[name=pay_period_start]', P1);
   await a.click(ed + ' button:not([data-act])'); await wait(3500);
@@ -186,7 +187,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   let drvSeen = null; try { drvSeen = (await db.query('select count(*)::int as n from driver_pay_deductions')).rows[0].n; } catch (e) { drvSeen = 'denied'; }
   let drvIns = 'allowed'; try { await db.query("insert into driver_pay_deductions (driver_id, pay_period_start, amount) values ($1, $2, 5)", [bid, P1]); } catch (e) { drvIns = 'denied'; }
   await db.query('rollback');
-  ok((drvSeen === 0 || drvSeen === 'denied') && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can neither read nor add deductions (' + drvSeen + ', insert ' + drvIns + ')');
+  ok(drvSeen !== 'denied' && drvSeen >= 1 && drvIns === 'denied' && !rls[0].anon_sel, 'a driver can read own deductions and cannot add them (' + drvSeen + ', insert ' + drvIns + ')');
 
   // ---------- v86 fix: the statement scrolls on a phone (Chad, Dec 22: "Once you click pay statement it is not scrollable") ----------
   // The statement replaces the whole #app (overflow:hidden). It must sit inside a #page-scroll wrapper, the app's only scrolling area.
@@ -213,12 +214,12 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   const s2 = await sc();
   ok(s2.max > 50 && s2.top > 0 && s2.top >= s2.max - 2, 'touch swipes scroll the statement to the bottom (' + s2.top + ' of ' + s2.max + ')');
   const vis = sel => sp.evaluate(s => { const e = document.querySelector(s); if (!e) return false; const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 1; }, sel);
-  ok(await vis('#pay-stmt-net'), 'after scrolling, Net pay is on screen');
+  ok(await vis('#pay-stmt-net'), 'after scrolling, Amount payable is on screen');
   ok(await sp.evaluate(() => { const c = [...document.querySelectorAll('#pay-stmt .ps-card')].filter(x => /PS-04/.test(x.textContent))[0]; if (!c) return false; const r = c.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight + 1; }), 'after scrolling, the last ticket (PS-04, not priced yet) is on screen');
   // printing / save as PDF: the scrolling wrapper must not clip the statement in print
   await sp.pdf({ path: (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', preferCSSPageSize: true, printBackground: true });
   const pdfTxt = require('child_process').execFileSync('pdftotext', ['-layout', (process.env.SHOTS || '/tmp') + '/pay-statement-scroll-check.pdf', '-']).toString();
-  ok(/PS-01/.test(pdfTxt) && /PS-02/.test(pdfTxt) && /PS-03/.test(pdfTxt) && /PS-04/.test(pdfTxt) && /Net pay/.test(pdfTxt) && /Gross pay/.test(pdfTxt), 'printed PDF still has every ticket, Gross pay and Net pay');
+  ok(/PS-01/.test(pdfTxt) && /PS-02/.test(pdfTxt) && /PS-03/.test(pdfTxt) && /PS-04/.test(pdfTxt) && /Amount payable/.test(pdfTxt) && /Pay subtotal/.test(pdfTxt), 'printed PDF still has every ticket, Pay subtotal and Amount payable');
   await sp.evaluate(() => { const ps = document.getElementById('page-scroll'); if (ps) ps.scrollTop = 0; });
   await sp.click('#pay-stmt a[href="#/driver-pay/' + bid + '?month=' + ym + '"]'); await wait(2500);
   ok(await sp.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick') && document.querySelectorAll('#page-scroll').length === 1), 'Back to pay returns to the Pay page with one scrolling area');
@@ -232,10 +233,10 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   await d.goto(APP); await d.waitForSelector('form[data-form=login]', { timeout: 30000 });
   await d.fill('form[data-form=login] [name=email]', 'psdriver@anarchy.test'); await d.fill('form[data-form=login] [name=password]', 'Driver123!'); await d.click('form[data-form=login] button'); await wait(9000);
   await d.goto(APP + '#/my-pay'); await wait(3000);
-  ok(!(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick'))), 'driver My pay has no Pay statement button');
-  ok(!(await d.evaluate(() => !!document.querySelector('#lt-deductions') || document.querySelector('[name=type]'))), 'driver My pay has no Deductions card or Type dropdown');
+  ok(await d.evaluate(() => !!document.querySelector('#lt-pay-stmt-pick')), 'driver My pay has the Pay statement button');
+  ok(await d.evaluate(() => !!document.querySelector('#lt-deductions') && !document.querySelector('#ded-add')), 'driver My pay has a read-only Deductions card');
   await d.goto(APP + '#/driver-pay/' + bid + '/statement?month=' + ym + '&part=month'); await wait(3000);
-  ok(!(await d.evaluate(() => !!document.querySelector('#pay-stmt'))) && /Admins only/.test(await d.evaluate(() => document.body.innerText)), 'driver opening a statement URL is refused');
+  ok(await d.evaluate(() => !!document.querySelector('#pay-stmt')), 'driver can open her own statement');
   await b2.close(); await db.end();
   console.log(fail ? 'FAILED ' + fail + ' of ' + (pass + fail) : 'ALL ' + pass + ' PAY-STATEMENT CHECKS PASSED');
   process.exit(fail ? 1 : 0);

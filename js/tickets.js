@@ -10,6 +10,7 @@
     var esc = C.esc, icon = C.icon, S = function () { return C.S; };
     var PRODUCTS = ['Produced water', 'Fresh water', 'Flowback', 'Crude oil', 'Condensate', 'Emulsion', 'Drilling fluid / mud', 'Sludge', 'Rinse water', 'Brine', 'Other'];
     var DRAFT = null; // photos picked on the ticket form on screen: { id, files: [{blob,url}], keep: [paths] }
+    var RMB_FILE = null; // receipt picked on the reimbursement form
 
     function me() { return C.user; }
     function admin() { return C.adminView ? C.adminView() : C.isAdmin(); }
@@ -1061,13 +1062,32 @@
     C.forms['lt-filter'] = function (f, d) { var view = d.view === 'month' ? 'month' : 'all'; C.go(qs({ view: view, month: d.month || (view === 'month' ? month0() : 'all'), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q })); };
     C.forms['lt-pay-month'] = function (f, d) {
       var base = f.getAttribute('data-base') || '#/my-pay';
-      C.go(base + (d.month ? ((base.indexOf('?') >= 0 ? '&' : '?') + 'month=' + encodeURIComponent(d.month)) : ''));
+      var ym = d.month || month0();
+      C.go(payPageHash(base, ym, f.getAttribute('data-part')));
     };
     C.forms['lt-pay-stmt'] = function (f, d) {
-      if (!(C.isAdmin && C.isAdmin())) return;
+      var uid = f.getAttribute('data-driver');
+      if (!(C.isAdmin && C.isAdmin()) && !(me() && uid === me().id)) return;
       var part = STMT_PARTS.some(function (x) { return x[0] === d.part; }) ? d.part : 'month';
-      C.go('#/driver-pay/' + f.getAttribute('data-driver') + '/statement?month=' + encodeURIComponent(f.getAttribute('data-month') || month0()) + '&part=' + part);
+      C.go('#/driver-pay/' + uid + '/statement?month=' + encodeURIComponent(f.getAttribute('data-month') || month0()) + '&part=' + part);
     };
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (t.id === 'rmb-cam' || t.id === 'rmb-file') {
+        RMB_FILE = (t.files && t.files[0]) || null;
+        var hint = document.getElementById('rmb-file-hint');
+        if (hint) hint.textContent = RMB_FILE ? ('Receipt: ' + (RMB_FILE.name || 'photo')) : 'Photo or PDF of the receipt.';
+        return;
+      }
+      if (t.name !== 'part') return;
+      var f = t.closest('#lt-pay-stmt-pick');
+      if (!f) return;
+      var uid = f.getAttribute('data-driver');
+      if (!(C.isAdmin && C.isAdmin()) && !(me() && uid === me().id)) return;
+      var part = payPartOf({ part: t.value });
+      C.go(payPageHash(f.getAttribute('data-base') || ('#/driver-pay/' + uid), f.getAttribute('data-month') || month0(), part));
+    });
     C.forms['driver-pay-pct'] = function (f, d) {
       var uid = f.getAttribute('data-driver');
       savePayPercent(uid, d.pay_percent).then(function () { C.flash('ok', 'Pay % saved.'); C.render(); }).catch(function (e) { C.flash('err', C.errText(e)); });
@@ -2658,12 +2678,23 @@
       if (part === '16-end') return { from: ym + '-16', to: ym + '-' + C.pad(last), label: mn + ' 16–' + last + ', ' + y };
       return { from: ym + '-01', to: ym + '-' + C.pad(last), label: monthLabel(ym) + ' (whole month)' };
     }
-    function payStatementPicker(uid, ym, base) {
+    function payPartOf(q) {
+      var part = q && q.part;
+      return STMT_PARTS.some(function (x) { return x[0] === part; }) ? part : 'month';
+    }
+    function payPageHash(base, ym, part) {
+      var h = base + '?month=' + encodeURIComponent(ym);
+      if (part && part !== 'month') h += '&part=' + encodeURIComponent(part);
+      return h;
+    }
+    function payStatementPicker(uid, ym, base, part) {
+      part = payPartOf({ part: part });
       return '<form data-form="lt-pay-stmt" data-driver="' + esc(uid) + '" data-month="' + esc(ym) + '" data-base="' + esc(base) + '" class="card" id="lt-pay-stmt-pick">' +
-        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
-        C.select('Period', 'part', STMT_PARTS, 'month') +
+        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Changing Period also filters the deductions list below. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
+        C.select('Period', 'part', STMT_PARTS, part) +
         '<div class="actions"><button class="btn" id="lt-pay-stmt-btn">🧾 Pay statement</button></div></form>';
     }
+    function canSeePay(uid) { return (C.isAdmin && C.isAdmin()) || (me() && uid === me().id); }
     // imported Nordic history: same rule as the server's my_imported_ticket_pay (fleet_58) behind the driver's "Earned this year" tile.
     // Admins can read the saved workbook amounts; only the driver's own pay is shown.
     function importedStmtPay(t, uid) {
@@ -2675,7 +2706,7 @@
     function stmtShortDate(d) { var x = new Date(+String(d).slice(0, 4), +String(d).slice(5, 7) - 1, +String(d).slice(8, 10)); return isNaN(x) ? String(d || '') : x.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }); }
     function stmtNum(v) { return v == null || v === '' || !(+v) ? '' : n2(v); }
     function pagePayStatement(q, uid) {
-      if (!(C.isAdmin && C.isAdmin())) return C.denied();
+      if (!canSeePay(uid)) return C.denied();
       q = q || {};
       var ym = q.month && /^\d{4}-\d{2}$/.test(q.month) ? q.month : month0();
       var part = STMT_PARTS.some(function (x) { return x[0] === q.part; }) ? q.part : 'month';
@@ -2704,7 +2735,7 @@
       var lane = function (t) { return (t.from_location || t.to_location) ? esc((t.from_location || '—') + ' → ' + (t.to_location || '—')) : '—'; };
       var st = C.DB.settings || {}, logo = C.logoSrc ? C.logoSrc() : '';
       var addr = String(st.company_address || '9716 62 Ave\nGrande Prairie, AB T8W 2J4').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
-      var back = '#/driver-pay/' + uid + '?month=' + ym;
+      var back = payPageHash((me() && uid === me().id && !(C.isAdmin && C.isAdmin())) ? '#/my-pay' : ('#/driver-pay/' + uid), ym, part);
       var row = function (t, amt) {
         return '<tr><td class="ps-date">' + esc(stmtShortDate(t.ticket_date)) + '</td><td>' + esc(t.ticket_number || '') + '</td><td>' + esc(unitTxt(t)) + '</td><td>' + esc(t.customer || '') + '</td><td>' + lane(t) + '</td>' +
           '<td class="num">' + stmtNum(t.volume_m3) + '</td><td class="num">' + stmtNum(t.hours) + '</td><td class="num">' + stmtNum(t.wait_hours) + '</td><td class="num">' + stmtNum(t.chain_ups) + '</td><td class="num">' + amt + '</td></tr>';
@@ -2718,20 +2749,29 @@
         '<div class="ps-card ps-card-tot"><div class="ps-card-top"><b>Gross pay · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</b><b class="ps-card-pay">' + money(tot.pay) + '</b></div>' +
         '<div class="ps-card-q">' + esc([(n2(tot.m3) || '0') + ' m³', (n2(tot.hours) || '0') + ' h', 'wait ' + (n2(tot.wait) || '0') + ' h', (tot.chain || '0') + ' chain-ups'].join(' · ')) + '</div></div></div>';
       var head = '<thead><tr><th>Date</th><th>Ticket #</th><th>Unit / trailer</th><th>Customer</th><th>From → to</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th><th class="num">Pay</th></tr></thead>';
-      // SAMPLE v85: gross + GST 5% = subtotal; minus deductions for this pay period = net pay
+      // SAMPLE v85: pay subtotal + GST 5% = subtotal; minus deductions = total pay.
+      // Approved reimbursements are not taxable pay and are not in the GST base. They are added after total pay.
       var gross = r2(tot.pay), gst = r2(gross * GST_RATE), sub = r2(gross + gst);
-      var deds = stmtDeductions(uid, ym, part), dedTot = r2(deds.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)), net = r2(sub - dedTot);
+      var deds = stmtDeductions(uid, ym, part), dedTot = r2(deds.reduce(function (a, x) { return a + (+x.amount || 0); }, 0));
+      var totalPay = r2(sub - dedTot);
+      var reimbs = stmtReimbursements(uid, ym, part).filter(function (x) { return x.status === 'approved'; });
+      var reimbTot = r2(reimbs.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)), net = r2(totalPay + reimbTot);
       var gstNo = String(st.gst_number || GST_NO_DEFAULT).trim();
       var dedLabel = function (x) { return esc(dedText(x)) + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
+      var reimbLabel = function (x) { return esc(x.description || 'Reimbursement') + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
       var paySummary = '<div class="ps-sum" id="pay-stmt-sum"><table class="ps-sum-tbl"><tbody>' +
-        '<tr><th>Gross pay</th><td class="num" id="pay-stmt-gross">' + money(gross) + '</td></tr>' +
+        '<tr><th>Pay subtotal</th><td class="num" id="pay-stmt-gross">' + money(gross) + '</td></tr>' +
         '<tr><th>GST (5%) <span class="muted ps-gstno" id="pay-stmt-gstno">GST # ' + esc(gstNo) + '</span></th><td class="num" id="pay-stmt-gst">' + money(gst) + '</td></tr>' +
         '<tr class="ps-sum-sub"><th>Subtotal</th><td class="num" id="pay-stmt-subtotal">' + money(sub) + '</td></tr>' +
         (deds.length ? deds.map(function (x) { return '<tr class="ps-sum-ded"><th>Less: ' + dedLabel(x) + '</th><td class="num">−' + money(x.amount) + '</td></tr>'; }).join('') +
           (deds.length > 1 ? '<tr class="ps-sum-ded"><th>Total deductions</th><td class="num" id="pay-stmt-dedtotal">−' + money(dedTot) + '</td></tr>' : '')
           : '<tr class="ps-sum-ded"><th>Less: deductions</th><td class="num muted">none</td></tr>') +
+        '<tr class="ps-sum-sub"><th>Total pay</th><td class="num" id="pay-stmt-totalpay">' + money(totalPay) + '</td></tr>' +
+        (reimbs.length ? reimbs.map(function (x) { return '<tr class="ps-sum-reimb"><th>Reimbursements: ' + reimbLabel(x) + '</th><td class="num">+' + money(x.amount) + '</td></tr>'; }).join('') +
+          (reimbs.length > 1 ? '<tr class="ps-sum-reimb"><th>Total reimbursements</th><td class="num" id="pay-stmt-reimbtotal">+' + money(reimbTot) + '</td></tr>' : '')
+          : '<tr class="ps-sum-reimb"><th>Reimbursements</th><td class="num muted" id="pay-stmt-reimbtotal">none</td></tr>') +
         '</tbody></table></div>' +
-        '<div class="ps-total-box"><span>Net pay</span><b id="pay-stmt-net">' + money(net) + '</b></div>';
+        '<div class="ps-total-box"><span>Amount payable</span><b id="pay-stmt-net">' + money(net) + '</b></div>';
       var html = '<div class="print-page pay-stmt" id="pay-stmt"><div class="no-print actions"><button onclick="window.print()" id="pay-stmt-print">🖨 Print / Save as PDF</button><a class="btn sec" href="' + esc(back) + '">Back to pay</a></div>' +
         '<div class="print-head ps-head"><div class="ps-co">' + (logo ? '<img src="' + esc(logo) + '" alt="logo">' : '') + '<div><h1>' + esc(st.company_name || 'Anarchy Logistics Ltd') + '</h1>' + addr.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div></div><div class="ps-doctitle">Driver pay<br>statement</div></div>' +
         
@@ -2755,8 +2795,9 @@
     }
 
     // ---------- SAMPLE v85 (Chad, Dec 21): GST 5% on driver pay + deductions (fuel card) on the pay statement ----------
-    // Gross pay + 5% GST = subtotal; minus the deductions for the pay period = net pay. A deduction is the full card amount (GST included,
-    // no GST math on deductions). pay_period_start is the 1st (1st-15th pay) or the 16th (16th-end pay); a whole-month statement takes both.
+    // Pay subtotal + 5% GST = subtotal; minus the deductions for the pay period = total pay. A deduction is the full card amount (GST included,
+    // no GST math on deductions). Approved reimbursements are added after total pay and are not part of GST or taxable pay.
+    // pay_period_start is the 1st (1st-15th pay) or the 16th (16th-end pay); a whole-month statement takes both.
     // A fuel statement that arrives after pay is moved to the next pay period. Admin only (fleet_59 table is admin-only).
     var GST_RATE = 0.05, GST_NO_DEFAULT = '729736512 RT0001';
     function dedDay(p) { return String(p || '').slice(0, 10); }
@@ -2812,20 +2853,91 @@
         C.field('Note', 'note', r ? (r.note || '') : '', { placeholder: 'optional' }) +
         C.select('Pay period', 'pay_period_start', periodChoices(period), period) + '</div>';
     }
-    function deductionsCard(uid, ym) {
-      var list = deductionsOf(uid), cur = periodStartOf(C.today());
+    function dedDefaultPeriod(ym, part) {
+      if (part === '16-end') return ym + '-16';
+      if (part === '1-15') return ym + '-01';
+      var cur = periodStartOf(C.today());
+      return cur.slice(0, 7) === ym ? cur : ym + '-01';
+    }
+    function deductionsCard(uid, ym, part, readOnly) {
+      part = payPartOf({ part: part });
+      var list = stmtDeductions(uid, ym, part), cur = dedDefaultPeriod(ym, part);
+      var periodTxt = part === '1-15' || part === '16-end' ? stmtRange(ym, part).label : monthLabel(ym);
       var rows = list.map(function (r) {
-        var p = dedDay(r.pay_period_start), inMonth = p.slice(0, 7) === ym;
-        return '<li class="ded-item' + (inMonth ? ' ded-in-month' : '') + '" data-ded="' + esc(r.id) + '"><div class="ded-top"><b>' + esc(dedText(r)) + '</b><b class="ded-amt">' + money(r.amount) + '</b></div>' +
+        var p = dedDay(r.pay_period_start);
+        return '<li class="ded-item ded-in-month" data-ded="' + esc(r.id) + '" data-period="' + esc(p) + '"><div class="ded-top"><b>' + esc(dedText(r)) + '</b><b class="ded-amt">' + money(r.amount) + '</b></div>' +
           '<div class="muted">Pay period: ' + esc(periodLabelOf(p)) + '</div>' +
-          '<div class="actions ded-acts"><button type="button" class="btn sm sec" data-act="ded-next" data-id="' + esc(r.id) + '">Move to next period (' + esc(periodLabelOf(nextPeriodStart(p))) + ')</button>' +
+          (readOnly ? '' : '<div class="actions ded-acts"><button type="button" class="btn sm sec" data-act="ded-next" data-id="' + esc(r.id) + '">Move to next period (' + esc(periodLabelOf(nextPeriodStart(p))) + ')</button>' +
           '<button type="button" class="btn sm danger" data-act="ded-delete" data-id="' + esc(r.id) + '">Delete</button></div>' +
-          '<details class="ded-edit"><summary>Edit</summary><form data-form="ded-edit" data-id="' + esc(r.id) + '">' + dedFields(r, p) + '<div class="actions"><button class="btn sm">Save</button></div></form></details></li>';
+          '<details class="ded-edit"><summary>Edit</summary><form data-form="ded-edit" data-id="' + esc(r.id) + '">' + dedFields(r, p) + '<div class="actions"><button class="btn sm">Save</button></div></form></details>') + '</li>';
       }).join('');
-      return '<div class="card" id="lt-deductions"><b>Deductions (fuel card)</b>' +
-        '<p class="muted" style="margin:.25rem 0 .5rem">Taken off this driver\'s pay statement for the pay period chosen. Enter the full card amount, GST included. If the fuel statement comes in after pay, move the deduction to the next period.</p>' +
-        (list.length ? '<ul class="ded-list" id="ded-list">' + rows + '</ul>' : '<p class="muted" id="ded-none">No deductions entered for this driver.</p>') +
-        '<form data-form="ded-add" data-driver="' + esc(uid) + '" id="ded-add"><b>Add a deduction</b>' + dedFields(null, cur) + '<div class="actions"><button class="btn" id="ded-add-btn">Add deduction</button></div></form></div>';
+      return '<div class="card" id="lt-deductions" data-month="' + esc(ym) + '" data-part="' + esc(part) + '"><b>Deductions (fuel card)</b>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Taken off this pay statement for ' + esc(periodTxt) + '. Full card amount, GST included.' + (readOnly ? '' : ' If the fuel statement comes in after pay, move the deduction to the next period.') + '</p>' +
+        (list.length ? '<ul class="ded-list" id="ded-list">' + rows + '</ul>' : '<p class="muted" id="ded-none">No deductions for this pay period.</p>') +
+        (readOnly ? '' : '<form data-form="ded-add" data-driver="' + esc(uid) + '" id="ded-add"><b>Add a deduction</b>' + dedFields(null, cur) + '<div class="actions"><button class="btn" id="ded-add-btn">Add deduction</button></div></form>') + '</div>';
+    }
+    function reimbursementsOf(uid) {
+      return (S().list('driver_pay_reimbursements') || []).filter(function (r) { return r && !r.deleted && r.driver_id === uid; })
+        .sort(function (a, b) { return dedDay(a.pay_period_start).localeCompare(dedDay(b.pay_period_start)) || String(a.receipt_date || '').localeCompare(String(b.receipt_date || '')); });
+    }
+    function stmtReimbursements(uid, ym, part) {
+      return reimbursementsOf(uid).filter(function (r) {
+        var p = dedDay(r.pay_period_start);
+        if (p.slice(0, 7) !== ym) return false;
+        if (part === '1-15') return +p.slice(8, 10) === 1;
+        if (part === '16-end') return +p.slice(8, 10) === 16;
+        return true;
+      });
+    }
+    function reimbStatus(s) { return s === 'approved' ? 'Approved' : s === 'rejected' ? 'Rejected' : 'Pending'; }
+    function receiptHtml(path) {
+      if (!path) return '';
+      if (/\.pdf$/i.test(path)) return '<a class="btn sm sec" data-file-link="' + esc(path) + '">📄 Receipt PDF</a>';
+      return C.photoTag ? C.photoTag(path) : '';
+    }
+    function reimbursementsCard(uid, ym, part, admin) {
+      part = payPartOf({ part: part });
+      var list = stmtReimbursements(uid, ym, part);
+      var periodTxt = part === '1-15' || part === '16-end' ? stmtRange(ym, part).label : monthLabel(ym);
+      var rows = list.map(function (r) {
+        var p = dedDay(r.pay_period_start);
+        var acts = admin
+          ? '<div class="actions ded-acts">' +
+            (r.status !== 'approved' ? '<button type="button" class="btn sm" data-act="rmb-approve" data-id="' + esc(r.id) + '">Approve</button>' : '') +
+            (r.status !== 'rejected' ? '<button type="button" class="btn sm sec" data-act="rmb-reject" data-id="' + esc(r.id) + '">Reject</button>' : '') +
+            '<button type="button" class="btn sm sec" data-act="rmb-next" data-id="' + esc(r.id) + '">Move to next period (' + esc(periodLabelOf(nextPeriodStart(p))) + ')</button>' +
+            '<button type="button" class="btn sm danger" data-act="rmb-delete" data-id="' + esc(r.id) + '">Delete</button></div>' +
+            '<details class="ded-edit"><summary>Edit</summary><form data-form="rmb-edit" data-id="' + esc(r.id) + '"><div class="ded-fields">' +
+            C.field('Date', 'receipt_date', r.receipt_date || '', { type: 'date', required: true }) +
+            C.field('Description', 'description', r.description || '', { required: true }) +
+            C.field('Amount ($)', 'amount', r.amount != null ? (+r.amount).toFixed(2) : '', { type: 'number', step: '0.01', required: true, extra: 'min="0.01" inputmode="decimal"' }) +
+            C.select('Pay period', 'pay_period_start', periodChoices(p), p) +
+            '</div><div class="actions"><button class="btn sm">Save</button></div></form></details>'
+          : '';
+        return '<li class="ded-item" data-rmb="' + esc(r.id) + '" data-status="' + esc(r.status || 'pending') + '"><div class="ded-top"><b>' + esc(r.description || 'Reimbursement') + '</b><b class="ded-amt">' + money(r.amount) + '</b></div>' +
+          '<div class="muted">' + esc(r.receipt_date || '') + ' · ' + esc(reimbStatus(r.status)) + ' · Pay period: ' + esc(periodLabelOf(p)) + '</div>' +
+          (r.receipt_path ? '<div class="photo-row">' + receiptHtml(r.receipt_path) + '</div>' : '') + acts + '</li>';
+      }).join('');
+      var add = admin ? '' : '<form data-form="rmb-add" data-driver="' + esc(uid) + '" id="rmb-add"><b>Add a reimbursement</b>' +
+        '<p class="muted" id="rmb-add-lead">Amount as on the receipt, GST included. The office approves it before it is added after total pay. It is not part of GST or taxable pay.</p>' +
+        '<div class="ded-fields">' + C.field('Date', 'receipt_date', C.today(), { type: 'date', required: true }) +
+        C.field('Description', 'description', '', { required: true, placeholder: 'what it was for' }) +
+        C.field('Amount ($)', 'amount', '', { type: 'number', step: '0.01', required: true, extra: 'min="0.01" inputmode="decimal"' }) + '</div>' +
+        '<div class="photo-row"><label class="btn sm sec photo-btn">📷 Take photo<input type="file" accept="image/*" capture="environment" id="rmb-cam" hidden></label>' +
+        '<label class="btn sm sec photo-btn">Upload photo or PDF<input type="file" accept="image/*,application/pdf" id="rmb-file" hidden></label></div>' +
+        '<p class="muted" id="rmb-file-hint">Photo or PDF of the receipt.</p>' +
+        '<div class="actions"><button class="btn" id="rmb-add-btn">Submit reimbursement</button></div></form>';
+      return '<div class="card" id="lt-reimbursements" data-month="' + esc(ym) + '" data-part="' + esc(part) + '"><b>Reimbursements</b>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Receipts for ' + esc(periodTxt) + '. Approved amounts are added after total pay. They are not part of GST or taxable pay. Pending and rejected ones are not added.</p>' +
+        (list.length ? '<ul class="ded-list" id="rmb-list">' + rows + '</ul>' : '<p class="muted" id="rmb-none">No reimbursements for this pay period.</p>') + add + '</div>';
+    }
+    function reimbAmount(v) { return dedAmount(v); }
+    function saveReceiptFile(uid, id, file) {
+      if (!file) return Promise.resolve(null);
+      var pdf = /pdf$/i.test(file.type || '') || /\.pdf$/i.test(file.name || '');
+      var path = 'reimbursements/' + uid + '/' + id + (pdf ? '.pdf' : '.jpg');
+      var blobP = pdf ? Promise.resolve(file) : (C.compressImage ? C.compressImage(file) : Promise.resolve(file));
+      return blobP.then(function (blob) { return S().putFile(path, blob); }).then(function () { return path; });
     }
     function dedAmount(v) { var n = +String(v == null ? '' : v).replace(/[$,\s]/g, ''); return isNaN(n) || n <= 0 ? null : r2(n); }
     function dedPeriod(v) { v = dedDay(v); return /^\d{4}-\d{2}-(01|16)$/.test(v) ? v : null; }
@@ -2860,6 +2972,57 @@
       if (!window.confirm('Delete this deduction (' + dedText(r) + ', ' + money(r.amount) + ')?')) return;
       S().remove('driver_pay_deductions', r.id).then(function () { C.flash('ok', 'Deduction deleted.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
     };
+    C.forms['rmb-add'] = function (f, d) {
+      var uid = f.getAttribute('data-driver');
+      if (!(me() && uid === me().id) || (C.isAdmin && C.isAdmin())) return;
+      var amt = reimbAmount(d.amount), day = C.dt(d.receipt_date), desc = String(d.description || '').trim();
+      if (!day) return C.flash('err', 'Enter the receipt date.');
+      if (!desc) return C.flash('err', 'Enter a description.');
+      if (amt == null) return C.flash('err', 'Enter an amount above $0.');
+      if (!RMB_FILE) return C.flash('err', 'Add a photo or PDF of the receipt.');
+      var id = window.FleetSync.uuid(), file = RMB_FILE;
+      saveReceiptFile(uid, id, file).then(function (path) {
+        RMB_FILE = null;
+        return S().save('driver_pay_reimbursements', { id: id, driver_id: uid, receipt_date: day, pay_period_start: periodStartOf(day),
+          description: desc, amount: amt, receipt_path: path, status: 'pending', created_by: uid, deleted: false });
+      }).then(function () { C.flash('ok', 'Reimbursement submitted for approval.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.forms['rmb-edit'] = function (f, d) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var r = S().get('driver_pay_reimbursements', f.getAttribute('data-id')); if (!r) return;
+      var amt = reimbAmount(d.amount), day = C.dt(d.receipt_date), desc = String(d.description || '').trim(), per = dedPeriod(d.pay_period_start);
+      if (!day) return C.flash('err', 'Enter the receipt date.');
+      if (!desc) return C.flash('err', 'Enter a description.');
+      if (amt == null) return C.flash('err', 'Enter an amount above $0.');
+      if (!per) return C.flash('err', 'Pick a pay period.');
+      S().save('driver_pay_reimbursements', Object.assign({}, r, { receipt_date: day, description: desc, amount: amt, pay_period_start: per }))
+        .then(function () { C.flash('ok', 'Reimbursement saved.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.acts['rmb-approve'] = function (el) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var r = S().get('driver_pay_reimbursements', el.dataset.id); if (!r) return;
+      S().save('driver_pay_reimbursements', Object.assign({}, r, { status: 'approved', reviewed_by: me().id, reviewed_at: new Date().toISOString() }))
+        .then(function () { C.flash('ok', 'Reimbursement approved.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.acts['rmb-reject'] = function (el) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var r = S().get('driver_pay_reimbursements', el.dataset.id); if (!r) return;
+      S().save('driver_pay_reimbursements', Object.assign({}, r, { status: 'rejected', reviewed_by: me().id, reviewed_at: new Date().toISOString() }))
+        .then(function () { C.flash('ok', 'Reimbursement rejected.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.acts['rmb-next'] = function (el) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var r = S().get('driver_pay_reimbursements', el.dataset.id); if (!r) return;
+      var np = nextPeriodStart(r.pay_period_start);
+      S().save('driver_pay_reimbursements', Object.assign({}, r, { pay_period_start: np }))
+        .then(function () { C.flash('ok', 'Reimbursement moved to ' + periodLabelOf(np) + '.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.acts['rmb-delete'] = function (el) {
+      if (!(C.isAdmin && C.isAdmin())) return;
+      var r = S().get('driver_pay_reimbursements', el.dataset.id); if (!r) return;
+      if (!window.confirm('Delete this reimbursement (' + (r.description || '') + ', ' + money(r.amount) + ')?')) return;
+      S().remove('driver_pay_reimbursements', r.id).then(function () { C.flash('ok', 'Reimbursement deleted.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
 
     function pagePay(q, driverId) {
       var uid = driverId || (me() && me().id);
@@ -2870,9 +3033,15 @@
       users.forEach(function (x) { if (x.id === uid) u = x; });
       var ym = (q && q.month) || month0();
       if (!/^\d{4}-\d{2}$/.test(ym)) ym = month0();
+      var seePay = canSeePay(uid);
+      var part = seePay ? payPartOf(q) : 'month';
       var s = monthPay(uid, ym);
       var months = {};
       all().forEach(function (t) { if (t.driver_id === uid) { var m = String(t.ticket_date).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; } });
+      if (seePay) {
+        deductionsOf(uid).forEach(function (r) { var m = dedDay(r.pay_period_start).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; });
+        reimbursementsOf(uid).forEach(function (r) { var m = dedDay(r.pay_period_start).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; });
+      }
       months[month0()] = 1; months[ym] = 1;
       var monthOpts = Object.keys(months).sort().reverse().map(function (m) { return [m, monthLabel(m)]; });
       var title = isOwn ? 'My pay' : ('Pay — ' + ((u && (u.name || u.email)) || 'driver'));
@@ -2919,9 +3088,10 @@
           : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket.';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
         '<p class="page-lead">' + lead + '</p>' +
-        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
-        (C.isAdmin && C.isAdmin() ? payStatementPicker(uid, ym, base) : '') + // SAMPLE v84: admin-only printable pay statement
-        (C.isAdmin && C.isAdmin() ? deductionsCard(uid, ym) : '') + // SAMPLE v85: admin-only deductions (fuel card)
+        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" data-part="' + esc(part) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
+        (seePay ? payStatementPicker(uid, ym, base, part) : '') +
+        (seePay ? deductionsCard(uid, ym, part, !(C.isAdmin && C.isAdmin())) : '') +
+        (seePay ? reimbursementsCard(uid, ym, part, !!(C.isAdmin && C.isAdmin())) : '') +
         (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
     }
     function pagePayList() {

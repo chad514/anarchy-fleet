@@ -53,7 +53,7 @@ Hourly: wage × (ticket hours + wait hours).
 
 Drivers can read and change **their own** `driver_pay_settings.pay_percent`. Office sets pay type, wage, and "Can see rates".
 
-Printable pay statement (admin UI): gross + **GST 5%**, minus period deductions, = net. Deductions table is admin-only. Drivers use **My pay**; they do not get the statement editor or deduction rows.
+Printable pay statement: pay subtotal + **GST 5%**, minus period deductions, = total pay. Approved reimbursements are added after that as their own line and are not in the GST base, taxable pay, YTD earned pay, or the % share math. Amount payable = total pay + reimbursements. Drivers can open their own statement, pick the month and period, and see their own deductions (read-only) and reimbursements. Admins add deductions. Drivers submit reimbursements with a receipt; only an admin approves.
 
 `schema.sql` comments on `fleet_59` still say sample / not applied live. Whether the live database has that table was **not** checked.
 
@@ -77,8 +77,8 @@ Users file reports; admins list them. Screenshots in `bug-reports`. App can auto
 
 | Rule | Code |
 |---|---|
-| Drivers see only their own rates and pay. Never FSC, client rates, costs, or deductions. | **Mostly matches.** Drivers never read `customer_rates` / `load_ticket_rates` / cost tables / `driver_pay_deductions`. With **Can see rates** on (the default), they do get sanitized hourly / wait / chain-up views and their own pay. m³ rates and FSC stay hidden (`sql-driver-pay.js`). With rates off, those views return no rows; own pay still shows. |
-| `load_ticket_rates` and deductions are admin-only. | **Matches** (lease admin can set rates on loads on his own units). |
+| Drivers see only their own rates and pay. Never FSC, client rates, or costs. | **Mostly matches.** Drivers never read `customer_rates` / `load_ticket_rates` / cost tables. They can read only their own deductions and reimbursements (`fleet_63`). With **Can see rates** on (the default), they do get sanitized hourly / wait / chain-up views and their own pay. m³ rates and FSC stay hidden (`sql-driver-pay.js`). With rates off, those views return no rows; own pay still shows. |
+| `load_ticket_rates` is admin-only. Deduction writes are admin-only. | **Matches** (lease admin can set rates on loads on his own units). Drivers SELECT only their own deduction rows. |
 | Ticket notes, `units.notes`, `binder_docs.notes` are visible to drivers. | **Matches.** Unit and binder notes have `$` amounts stripped for drivers; ticket notes are not stripped. |
 | Pay types only `% contract` and `Hourly`. | **Matches.** |
 | Wait is $150/h. | **App matches** (`WAIT_ALL = 150` on rate save and CSV import; Nordic export falls back to 150). The database does **not** force `rate_wait = 150`. |
