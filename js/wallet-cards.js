@@ -51,12 +51,12 @@
     }
     // the signed picture sits beside its signed PDF: <id>-signed.pdf -> <id>-front-signed.png (a re-sign uses <id>-signed-<tag>.pdf -> <id>-front-signed-<tag>.png)
     function signedPicFor(card, signedPath) {
-      // -box is the preview with the worker signature fitted on the left line.
-      // Older -front-signed.png and -front-signed-fit.png files are rebuilt on first open
-      // (same as the Dec 6 redraw) so nobody has to sign again.
+      // -line is the preview with the worker signature fitted just above the left line.
+      // Older -front-signed.png, -front-signed-fit.png, and -front-signed-box.png files
+      // are rebuilt on first open (same as the Dec 6 redraw) so nobody has to sign again.
       var m = /-signed(-[a-z0-9]+)?\.pdf$/.exec(signedPath || '');
-      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed-box' + (m[1] || '') + '.png');
-      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed-box.png';
+      if (m) return signedPath.replace(/-signed(-[a-z0-9]+)?\.pdf$/, '-front-signed-line' + (m[1] || '') + '.png');
+      return 'wallet-cards/' + card.worker_id + '/' + card.id + '-front-signed-line.png';
     }
     function signedPathFor(card) {
       var dir = 'wallet-cards/' + card.worker_id + '/', plain = dir + card.id + '-signed.pdf', st = S(), FS = window.FleetSync;
@@ -166,17 +166,18 @@
     function clearPad(canvas) { PAD.strokes = []; PAD.signed = false; redraw(canvas); }
     function undoPad(canvas) { PAD.strokes.pop(); PAD.signed = PAD.strokes.length > 0; redraw(canvas); }
 
-    // Readable-card gap between the printed worker name and the left signature line,
-    // as a fraction of the front-panel height (653×455 preview: name ends ~231, line ~372).
-    var SIG_MAX_H_FRAC = 0.28;
+    // Signature sits in a short box just above the left line. The printed name ends
+    // near y=231 and the line is near y=372 on the 653×455 front; the box is the
+    // lower part of that gap so a tall stroke cannot reach the name.
+    var SIG_MAX_H_FRAC = 0.11;
     function fitInBox(imgW, imgH, maxW, maxH) {
       var scale = Math.min(maxW / Math.max(1, imgW), maxH / Math.max(1, imgH));
       return { w: imgW * scale, h: imgH * scale };
     }
     function workerPlacement(imgW, imgH, pageH) {
       var along = (WORKER_LINE.y1 - WORKER_LINE.y0) - 2 * END_INSET;
-      // Max height is the gap above the line, in PDF points (preview px / ~2.5).
-      var maxAcross = Math.min(along * 0.85, 52);
+      // Max height is the short box just above the line, in PDF points (preview px / ~2.5).
+      var maxAcross = Math.min(along * 0.35, 20);
       var fit = fitInBox(imgW, imgH, along, maxAcross);
       var offset = (along - fit.w) / 2;
       // rotate -90: width runs down the line, height runs across it. Shift y so the
@@ -301,7 +302,8 @@
       var maxW = x1 - x0;
       if (x0 + maxW > emp0 - LINE_GAP * sx) maxW = Math.max(8, emp0 - LINE_GAP * sx - x0);
       var yLine = (cs.w - (Math.max(WORKER_LINE.x0, WORKER_LINE.x1) - FRONT_CLIP.x0)) * sy - LINE_GAP * sy;
-      var maxH = Math.min(H * SIG_MAX_H_FRAC, Math.max(12, yLine - H * 0.52));
+      // Keep the top of the box well below the printed name (name ends ~0.51 of height).
+      var maxH = Math.min(H * SIG_MAX_H_FRAC, Math.max(12, yLine - H * 0.62));
       return { x0: x0, maxW: maxW, yLine: yLine, maxH: maxH, emp0: emp0 };
     }
     function stampFrontPreview(ctx, sig, W, H) {

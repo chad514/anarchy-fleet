@@ -166,10 +166,11 @@ const inkBounds = async (page, origPath) => page.evaluate(async (orig) => {
   ok(diff && diff.employer < 30, 'the employer (right) line box is unchanged — the worker signature does not overlap it (' + (diff && diff.employer) + ' pixels changed)');
   const box = await inkBounds(E.p, prevPath);
   // Front panel 653×455: printed name ends ~231, left signature line ~372, employer line starts ~435.
-  ok(box && box.minY >= 236 && box.maxY <= 380 && box.minX >= 230 && box.maxX <= 420,
+  // The signature box is the short band just above the line, clear of the name.
+  ok(box && box.minY >= 300 && box.maxY <= 380 && box.minX >= 230 && box.maxX <= 420,
     'the worker signature bounding box stays inside the box above the left line (got ' + JSON.stringify(box) + ')');
-  ok(box && (box.maxY - box.minY) <= 140 && box.maxY >= 350,
-    'the worker signature is no taller than the gap above the line and its bottom sits on the line (h=' + (box && (box.maxY - box.minY)) + ', bottom=' + (box && box.maxY) + ')');
+  ok(box && (box.maxY - box.minY) <= 60 && box.maxY >= 350,
+    'the worker signature stays just above the line and its bottom sits on the line (h=' + (box && (box.maxY - box.minY)) + ', bottom=' + (box && box.maxY) + ')');
 
   await syncNow(A.p);
   await go(A.p, '#/wallet-cards/' + wc, '#signed-box');
@@ -180,7 +181,33 @@ const inkBounds = async (page, origPath) => page.evaluate(async (orig) => {
   const ad = await inkDiff(A.p, prevPath);
   ok(ad && ad.worker > 80 && ad.employer < 30, 'admin view of the same card also keeps the signature on the left line (worker ' + (ad && ad.worker) + ', employer ' + (ad && ad.employer) + ')');
 
-  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-box.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -box name');
+  ok((await q("select count(*)::int n from storage.objects where name like '%-front-signed-line.png'"))[0].n === 1, 'the correctly placed signed picture was saved under the -line name');
+
+  // Cached -box pictures from the previous fit are treated as missing and redrawn on first open.
+  const lineName = 'wallet-cards/' + wes + '/' + wc + '-front-signed-line.png';
+  const boxName = 'wallet-cards/' + wes + '/' + wc + '-front-signed-box.png';
+  fs.copyFileSync(storeRoot + lineName, storeRoot + boxName);
+  await db.query("insert into storage.objects(bucket_id, name, owner, metadata) values ('safety-files',$1,$2,$3)",
+    [boxName, wes, { size: fs.statSync(storeRoot + boxName).size, mimetype: 'image/png' }]);
+  fs.unlinkSync(storeRoot + lineName);
+  await db.query("delete from storage.objects where name=$1", [lineName]);
+  await E.c.close();
+  const E2 = await mk();
+  await go(E2.p, '', 'form[data-form=login]');
+  await E2.p.fill('form[data-form=login] [name=email]', 'wes@anarchy.test'); await E2.p.fill('form[data-form=login] [name=password]', 'Worker123!'); await E2.p.click('form[data-form=login] button');
+  await E2.p.waitForSelector('#todo'); await synced(E2.p);
+  await go(E2.p, '#/wallet-cards/' + wc, '#signed-box');
+  let rebuilt = null, t1 = Date.now();
+  while (Date.now() - t1 < 25000) {
+    rebuilt = await inkBounds(E2.p, prevPath);
+    if (rebuilt && rebuilt.minY >= 300) break;
+    await wait(300);
+  }
+  await syncNow(E2.p);
+  ok((await q("select count(*)::int n from storage.objects where name=$1", [lineName]))[0].n === 1, 'opening a card that only has the old -box picture redraws the -line picture');
+  ok(rebuilt && rebuilt.minY >= 300 && (rebuilt.maxY - rebuilt.minY) <= 60 && rebuilt.maxY >= 350,
+    'the redrawn worker signature stays inside the box above the left line (got ' + JSON.stringify(rebuilt) + ')');
+  await E2.c.close();
   ok(await A.p.evaluate(() => /America\/Edmonton/.test(document.getElementById('signed-box').textContent) && !/America\/Winnipeg/.test(document.body.innerText)),
     'the signed timestamp is labelled America/Edmonton, not America/Winnipeg');
 
