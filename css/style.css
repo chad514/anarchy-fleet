@@ -1040,6 +1040,12 @@ html[data-theme=dark] .wo-item:has(input:checked){background:#1e2a44}
 .rmh-filters label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;font-weight:600}
 .rmh-item{padding:.6rem 0;border-bottom:1px solid var(--line, #ddd)}
 .rmh-item:last-child{border-bottom:0}
+.rmh-item-wo{cursor:pointer}
+.rmh-item-wo:hover,.rmh-item-wo:active{background:color-mix(in srgb,var(--primary) 7%,transparent)}
+.rmh-item-wo:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+tr.log-wo{cursor:pointer}
+tr.log-wo:hover td,tr.log-wo:active td{background:color-mix(in srgb,var(--primary) 7%,transparent)}
+tr.log-wo:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .rmh-top{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 .rmh-unit{font-weight:700}
 .rmh-date{font-variant-numeric:tabular-nums}

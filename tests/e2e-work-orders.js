@@ -161,7 +161,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   ok(logs.length === 1 && logs[0].id === wo.log_id && logs[0].entry_type === 'maintenance' && logs[0].unit_id === U['T-101'] && logs[0].odometer === 412500 && logs[0].shop === 'Example Truck Repair Ltd (example)', 'exactly ONE maintenance-history entry was made, on T-101, with the odometer and shop');
   ok(/WO-0001/.test(logs[0].work_done) && /Brake chamber/.test(logs[0].work_done) && /Lights and reflectors/.test(logs[0].work_done) && /Oil change/.test(logs[0].work_done) && /Replace wiper blades/.test(logs[0].work_done) && /Chamber replaced/.test(logs[0].work_done), 'the entry lists every item and the notes');
   ok(Number((await q('select cost from maintenance_log_costs where id=$1', [logs[0].id]))[0].cost) === 2940.53, 'the total incl. GST ($2,940.53) is on the history entry (private cost table, as before)');
-  ok(logs[0].file_paths.length === 2 && logs[0].file_paths[0] === wo.file_paths[0] && logs[0].file_paths[1] === 'logs/' + logs[0].id + '/invoice-WO-0001.pdf', 'the photo and the shop invoice PDF (logs/<log id>/invoice-WO-0001.pdf) are on the history entry');
+  ok(logs[0].file_paths.length === 2 && logs[0].file_paths[0] === wo.file_paths[0] && logs[0].file_paths[1] === 'logs/' + logs[0].id + '/invoice-WO-0001.pdf', 'the shop invoice photo and the Anarchy work order PDF (logs/<log id>/invoice-WO-0001.pdf) are on the history entry');
   ok((await q("select count(*)::int n from storage.objects where bucket_id='safety-files' and name=$1", [logs[0].file_paths[1]]))[0].n === 1, 'the invoice PDF reached the private safety-files bucket');
   const defs = await q('select id, status, repaired_at::text, repair_note, repaired_by, log_id from defects');
   const dd = k => defs.find(r => r.id === D[k]);
@@ -183,7 +183,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   await P.p.click('#wo-history'); await P.p.waitForSelector('#unit-workorders');
   const unitText = await P.p.innerText('main');
   ok(/Work orders\s*\(1\)/i.test(unitText) && /WO-0001/.test(unitText), 'T-101 now lists WO-0001 under Work orders');
-  ok(await P.p.locator('tr[data-log="' + logs[0].id + '"]').count() === 1 && /\$2,940\.53/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')) && /Shop invoice PDF/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')), 'the unit\'s repairs & maintenance history has the entry with its cost and the Shop invoice PDF');
+  ok(await P.p.locator('tr[data-log="' + logs[0].id + '"]').count() === 1 && /\$2,940\.53/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')) && /Work order PDF/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')) && /Shop invoice/.test(await P.p.innerText('tr[data-log="' + logs[0].id + '"]')), 'the unit\'s repairs & maintenance history has the entry with its cost, the Work order PDF and the shop invoice');
   ok(await P.p.locator('.dnd-msg.big').count() === 0 && await P.p.locator('[data-defect="' + D.mirror + '"]').count() === 1, 'T-101 is no longer flagged do-not-drive; only the un-picked mirror defect is still listed open');
   await P.p.evaluate(() => document.getElementById('unit-workorders').scrollIntoView()); await shot(P.p, 'wo-06-unit-page-phone');
   await P.p.evaluate(() => document.querySelector('tr[data-log]').scrollIntoView()); await shot(P.p, 'wo-07-unit-history-phone');
@@ -283,7 +283,7 @@ const iso = off => { const d = new Date(); d.setDate(d.getDate() + off); return 
   ok(dc && Number(dc.parts_cost) === 45 && Number(dc.labour_cost) === 60, 'the office added costs ($45 parts + 0.5 h x $120 labour) to the work order the driver completed');
   ok(Number((await q('select cost from maintenance_log_costs where id=$1', [dwo.log_id]))[0].cost) === 110.25, 'the total incl. GST ($110.25) is on the unit\'s history entry');
   const dlog2 = (await q('select file_paths from maintenance_logs where id=$1', [dwo.log_id]))[0];
-  ok(dlog2.file_paths.some(p => p === 'logs/' + dwo.log_id + '/invoice-WO-0003.pdf'), 'saving the costs filed the shop invoice PDF on the driver\'s history entry');
+  ok(dlog2.file_paths.some(p => p === 'logs/' + dwo.log_id + '/invoice-WO-0003.pdf'), 'saving the costs filed the Anarchy work order PDF on the driver\'s history entry');
   ok(/\$110\.25/.test(await A.p.innerText('main')) && await A.p.locator('#wo-inv-link').count() === 1, 'the office view of the completed work order shows the total and the invoice');
   await A.p.setViewportSize({ width: 412, height: 915 }); await wait(400); await shot(A.p, 'adm-01-driver-completed-with-costs-phone', true);
   await go(E.p, '#/workorder/' + dwoId, '#wo-done-msg'); await syncNow(E.p);

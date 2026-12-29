@@ -17,3 +17,6 @@
 | 2026-12-28 | Completed work orders Show more and month filter sample (v112) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-29 | Admin Driver pay list rows open that driver's pay page (v113) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-29 | Driver year-to-date income page (v114) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-29 | History entries open the linked work order (v115 sample) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-29 | History tap opens the filed work order PDF for the office; drivers still open the WO view (v115 sample) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-29 | Completing any work order files an Anarchy work order PDF; shop invoice stays a separate button (v115 sample) | grok-4.7 | Default Grok model for this project. |

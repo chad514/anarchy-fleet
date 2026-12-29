@@ -8,10 +8,10 @@
    driver's phone never gets them; the office can add costs to a work order a driver completed.
    Shop invoice (Chad 2026-12-15): pick the repairs from a checklist (the unit's open defects and maintenance items, common repairs,
    or typed lines); the office prices each line (part, qty, price, labour hours x the shop labour rate) with a live subtotal, GST 5% and
-   total. When the office completes it (or prices one a driver completed) the app makes a PDF shop invoice with pdf-lib and files it like
-   the Streamline invoices: one maintenance_logs entry on the unit, the total incl. GST in maintenance_log_costs, the PDF at
-   safety-files logs/<log id>/invoice-WO-0001.pdf (file_paths). There is NO default labour rate: the office types it (the last rate typed
-   is offered next time).
+   total. When the office completes any work order (in-house or outside shop), the app makes an Anarchy work order PDF with pdf-lib and
+   files it like the Streamline invoices: one maintenance_logs entry on the unit, the total incl. GST in maintenance_log_costs, the PDF at
+   safety-files logs/<log id>/invoice-WO-0001.pdf (file_paths). Outside-shop invoices stay separate attachments on that history entry.
+   There is NO default labour rate: the office types it (the last rate typed is offered next time).
    New tables: work_orders + work_order_costs (supabase/fleet_52_work_orders.sql). */
 (function () {
   'use strict';
@@ -27,6 +27,23 @@
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
     function woNo(w) { return w.wo_number != null ? 'WO-' + num4(w.wo_number) : 'Work order'; }
     function all() { return S().list('work_orders'); }
+    // History entries: prefer work_orders.log_id, else the WO-#### in the work text (the only link on older rows).
+    function forLog(l) {
+      if (!l) return null;
+      var list = all().filter(function (w) { return w && !w.deleted; });
+      var i, w, text, m, n;
+      for (i = 0; i < list.length; i++) { w = list[i]; if (w.log_id && w.log_id === l.id) return w; }
+      text = String((C.logWork ? C.logWork(l) : '') || '') + ' ' + String(l.work_done || '');
+      m = text.match(/\bWO-0*(\d+)\b/i);
+      if (!m) return null;
+      n = Number(m[1]);
+      for (i = 0; i < list.length; i++) { w = list[i]; if (Number(w.wo_number) === n && w.unit_id === l.unit_id) return w; }
+      return null;
+    }
+    function openHref(id, from) {
+      from = from || (typeof location !== 'undefined' ? location.hash : '') || '#/workorders';
+      return '#/workorder/' + id + '?from=' + encodeURIComponent(from);
+    }
     function units() { return C.DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(C.byUnitType); }
     function unitOpt(u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.type !== 'truck' ? ' (' + C.typeLabel(u.type) + ')' : '')]; }
     function money(n) { return n == null || n === '' ? '—' : Number(n).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
@@ -106,7 +123,15 @@
     }
 
 
-    // ---------- shop invoice PDF (pdf-lib, in the browser) ----------
+    // ---------- Anarchy work order PDF (pdf-lib, in the browser) ----------
+    function isWoPdf(p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); }
+    function attachedShopFiles(w, extra) {
+      var out = [];
+      (extra || []).concat((w && w.file_paths) || []).forEach(function (p) {
+        if (p && !isWoPdf(p) && out.indexOf(p) < 0) out.push(p);
+      });
+      return out;
+    }
     function pdfText(x) {   // the built-in PDF fonts only know Latin-1
       return String(x == null ? '' : x).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u00d7/g, 'x').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '');
     }
@@ -122,16 +147,17 @@
         return await doc.embedPng(new Uint8Array(await png.arrayBuffer()));
       } catch (e) { return null; }   // no logo is better than no invoice
     }
-    async function invoicePdf(w) {
+    async function invoicePdf(w, attached) {
       var L = window.PDFLib; if (!L) throw new Error('pdf-lib did not load');
       var u = S().get('units', w.unit_id) || {}, c = costOf(w) || {}, lm = lineMap(w), items = itemsOf(w), rate = c.shop_rate != null ? Number(c.shop_rate) : null;
       var co = (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
       var lines = items.map(function (it) { var l = lm[it.key] || {}; return { label: it.label, kind: it.kind, part: l.part, qty: nz(l.qty), price: nz(l.price), hours: nz(l.hours) }; })
         .concat(partLinesOf(w).map(function (l) { return { label: l.part || l.label || 'Part', kind: 'Part', part: null, qty: nz(l.qty), price: nz(l.price), hours: null }; }));
       var t = sums(lines, rate, c.gst_rate == null ? GST : c.gst_rate);
-      // in-house work: the PDF is a "Work order" (not a shop invoice); priced columns only when the office entered parts / labour
+      // Every completed repair gets an Anarchy WORK ORDER PDF. Priced columns only when the office entered parts / labour.
       var ih = isInHouse(w.shop), pricedAny = lines.some(function (l) { return l.part || l.qty != null || l.price != null || l.hours != null; });   // the remembered labour rate alone is not a cost
-      var showMoney = !ih || pricedAny, docName = ih ? 'work order' : 'shop invoice';
+      var showMoney = pricedAny, docName = 'work order';
+      var shopFiles = attachedShopFiles(w, attached);
       var doc = await L.PDFDocument.create();
       doc.setTitle(pdfText(woNo(w) + ' ' + docName + ' - ' + (u.unit_number || ''))); doc.setAuthor(pdfText(co)); doc.setCreator('Anarchy Fleet'); doc.setProducer('Anarchy Fleet (pdf-lib)');
       var F = await doc.embedFont(L.StandardFonts.Helvetica), B = await doc.embedFont(L.StandardFonts.HelveticaBold), logo = await logoImage(doc);
@@ -157,7 +183,7 @@
       if (st.gst_number && String(st.gst_number).trim()) info.push('GST #: ' + String(st.gst_number).trim());
       if (!info.length) T('Repairs & maintenance', lx, y - 37, { color: mute });
       else { info.forEach(function (x, k) { T(x, lx, y - 36 - k * 11, { size: 8.5, color: mute }); }); y -= 11 * (info.length - 1); }
-      TR(ih ? 'WORK ORDER' : 'SHOP INVOICE', W - M, y - 20, { bold: 1, size: 20, color: acc }); TR(woNo(w), W - M, y - 38, { bold: 1, size: 12 });
+      TR('WORK ORDER', W - M, y - 20, { bold: 1, size: 20, color: acc }); TR(woNo(w), W - M, y - 38, { bold: 1, size: 12 });
       TR('Date: ' + (w.completed_on || w.opened_on || ''), W - M, y - 53, { color: mute });
       y -= 76; HR(y, acc); y -= 18;
       // unit + job details, two columns
@@ -167,7 +193,12 @@
       kv('Year / make', desc, M, y); kv('Opened', w.opened_on + (openedBy(w) ? ' by ' + openedBy(w) : ''), 320, y); y -= 14;
       kv('VIN', u.vin, M, y); kv('Completed', w.completed_on, 320, y); y -= 14;
       kv('Plate', u.plate ? [u.plate, u.province].filter(Boolean).join(' ') : '', M, y); kv('Done by', ih ? IH + ' (our crew)' + (ihName(w.shop) ? ' - ' + ihName(w.shop) : '') : w.shop, 320, y); y -= 14;
-      kv('Odometer', w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') + ' km' : 'not recorded', M, y); y -= 22;
+      kv('Odometer', w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') + ' km' : 'not recorded', M, y); y -= 16;
+      if (!ih) {
+        var shopRef = shopFiles.length ? shopFiles.map(function (p) { return String(p).split('/').pop(); }).join(', ') : 'none attached';
+        T('Shop invoice', M, y, { size: 8, color: mute }); wrap(shopRef, F, 9.5, W - M - 120).forEach(function (ln, k) { T(ln, M + 74, y - k * 12); });
+        y -= 12 * Math.max(1, wrap(shopRef, F, 9.5, W - M - 120).length) + 10;
+      } else y -= 6;
       // line items
       var cx = { qty: 352, price: 420, hrs: 478, amt: W - M };
       var head = function () { page.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: 18, color: band }); T('#', M + 4, y, { bold: 1, size: 8.5 }); T(showMoney ? 'Repair / parts' : 'Repair / work done', M + 22, y, { bold: 1, size: 8.5 }); if (showMoney) { TR('Qty', cx.qty, y, { bold: 1, size: 8.5 }); TR('Price', cx.price, y, { bold: 1, size: 8.5 }); TR('Labour h', cx.hrs, y, { bold: 1, size: 8.5 }); TR('Amount', cx.amt, y, { bold: 1, size: 8.5 }); } y -= 20; };
@@ -200,7 +231,7 @@
     function fileInvoice(w, logId, existing) {
       var rev = (existing || []).filter(function (p) { return /\/invoice-WO-/.test(p); }).length + 1;
       var path = 'logs/' + logId + '/invoice-' + woNo(w) + (rev > 1 ? '-' + rev : '') + '.pdf';
-      return invoicePdf(w).then(function (r) { return S().putFile(path, new Blob([r.bytes], { type: 'application/pdf' })).then(function () { return path; }); });
+      return invoicePdf(w, existing).then(function (r) { return S().putFile(path, new Blob([r.bytes], { type: 'application/pdf' })).then(function () { return path; }); });
     }
 
     // ---------- one line in a list ----------
@@ -365,7 +396,7 @@
         (A() ? '<div class="wo-sec" id="wo-costs"><h2>' + (w ? (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') : 'Parts &amp; labour / shop invoice') + ' <span class="muted">(office only)</span></h2>' + partsBlock(w) + '<div class="grid">' + rateField(rate) + '</div>' + totalsHtml(rate) + '<h2 style="margin-top:1rem">Notes &amp; photos</h2>' : '<div class="wo-sec"><h2>Notes &amp; photos</h2>') +
         C.field('Notes', 'notes', w ? w.notes : '', { type: 'textarea' }) + photoBlock(w ? w.id : 'new', w ? w.file_paths : []) + '</div>' +
         (open ? '<div class="wo-sec"><h2>Complete</h2><div class="grid">' + C.field('Completed on', 'completed_on', C.today(), { type: 'date' }) + '</div>' +
-          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date and odometer) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the shop invoice PDF and the total incl. GST' : '') + '.</p></div>' : '') +
+          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date and odometer) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '.</p></div>' : '') +
         '<div class="actions">' + (open ? '<button type="button" id="wo-complete" data-act="wo-complete">✔ Complete work order</button><button class="sec" id="wo-save">Save changes</button><button type="button" class="btn sm danger" id="wo-cancel" data-act="wo-cancel">Cancel work order</button>' :
           '<button id="wo-start">Start work order</button><a class="btn sec" href="#/workorders">Cancel</a>') + '</div></form>';
     }
@@ -403,14 +434,17 @@
       var dRows = (w.defect_ids || []).map(function (i) { var d = S().get('defects', i); return d ? '<li data-defect="' + d.id + '">' + (d.status === 'repaired' ? '✅ ' : '⬜ ') + '<b>' + esc(d.item_label) + '</b> <span class="muted">' + (d.status === 'repaired' ? 'repaired ' + esc(d.repaired_at || '') : 'still open') + '</span></li>' : ''; }).join('');
       var sRows = (w.schedule_ids || []).map(function (i) { var sc = S().get('maintenance_schedules', i); return sc ? '<li data-schedule="' + sc.id + '">' + (w.status === 'completed' ? '✅ ' : '⬜ ') + '<b>' + esc(sc.name) + '</b> <span class="muted">last done ' + esc(sc.last_done_date || '—') + (sc.last_done_km != null ? ' · ' + sc.last_done_km.toLocaleString('en-CA') + ' km' : '') + '</span></li>' : ''; }).join('');
       var oRows = (w.other_items || []).map(function (t) { return '<li>' + (w.status === 'completed' ? '✅ ' : '⬜ ') + esc(t) + '</li>'; }).join('');
-      var lm = lineMap(w), invs = log ? (log.file_paths || []).filter(function (p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); }) : [], inv = invs[invs.length - 1];
+      var lm = lineMap(w), logFiles = log ? (log.file_paths || []) : [], invs = logFiles.filter(isWoPdf), inv = invs[invs.length - 1];
+      var shopInv = isInHouse(w.shop) ? [] : attachedShopFiles(w, logFiles);
       var rate = c.shop_rate != null ? Number(c.shop_rate) : lastRate();
+      var fileBtns = (inv ? '<a class="btn sm" id="wo-inv-link" data-file-link="' + esc(inv) + '">📄 Work order PDF</a>' : '') +
+        shopInv.map(function (p, n) { return '<a class="btn sm sec" id="wo-shop-inv-' + n + '" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + 'Shop invoice' + (shopInv.length > 1 ? ' ' + (n + 1) : '') + '</a>'; }).join(' ');
       var costs = A() && w.status !== 'cancelled' ? '<h2 id="wo-invoice-h">' + (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') + ' <span class="muted">(office only)</span></h2><form data-form="wo-costs" data-id="' + w.id + '" class="card" id="wo-cost-form">' +
-        (inv ? '<div class="wo-inv-file" id="wo-inv-file"><a class="btn sm" id="wo-inv-link" data-file-link="' + esc(inv) + '">📄 ' + (isInHouse(w.shop) ? 'Work order PDF' : 'Invoice PDF') + '</a><span class="muted">Filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history (' + esc(log.date || '') + ').</span></div>'
-          : w.status === 'completed' ? '<p class="muted" id="wo-inv-none">' + (isInHouse(w.shop) ? 'No work order PDF yet' : 'No invoice PDF yet') + (log ? '' : ' (no history entry is linked)') + '. ' + (isInHouse(w.shop) ? 'Save to make one (parts and labour are optional).' : 'Price the lines and save to make one.') + '</p>' : '') +
+        (fileBtns ? '<div class="wo-inv-file" id="wo-inv-file">' + fileBtns + '<span class="muted">Filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history (' + esc(log && log.date || '') + ').</span></div>' : '') +
+        (!inv && w.status === 'completed' ? '<p class="muted" id="wo-inv-none">No work order PDF yet' + (log ? '' : ' (no history entry is linked)') + '. Save to make one (parts and labour are optional).</p>' : '') +
         '<div class="wo-list">' + itemsOf(w).map(function (it, i) { return '<div class="wo-line wo-priced"><div class="wo-p-label"><b>' + (i + 1) + '. ' + esc((it.kind ? it.kind + ': ' : '') + it.label) + '</b></div>' + costRow('x' + i, lm[it.key]) + '</div>'; }).join('') + '</div>' +
         partsBlock(w) + '<div class="grid" style="margin-top:.6rem">' + rateField(rate) + '</div>' + totalsHtml(rate) +
-        '<div class="actions"><button class="sm" id="wo-cost-save">' + (log ? (isInHouse(w.shop) ? 'Save &amp; ' + (inv ? 'update' : 'make') + ' work order PDF' : 'Save costs &amp; ' + (inv ? 'update' : 'make') + ' invoice') : 'Save costs') + '</button><span class="muted">' + (log ? 'Re-makes the PDF and puts the total incl. GST on the history entry.' : 'No history entry is linked to this work order.') + '</span></div></form>' : '';
+        '<div class="actions"><button class="sm" id="wo-cost-save">' + (log ? 'Save &amp; ' + (inv ? 'update' : 'make') + ' work order PDF' : 'Save costs') + '</button><span class="muted">' + (log ? 'Re-makes the Anarchy work order PDF and puts the total incl. GST on the history entry.' : 'No history entry is linked to this work order.') + '</span></div></form>' : '';
       return '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + '</h1></div></div>' +
         (w.status === 'completed' ? '<div class="flash ok" id="wo-done-msg">Work order completed ' + esc(w.completed_on || '') + '. ' + (itemCount(w)) + (itemCount(w) === 1 ? ' item' : ' items') + ' done, filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history' + (total(w) != null ? ' (' + money(total(w)) + ' incl. GST)' : '') + '.</div>'
           : w.status === 'cancelled' ? '<div class="flash warn">This work order was cancelled. Nothing was changed on the unit.</div>'
@@ -534,12 +568,12 @@
       if (!when) { C.flash('err', 'Completed on date is required.'); return C.render(); }
       if (!n) { C.flash('err', 'Tick at least one item (or write an other line) before completing.'); return C.render(); }
       if (A() && r.rate == null && r.lines.some(function (l) { return l.hours; })) { C.flash('err', 'Type the shop labour rate (or clear the labour hours) before completing — the invoice needs it.'); return C.render(); }
-      if (!window.confirm('Complete this work order? ' + r.defect_ids.length + ' defect(s) will be marked repaired and ' + (r.schedule_ids.length + svcCount(f)) + ' maintenance / service item(s) marked done.' + (A() ? (isInHouse(shopFrom(read(f).d, read(f).w)) ? ' A work order PDF is filed in the unit’s repairs & maintenance history.' : ' A shop invoice PDF is filed in the unit’s repairs & maintenance history.') : ''))) return;
+      if (!window.confirm('Complete this work order? ' + r.defect_ids.length + ' defect(s) will be marked repaired and ' + (r.schedule_ids.length + svcCount(f)) + ' maintenance / service item(s) marked done.' + (A() ? ' A work order PDF is filed in the unit’s repairs & maintenance history.' : ''))) return;
       el.disabled = true;
       svcPrep(f).then(function (okp) { if (!okp) { el.disabled = false; return null; } return save(f, 'complete'); }).then(function (s) {
         if (!s) { el.disabled = false; return; }
         return complete(s.row, when).then(function (row) {
-          C.flash(row._invErr ? 'warn' : 'ok', woNo(row) + ' completed.' + (row._invErr ? ' The invoice PDF could not be made (' + row._invErr + ') — use “Save costs & update invoice” to try again.' : A() ? (isInHouse(row.shop) ? ' Work order PDF filed in ' : ' Shop invoice filed in ') + ((S().get('units', row.unit_id) || {}).unit_number || 'the unit') + '’s repairs & maintenance history.' : '') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.'));
+          C.flash(row._invErr ? 'warn' : 'ok', woNo(row) + ' completed.' + (row._invErr ? ' The work order PDF could not be made (' + row._invErr + ') — use “Save & update work order PDF” to try again.' : A() ? ' Work order PDF filed in ' + ((S().get('units', row.unit_id) || {}).unit_number || 'the unit') + '’s repairs & maintenance history.' : '') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.'));
           C.go('#/workorder/' + row.id);
         });
       }).catch(function (e) { el.disabled = false; C.flash('err', 'Could not complete: ' + C.errText(e)); C.render(); });
@@ -553,7 +587,7 @@
       var work = woNo(w) + ' — ' + lines.join('; ') + (w.notes ? ' — ' + w.notes : '');
       var logId = window.FleetSync.uuid(), invErr = null;
       var logRow = { id: logId, unit_id: u.id, schedule_id: scs.length === 1 ? scs[0].id : null, entry_type: 'maintenance', date: when, odometer: odo, work_done: work, shop: w.shop || null, file_paths: w.file_paths || [], created_by: me.id, created_by_name: me.name };
-      // office: make the shop invoice and file it with the history entry (logs/<log id>/ in safety-files, office-only)
+      // office: make the Anarchy work order PDF and file it with the history entry (logs/<log id>/ in safety-files, office-only)
       var inv = A() ? fileInvoice(Object.assign({}, w, { status: 'completed', completed_on: when }), logId, []).catch(function (e) { invErr = (e && e.message) || String(e); return null; }) : Promise.resolve(null);
       return inv.then(function (pdf) {
         if (pdf) logRow.file_paths = logRow.file_paths.concat([pdf]);
@@ -586,14 +620,13 @@
       saveWoCost(w.id, lines, rate).then(function () {
         if (!log) return null;
         return C.saveLogCost(log.id, total(w)).then(function () {
-          if (!hasCost(lines, rate) && !isInHouse(w.shop)) return null;
           var old = log.file_paths || [];
-          return fileInvoice(w, log.id, old).then(function (pdf) {   // the newest invoice replaces the older one on the entry
+          return fileInvoice(w, log.id, old).then(function (pdf) {   // the newest work order PDF replaces the older one on the entry
             made = true; return S().save('maintenance_logs', Object.assign({}, log, { file_paths: old.filter(function (p) { return !/\/invoice-WO-/.test(p); }).concat([pdf]) }), 'upsert');
           });
         });
       }).then(function () {
-        C.flash('ok', 'Costs saved for ' + woNo(w) + '.' + (made ? (isInHouse(w.shop) ? ' Work order PDF' : ' Shop invoice PDF') + ' filed in the unit’s repairs & maintenance history.' : '') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.')); C.render();
+        C.flash('ok', 'Costs saved for ' + woNo(w) + '.' + (made ? ' Work order PDF filed in the unit’s repairs & maintenance history.' : '') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.')); C.render();
       }).catch(function (e) { C.flash('err', 'Could not save: ' + C.errText(e)); C.render(); });
     };
     C.acts['wo-photo-remove'] = function (el) { var f = document.getElementById('wo-form'), key = f && f.dataset.id || 'new'; if (PH[key]) { PH[key].splice(+el.dataset.n, 1); thumbs(); } };
@@ -648,6 +681,6 @@
       if ((m = p.match(/^\/workorder\/([0-9a-fA-F-]{36})$/))) { viewPage(m[1]); return true; }
       return false;
     }
-    return { route: route, unitCard: unitCard, startButton: startButton, startHref: startHref };
+    return { route: route, unitCard: unitCard, startButton: startButton, startHref: startHref, forLog: forLog, openHref: openHref };
   };
 })();
