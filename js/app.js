@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v113'; // keep in step with sw.js cache VERSION fleet-sync-v113
+  var APP_VERSION = 'v114'; // keep in step with sw.js cache VERSION fleet-sync-v114
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -258,7 +258,7 @@
     var p = hashPath(h), q = hashQuery(h), A = adminView();
     if ((p === '/' || p === '/dashboard') && (q.level || q.cat || q.upcoming)) return false;
     if (p === '/' || p === '/dashboard' || p === '/portal') return true;
-    if (p === '/loads' || p === '/pretrip' || p === '/inspector') return true;
+    if (p === '/loads' || p === '/pretrip' || p === '/inspector' || p === '/my-pay' || p === '/my-income') return true;
     if (p === '/units') return !!(A && q.dnd !== '1' && q.mine !== '1');
     if (p === '/binders' || p === '/compliance') return !!A;
     if (p === '/flha') return !A;
@@ -717,6 +717,7 @@
     if (href === '#/loads' && /^#\/load(\/|$)/.test(path)) on = true;
     if (href === '#/load-rates' && /^#\/load-(rates|rate|lane|axle)(\/|$)/.test(path)) on = true;
     if (href === '#/my-pay' && /^#\/my-pay/.test(path)) on = true;
+    if (href === '#/my-income' && /^#\/my-income/.test(path)) on = true;
     if (href === '#/driver-pay' && /^#\/driver-pay/.test(path)) on = true;
     if (href === '#/bugs' && /^#\/bug\//.test(path) && path !== '#/bug/new') on = true;
     if (href === '#/bug/new' && path === '#/bug/new') on = true;
@@ -734,7 +735,7 @@
     var secs = [];
     secs.push({ id: 'home', title: 'Home', drop: false, items: [navItem('#/', A ? 'Dashboard' : 'Home', n.todo, 'nav-home', A ? 'dashboard' : 'home')] });
     if (A) secs.push({ id: 'loads', title: 'Loads & Billing', drop: true, items: [navItem('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), navItem('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), navItem('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')] });
-    if (!A) secs.push({ id: 'my-work', title: 'My work', drop: true, items: [navItem('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), navItem('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText')] });
+    if (!A) secs.push({ id: 'my-work', title: 'My work', drop: true, items: [navItem('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), navItem('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), navItem('#/my-income', 'My income', 0, 'nav-my-income', 'chart')] });
     if (!A && isLeaseAdmin()) secs.push({ id: 'lease', title: inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', drop: true, items: [navItem('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), navItem('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), navItem('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), navItem('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), navItem('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), navItem('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), navItem('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), navItem('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')] });
     secs.push({ id: 'equipment', title: 'Equipment', drop: true, items: A ? [navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/binders', 'Binders', 0, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
       navItem('#/equipment', 'Current equipment', 0, '', 'trailer'), navItem('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), navItem('#/portal', 'My units', 0, '', 'home')]

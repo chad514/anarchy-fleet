@@ -1462,6 +1462,21 @@ html[data-theme=dark] main a.card.wc-row .badge.b-wait,
 html[data-theme=dark] main a.card.wc-row .wc-status .badge.b-wait{
   background:#4a3c1f;color:#fcd34d;padding:.12rem .55rem
 }
+/* My income (calendar year): own pay by month */
+.lt-income-totals .lt-income-big{grid-column:1/-1}
+.lt-income-totals .lt-income-big b{font-size:1.9rem;display:block}
+.lt-income-totals .lt-income-big small,.lt-income-extra small{display:block;margin-top:.15rem;font-weight:400}
+.lt-income-extra{margin-top:-.35rem}
+#lt-income-months table{min-width:0 !important;width:100%}
+#lt-income-months td,#lt-income-months th{padding:.55rem .5rem}
+#lt-income-months .lt-income-note{font-size:.72rem;font-weight:400;white-space:normal;text-align:right}
+#lt-income-months tr.lt-income-empty td{opacity:.6}
+#lt-income-months tfoot th{border-top:2px solid var(--line,#e5e7eb)}
+.lt-income-notes p{margin:.2rem 0}
+.lt-income-link{margin:.2rem 0 1rem}
+html[data-theme=dark] .lt-income-totals > div,html[data-theme=dark] .lt-income-extra > div{background:var(--card);color:var(--text);border-color:var(--line)}
+html[data-theme=dark] #lt-income-months table,html[data-theme=dark] .lt-income-notes{background:var(--card);color:var(--text);border-color:var(--line)}
+html[data-theme=dark] #lt-income-months .muted,html[data-theme=dark] .lt-income-notes .muted,html[data-theme=dark] .lt-income-totals .muted,html[data-theme=dark] .lt-income-extra .muted{color:var(--muted)}
 .wo-done-bar{display:flex;align-items:flex-end;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin:1.4rem 0 .6rem}
 .wo-done-bar h2{margin:0}
 .wo-done-month{min-width:11rem;margin:0;flex:0 1 14rem}

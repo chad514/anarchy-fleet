@@ -1065,6 +1065,7 @@
       var ym = d.month || month0();
       C.go(payPageHash(base, ym, f.getAttribute('data-part')));
     };
+    C.forms['lt-income-year'] = function (f, d) { C.go('#/my-income' + (/^\d{4}$/.test(d.year || '') ? '?year=' + d.year : '')); };
     C.forms['lt-pay-stmt'] = function (f, d) {
       var uid = f.getAttribute('data-driver');
       if (!(C.isAdmin && C.isAdmin()) && !(me() && uid === me().id)) return;
@@ -3092,7 +3093,8 @@
         (seePay ? payStatementPicker(uid, ym, base, part) : '') +
         (seePay ? deductionsCard(uid, ym, part, !(C.isAdmin && C.isAdmin())) : '') +
         (seePay ? reimbursementsCard(uid, ym, part, !!(C.isAdmin && C.isAdmin())) : '') +
-        (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') + table);
+        (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') +
+        (isOwn ? '<p class="lt-income-link"><a class="btn sec" href="#/my-income?year=' + esc(String(ym).slice(0, 4)) + '" id="lt-my-income-link">My income – ' + esc(String(ym).slice(0, 4)) + ' →</a></p>' : '') + table);
     }
     // Tap anywhere on a driver row (not on its Statement / Edit buttons) opens that driver's pay page.
     var payRowDown = null;
@@ -3143,6 +3145,121 @@
         '<div class="lt-mine-n"><span><b>' + s.n + '</b> tickets</span><span><b>' + n2(s.m3) + '</b> m³</span><span><b>' + n2(s.hours) + '</b> h</span><span><b>' + n2(s.wait) + '</b> wait h</span><span><b>' + s.chain + '</b> chain-ups</span></div>' +
         '<div class="actions"><a class="btn" href="#/load/new" id="lt-add-home">' + icon('plus') + ' Add load ticket</a></div></div>';
     }
+    // ---------- My income (calendar year) ----------
+    // A driver's own year-to-date pay, month by month. Jan–Oct imported Nordic history uses the pay amount already on
+    // driver_ticket_pay (fleet_58: saved workbook line + wait + chain-up × the driver's %, no FSC). An imported row with no
+    // pay amount is counted, never guessed. Nov onward uses the same per-ticket pay as My pay (payFor / driver_ticket_pay:
+    // cube + hourly + wait + chain). Reimbursements and fuel-card deductions are listed separately and never added into
+    // pay or the taxed total. Only the signed-in user's own tickets. No FSC, client rates, costs, or other drivers.
+    var MON_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function ownTickets(uid) { return S().list('load_tickets').filter(function (t) { return t.driver_id === uid && !t.deleted; }); }
+    function incomeYears(uid) {
+      var cur = +C.today().slice(0, 4), ys = {}; ys[cur] = 1;
+      ownTickets(uid).forEach(function (t) { var y = +String(t.ticket_date).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
+      deductionsOf(uid).forEach(function (r) { var y = +dedDay(r.pay_period_start).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
+      reimbursementsOf(uid).forEach(function (r) { var y = +dedDay(r.pay_period_start).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
+      return Object.keys(ys).map(Number).sort(function (a, b) { return b - a; });
+    }
+    function yearIncome(uid, year) {
+      uid = uid || (me() && me().id);
+      var today = C.today(), curY = +today.slice(0, 4), curM = +today.slice(5, 7);
+      year = +year || curY;
+      var type = payType(uid), pct = payPercent(uid), wage = hourlyWage(uid);
+      var list = ownTickets(uid).filter(function (t) { var d = String(t.ticket_date); return +d.slice(0, 4) === year && (year < curY || d <= today); });
+      var months = [];
+      for (var i = 1; i <= 12; i++) months.push({ m: i, ym: year + '-' + C.pad(i), future: year > curY || (year === curY && i > curM), n: 0, counted: 0, hours: 0, paidHours: 0, pay: 0, history: 0, nopay: 0, unpaid: 0, norate: 0, pending: 0 });
+      list.forEach(function (t) {
+        var mo = months[+String(t.ticket_date).slice(5, 7) - 1]; if (!mo) return;
+        var h = qtyOf(t.hours) || 0, w = qtyOf(t.wait_hours) || 0;
+        mo.n++;
+        mo.hours += h; mo.paidHours += h + w;
+        if (isHistory(t)) {
+          mo.history++;
+          if (isSepTicket(t)) { mo.unpaid++; return; }
+          var hp = importedOwnPay(t);
+          if (hp == null) { mo.nopay++; return; }
+          mo.counted++; mo.pay += hp; return;
+        }
+        var info = payFor(t, uid);
+        if (info.unpaid) { mo.unpaid++; return; }
+        if (info.pending) { mo.pending++; return; }
+        if (info.pay == null) { mo.norate++; return; }
+        mo.counted++; mo.pay += info.pay;
+      });
+      var tot = { n: 0, counted: 0, hours: 0, paidHours: 0, pay: 0, history: 0, nopay: 0, unpaid: 0, norate: 0, pending: 0 };
+      months.forEach(function (mo) {
+        mo.hours = r2(mo.hours); mo.paidHours = r2(mo.paidHours); mo.pay = r2(mo.pay);
+        Object.keys(tot).forEach(function (k) { tot[k] += mo[k]; });
+      });
+      tot.hours = r2(tot.hours); tot.paidHours = r2(tot.paidHours); tot.pay = r2(tot.pay);
+      tot.gst = r2(tot.pay * GST_RATE);
+      tot.taxed = r2(tot.pay + tot.gst);
+      var ystr = String(year);
+      var deds = deductionsOf(uid).filter(function (r) { return dedDay(r.pay_period_start).slice(0, 4) === ystr; });
+      var reimbs = reimbursementsOf(uid).filter(function (r) { return dedDay(r.pay_period_start).slice(0, 4) === ystr; });
+      tot.ded = r2(deds.reduce(function (a, r) { return a + (+r.amount || 0); }, 0));
+      tot.reimb = r2(reimbs.filter(function (r) { return r.status === 'approved'; }).reduce(function (a, r) { return a + (+r.amount || 0); }, 0));
+      tot.reimbPending = reimbs.filter(function (r) { return r.status === 'pending'; }).length;
+      var unset = type === 'hourly' ? wage == null : pct == null;
+      return { uid: uid, year: year, type: type, percent: pct, wage: wage, unset: unset, months: months, tot: tot, years: incomeYears(uid), deds: deds, reimbs: reimbs };
+    }
+    function incomeNote(mo) {
+      var b = [];
+      if (mo.nopay) b.push(mo.nopay + ' without pay');
+      if (mo.norate) b.push(mo.norate + ' no rate');
+      if (mo.pending) b.push(mo.pending + ' after sync');
+      if (mo.unpaid) b.push(mo.unpaid + ' not paid by Anarchy');
+      return b.join(', ');
+    }
+    function pageIncome(q) {
+      var uid = me() && me().id; if (!uid) return;
+      var years = incomeYears(uid), y = +((q && q.year) || 0);
+      if (years.indexOf(y) < 0) y = years[0];
+      var s = yearIncome(uid, y), hourly = s.type === 'hourly', t = s.tot, isCur = y === +C.today().slice(0, 4);
+      var totalTxt = s.unset || (t.counted === 0 && t.n > 0) ? '—' : money(t.pay);
+      var taxedTxt = totalTxt === '—' ? '—' : money(t.taxed);
+      var gstTxt = totalTxt === '—' ? '—' : money(t.gst);
+      var basis = hourly ? (s.wage == null ? 'Hourly (wage not set)' : 'Hourly · ' + money(s.wage) + '/h × hours + wait hours') : ('% contract' + (s.percent == null ? ' · pay % not set' : ' · ' + r2(s.percent) + '%'));
+      var picker = s.years.length > 1 ? '<form data-form="lt-income-year" class="filters card" id="lt-income-years">' + C.select('Year', 'year', s.years.map(function (v) { return [v, String(v)]; }), y) + '<button>Show</button></form>' : '';
+      var tiles = '<div class="lt-pay-totals lt-income-totals" id="lt-income-totals">' +
+        '<div class="lt-income-big"><span>Pay · ' + y + (isCur ? ' so far' : '') + '</span><b id="lt-income-total">' + totalTxt + '</b><small class="muted" id="lt-income-basis">' + esc(basis) + '</small></div>' +
+        '<div><span>GST (5%)</span><b id="lt-income-gst">' + gstTxt + '</b></div>' +
+        '<div><span>Taxed total</span><b id="lt-income-taxed">' + taxedTxt + '</b></div>' +
+        '<div><span>Tickets</span><b id="lt-income-n">' + t.n + '</b></div>' +
+        '<div><span>In the total</span><b id="lt-income-counted">' + t.counted + '</b></div>' +
+        '<div><span>' + (hourly ? 'Paid hours' : 'Hours') + '</span><b>' + n2(hourly ? t.paidHours : t.hours) + '</b></div>' +
+        '</div>';
+      var extra = '<div class="lt-pay-totals lt-income-extra" id="lt-income-extra">' +
+        '<div><span>Reimbursements</span><b id="lt-income-reimb">' + money(t.reimb) + '</b><small class="muted">Approved only. Not in pay or the taxed total.</small></div>' +
+        '<div><span>Fuel card deductions</span><b id="lt-income-ded">' + money(t.ded) + '</b><small class="muted">Shown separately. Not taken off the totals above.</small></div>' +
+        '</div>';
+      var rows = s.months.filter(function (mo) { return !mo.future; }).map(function (mo) {
+        var note = incomeNote(mo);
+        var payTxt = !mo.n || !mo.counted ? '<span class="muted">—</span>' : money(mo.pay);
+        var hrs = hourly ? mo.paidHours : mo.hours;
+        var name = MON_SHORT[mo.m - 1];
+        return '<tr id="lt-income-m-' + mo.ym + '"' + (mo.n ? '' : ' class="lt-income-empty"') + '>' +
+          '<td>' + (mo.n ? '<a href="#/my-pay?month=' + mo.ym + '">' + name + '</a>' : name) + '</td>' +
+          '<td class="num">' + mo.n + '</td>' +
+          '<td class="num">' + (hrs ? n2(hrs) : '<span class="muted">—</span>') + '</td>' +
+          '<td class="num lt-income-pay">' + payTxt + (note ? '<div class="muted lt-income-note">' + esc(note) + '</div>' : '') + '</td></tr>';
+      }).join('');
+      var table = '<div class="card table-wrap" id="lt-income-months"><table><thead><tr><th>Month</th><th class="num">Tickets</th><th class="num">' + (hourly ? 'Paid hours' : 'Hours') + '</th><th class="num">My pay</th></tr></thead><tbody>' + rows +
+        '</tbody><tfoot><tr><th>Total</th><th class="num">' + t.n + '</th><th class="num">' + n2(hourly ? t.paidHours : t.hours) + '</th><th class="num" id="lt-income-foot">' + totalTxt + '</th></tr></tfoot></table></div>';
+      var notes = [];
+      if (t.history) notes.push(t.history + ' ticket' + (t.history === 1 ? ' is' : 's are') + ' imported history. Pay uses the amount already saved for each imported row.');
+      if (t.nopay) notes.push(t.nopay + ' imported ticket' + (t.nopay === 1 ? ' has' : 's have') + ' no pay amount and ' + (t.nopay === 1 ? 'is' : 'are') + ' counted here, not guessed.');
+      if (t.norate) notes.push(t.norate + ' ticket' + (t.norate === 1 ? ' has' : 's have') + (s.unset ? (hourly ? ' no hourly wage set' : ' no pay % set') : ' no rate') + ' yet and ' + (t.norate === 1 ? 'is' : 'are') + ' not in the total.');
+      if (t.pending) notes.push(t.pending + ' ticket' + (t.pending === 1 ? '' : 's') + ' will show pay after sync.');
+      if (t.unpaid) notes.push(t.unpaid + ' ticket' + (t.unpaid === 1 ? ' is' : 's are') + ' on a unit not paid by Anarchy and not in the total.');
+      if (t.reimbPending) notes.push(t.reimbPending + ' reimbursement' + (t.reimbPending === 1 ? ' is' : 's are') + ' waiting for approval and not in the reimbursements total.');
+      var notesHtml = notes.length ? '<div class="card lt-income-notes" id="lt-income-notes">' + notes.map(function (x) { return '<p class="muted">' + esc(x) + '</p>'; }).join('') + '</div>' : '';
+      C.layout('My income – ' + y, '<h1 id="lt-income-title">My income – ' + y + '</h1>' +
+        '<p class="page-lead">Your own pay for ' + y + (isCur ? ', January 1 to today' : '') + ', added up by month. Imported January–October history is included. Tap a month to see its tickets.</p>' +
+        picker + tiles + extra + table + notesHtml +
+        '<div class="actions"><a class="btn sec" href="#/my-pay" id="lt-income-to-pay">My pay (this month) →</a> <a class="btn sec" href="#/loads">My load tickets →</a></div>');
+    }
+
     // ---------- Billing history (admin only): imported Nordic tickets + invoices, look back by month / driver / unit ----------
     // Everything here is read-only. Money is what Anarchy SUBMITTED to Nordic (Nordic's approved copy is shown next to it on Invoices).
     function monthPaymentRow(ym) { return (S().list('nordic_month_payments') || []).filter(function (r) { return !r.deleted && r.work_month === ym; })[0] || null; }
@@ -3276,6 +3393,7 @@
       if ((m = p.match(/^\/load-lane\/(new|[0-9a-fA-F-]{36})$/))) { pageLaneForm(q, m[1]); return true; }
       if ((m = p.match(/^\/load-axle\/(new|[0-9a-fA-F-]{36})$/))) { pageAxleForm(q, m[1]); return true; }
       if (p === '/my-pay') { pagePay(q, me().id); return true; }
+      if (p === '/my-income') { pageIncome(q); return true; }
       if (p === '/lease/loads') { pageLease(q); return true; }
       if ((m = p.match(/^\/lease\/load\/([0-9a-fA-F-]{36})$/))) { pageLeaseTicket(m[1]); return true; }
       if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(); else C.go('#/my-pay'); return true; }
