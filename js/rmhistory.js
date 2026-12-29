@@ -42,10 +42,14 @@
         return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (isPdf ? '📄 ' : '📷 ') + esc(lab) + '</a>';
       }).join(' ') + '</div>';
     }
+    function woFor(l) { return C.woForLog ? C.woForLog(l) : null; }
+    function woHref(w) { return C.woOpenHref ? C.woOpenHref(w.id) : ('#/workorder/' + w.id); }
     function entryHtml(l, showUnit) {
       var u = S().get('units', l.unit_id), sc = l.schedule_id && S().get('maintenance_schedules', l.schedule_id);
       var cost = canSeeMoney(l.unit_id) ? C.logCost(l.id) : null;
-      return '<div class="rmh-item" data-log="' + l.id + '" data-unit="' + l.unit_id + '"><div class="rmh-top">' +
+      var wo = woFor(l), open = wo ? woHref(wo) : '';
+      return '<div class="rmh-item' + (wo ? ' rmh-item-wo' : '') + '" data-log="' + l.id + '" data-unit="' + l.unit_id + '"' +
+        (wo ? ' data-wo="' + wo.id + '" data-wo-open="' + esc(open) + '" tabindex="0" role="link" aria-label="Open ' + esc(wo.wo_number != null ? 'WO-' + String(wo.wo_number).padStart(4, '0') : 'work order') + '"' : '') + '><div class="rmh-top">' +
         (showUnit ? '<a class="rmh-unit" href="' + href({}, { unit: l.unit_id }) + '">' + esc(u ? u.unit_number : '(deleted unit)') + '</a>' : '') +
         '<span class="rmh-date">' + esc(l.date || '') + '</span><span class="badge b-unknown rmh-type">' + esc(typeLabel(l.entry_type)) + (sc ? ' · ' + esc(sc.name) : '') + '</span>' + C.pending('maintenance_logs', l.id) +
         (cost != null ? '<b class="rmh-cost">' + money(cost) + '</b>' : '') + '</div>' +

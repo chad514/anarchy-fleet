@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v114'; // keep in step with sw.js cache VERSION fleet-sync-v114
+  var APP_VERSION = 'v115'; // keep in step with sw.js cache VERSION fleet-sync-v115
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -285,7 +285,14 @@
     if (p === '/repairs') return /[?&]unit=/.test(h) ? '#/repairs' : (adminView() ? '#/?cat=maintenance' : '#/');
     if (p === '/workorders') return '#/repairs';
     if (p === '/rm-history') return '#/repairs';
-    if (p === '/workorder/new' || new RegExp('^/workorder/' + U + '$').test(p)) return '#/workorders';
+    if (p === '/workorder/new' || new RegExp('^/workorder/' + U + '$').test(p)) {
+      var from = hashQuery(h).from;
+      if (from) {
+        var fp = hashPath(from);
+        if (fp === '/rm-history' || new RegExp('^/unit/' + U + '$').test(fp)) return normHash(from);
+      }
+      return '#/workorders';
+    }
     if ((m = p.match(new RegExp('^/binder/' + U + '/item/')))) return '#/binder/' + m[1];
     if ((m = p.match(new RegExp('^/binder/' + U + '$'))) || p === '/binders') return p === '/binders' ? '#/' : '#/binders';
     if ((m = p.match(new RegExp('^/doc/' + U + '/edit$')))) return '#/doc/' + m[1];
@@ -405,6 +412,11 @@
     if (menuOpen()) { closeMenu(); return; }
     saveScroll(location.hash);
     var st = history.state, can = st && st.fleet && (st.depth > 0 || (typeof history.length === 'number' && history.length > 1));
+    var here = normHash(location.hash), fromHist = hashQuery(here).from;
+    if (/^\/workorder\/[0-9a-fA-F-]{36}$/.test(hashPath(here)) && fromHist) {
+      var fp = hashPath(fromHist);
+      if (fp === '/rm-history' || /^\/unit\/[0-9a-fA-F-]{36}$/.test(fp)) { go(normHash(fromHist)); return; }
+    }
     if (can && !isTopScreen()) { history.back(); return; }
     go(parentHash(location.hash) || '#/');
   }
@@ -444,6 +456,8 @@
     if (replace) target = depth;
     else if (L > lc) target = Math.min(depth + 1, MAX_DEPTH); // going one level deeper: the only thing that adds an entry
     else target = Math.min(L, depth);                         // a tab, filter or sibling item replaces this entry; going up to a main page or Home drops the entries above it
+    // History list -> work order: always keep the list on the stack so Back returns to the same spot (rm-history and WO share a nav level).
+    if (!replace && (hashPath(cur) === '/rm-history' || /^\/unit\/[0-9a-fA-F-]{36}$/.test(hashPath(cur))) && /^\/workorder\/[0-9a-fA-F-]{36}$/.test(hashPath(h))) target = depth + 1;
     if (target < depth) {
       // step back to the entry at that level, then show the new page in it (Back from there is the level above)
       pendingGo = { hash: h, depth: target, timer: setTimeout(finishGo, 700) };
@@ -1127,7 +1141,10 @@
           var pdfs = l.file_paths.filter(function (x) { return /\.pdf$/i.test(x); }).length;
           return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? (/^in-house \(our crew\)/i.test(String(l.shop || '').trim()) ? 'Work order PDF' : 'Shop invoice PDF') : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
-        return '<tr data-log="' + l.id + '"' + (q && q.log === l.id ? ' class="log-hit" id="log-hit"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
+        var wo = WO && WO.forLog ? WO.forLog(l) : null, woOpen = wo && WO.openHref ? WO.openHref(wo.id) : '';
+        var hit = q && q.log === l.id;
+        return '<tr data-log="' + l.id + '"' + (hit || wo ? ' class="' + (hit ? 'log-hit' : '') + (hit && wo ? ' ' : '') + (wo ? 'log-wo' : '') + '"' : '') + (hit ? ' id="log-hit"' : '') +
+          (wo ? ' data-wo="' + wo.id + '" data-wo-open="' + esc(woOpen) + '" tabindex="0" role="link"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="' + (5 + (showPay ? 1 : 0) + (admin ? 1 : 0)) + '" class="muted">No entries yet.</td></tr>') + '</tbody></table></div>');
     if (q && q.log) { var hit = document.getElementById('log-hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' }); }
@@ -3035,6 +3052,26 @@
     e.preventDefault();
     go(href, false, a.hasAttribute('data-drill'));
   }, true);
+  // History entries linked to a work order: tap the row to open that WO. Invoice / photo / unit / delete stay on their own controls.
+  function historyWoOpenTarget(e) {
+    var item = e.target.closest && e.target.closest('[data-wo-open]');
+    if (!item) return null;
+    if (e.target.closest('a, button, input, select, textarea, summary, label')) return null;
+    return item;
+  }
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var item = historyWoOpenTarget(e); if (!item) return;
+    e.preventDefault();
+    go(item.getAttribute('data-wo-open'));
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var item = e.target.closest && e.target.closest('[data-wo-open]');
+    if (!item || e.target !== item) return;
+    e.preventDefault();
+    go(item.getAttribute('data-wo-open'));
+  });
   document.addEventListener('scroll', function (e) { if (e.target !== document && !(e.target && e.target.id === 'page-scroll')) return; clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true, capture: true });
 
   window.addEventListener('online', function () { updateSyncBar(); if (user) S.sync(); });
@@ -3085,6 +3122,7 @@
   if (window.FleetDocSlots && BD) DS = window.FleetDocSlots(CTX, BD);
   if (window.FleetLease) FL = window.FleetLease(CTX, LT);
   if (window.FleetWorkOrders) WO = window.FleetWorkOrders(CTX);
+  if (WO) { CTX.woForLog = function (l) { return WO.forLog(l); }; CTX.woOpenHref = function (id, from) { return WO.openHref(id, from); }; }
   if (window.FleetRMHistory) RH = window.FleetRMHistory(CTX);
   if (window.FleetServiceSchedules) SS = window.FleetServiceSchedules(CTX);
   S.on(function (what) {

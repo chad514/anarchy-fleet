@@ -27,6 +27,23 @@
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
     function woNo(w) { return w.wo_number != null ? 'WO-' + num4(w.wo_number) : 'Work order'; }
     function all() { return S().list('work_orders'); }
+    // History entries: prefer work_orders.log_id, else the WO-#### in the work text (the only link on older rows).
+    function forLog(l) {
+      if (!l) return null;
+      var list = all().filter(function (w) { return w && !w.deleted; });
+      var i, w, text, m, n;
+      for (i = 0; i < list.length; i++) { w = list[i]; if (w.log_id && w.log_id === l.id) return w; }
+      text = String((C.logWork ? C.logWork(l) : '') || '') + ' ' + String(l.work_done || '');
+      m = text.match(/\bWO-0*(\d+)\b/i);
+      if (!m) return null;
+      n = Number(m[1]);
+      for (i = 0; i < list.length; i++) { w = list[i]; if (Number(w.wo_number) === n && w.unit_id === l.unit_id) return w; }
+      return null;
+    }
+    function openHref(id, from) {
+      from = from || (typeof location !== 'undefined' ? location.hash : '') || '#/workorders';
+      return '#/workorder/' + id + '?from=' + encodeURIComponent(from);
+    }
     function units() { return C.DB.units.filter(function (u) { return u.status !== 'sold'; }).sort(C.byUnitType); }
     function unitOpt(u) { return [u.id, u.unit_number + (u.make ? ' — ' + [u.year, u.make, u.model].filter(Boolean).join(' ') : '') + (u.type !== 'truck' ? ' (' + C.typeLabel(u.type) + ')' : '')]; }
     function money(n) { return n == null || n === '' ? '—' : Number(n).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
@@ -648,6 +665,6 @@
       if ((m = p.match(/^\/workorder\/([0-9a-fA-F-]{36})$/))) { viewPage(m[1]); return true; }
       return false;
     }
-    return { route: route, unitCard: unitCard, startButton: startButton, startHref: startHref };
+    return { route: route, unitCard: unitCard, startButton: startButton, startHref: startHref, forLog: forLog, openHref: openHref };
   };
 })();
