@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v112'; // keep in step with sw.js cache VERSION fleet-sync-v112
+  var APP_VERSION = 'v113'; // keep in step with sw.js cache VERSION fleet-sync-v113
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -305,6 +305,9 @@
     if ((m = p.match(new RegExp('^/worker/' + U + '/edit$')))) return '#/worker/' + m[1];
     if ((m = p.match(new RegExp('^/worker/' + U + '$'))) || p === '/workers' || p === '/me') return p.indexOf('/worker/') === 0 ? '#/workers' : '#/';
     if (p === '/bug/new' || p === '/bugs' || new RegExp('^/bug/' + U + '$').test(p)) return p === '/bugs' ? '#/' : (adminView() ? '#/bugs' : '#/');
+    if (p === '/driver-pay') return '#/';
+    if ((m = p.match(new RegExp('^/driver-pay/' + U + '$')))) return adminView() ? '#/driver-pay' : '#/my-pay';
+    if (p === '/my-pay') return '#/';
     return '#/';
   }
   function urlFor(h) { return location.href.replace(/#.*$/, '') + normHash(h); }

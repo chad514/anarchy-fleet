@@ -1466,3 +1466,10 @@ html[data-theme=dark] main a.card.wc-row .wc-status .badge.b-wait{
 .wo-done-bar h2{margin:0}
 .wo-done-month{min-width:11rem;margin:0;flex:0 1 14rem}
 #wo-done-card .actions{margin:.75rem 0 0}
+
+/* Driver pay list rows open the driver's pay page when tapped */
+#lt-pay-admin-list tr.pay-driver-row{cursor:pointer}
+#lt-pay-admin-list tr.pay-driver-row:hover td,#lt-pay-admin-list tr.pay-driver-row:active td{background:color-mix(in srgb,var(--primary) 7%,transparent)}
+#lt-pay-admin-list .pay-driver-link{color:inherit;text-decoration:none;font-weight:600}
+#lt-pay-admin-list .pay-driver-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:3px}
+#lt-pay-admin-list .pay-driver-chev{color:var(--muted,#8a94a3);font-size:1.25em;line-height:1;margin-left:.1rem;opacity:.8;white-space:nowrap;font-weight:400}
