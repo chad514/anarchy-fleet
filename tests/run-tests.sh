@@ -155,6 +155,7 @@ CI_E2E=(
   e2e-pay-reimbursements.js
   e2e-wo-completed-more.js
   e2e-driver-row-pay.js
+  e2e-driver-income.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -205,6 +206,7 @@ ALL_E2E=(
   e2e-pay-totals.js
   e2e-wo-completed-more.js
   e2e-driver-row-pay.js
+  e2e-driver-income.js
 )
 
 start_fake() {
