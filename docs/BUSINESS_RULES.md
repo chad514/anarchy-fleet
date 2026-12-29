@@ -25,7 +25,7 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 
 ## Work orders
 
-`js/workorders.js`. Drivers can start and complete work orders. Costs live in admin-only `work_order_costs` (GST 5%). Completing writes a `maintenance_logs` row. Lease admins can manage work orders and costs on their own units (`fleet_61`).
+`js/workorders.js`. Drivers can start and complete work orders. Costs live in admin-only `work_order_costs` (GST 5%). Completing writes a `maintenance_logs` row. When the office completes any work order, the app files an Anarchy work order PDF at `logs/<log id>/invoice-WO-####.pdf`. Outside-shop invoices stay separate attachments. Drivers do not see those PDFs. Lease admins can manage work orders and costs on their own units (`fleet_61`).
 
 ## Pre-trip inspections
 

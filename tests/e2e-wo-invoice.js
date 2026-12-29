@@ -141,7 +141,7 @@ const shot = async (p, name, full) => {
   ok(pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 5000, 'it is a real PDF (' + pdf.length + ' bytes)');
   fs.writeFileSync(SHOTS + '/invoice-WO-0001.pdf', pdf);
   const txt = execFileSync('pdftotext', ['-layout', SHOTS + '/invoice-WO-0001.pdf', '-']).toString();
-  ok(/SHOP INVOICE/.test(txt) && /Anarchy Logistics Ltd/.test(txt) && /WO-0001/.test(txt) && /T-101/.test(txt) && /412,610 km/.test(txt) && /EXAMPLE0VIN000101/.test(txt), 'the invoice has the company, SHOP INVOICE, WO number, unit, VIN and odometer');
+  ok(/WORK ORDER/.test(txt) && /Anarchy Logistics Ltd/.test(txt) && /WO-0001/.test(txt) && /T-101/.test(txt) && /412,610 km/.test(txt) && /EXAMPLE0VIN000101/.test(txt), 'the PDF has the company, WORK ORDER, WO number, unit, VIN and odometer');
   ok(/Brake chamber leaking air/.test(txt) && /Replace mud flap/.test(txt) && /\$1,168\.25/.test(txt) && /\$58\.41/.test(txt) && /\$1,226\.66/.test(txt) && /4\.5 h x \$125\.00\/h/.test(txt) && /EXAMPLE: chamber/.test(txt), 'it lists every line, labour hours x rate, subtotal, GST 5%, total and the notes');
   execFileSync('pdftoppm', ['-r', '110', '-png', '-singlefile', '-f', '1', '-l', '1', SHOTS + '/invoice-WO-0001.pdf', SHOTS + '/invoice-WO-0001-page1']);
   ok(fs.existsSync(SHOTS + '/invoice-WO-0001-page1.png'), 'invoice page 1 rendered to PNG');
@@ -153,7 +153,7 @@ const shot = async (p, name, full) => {
   for (const k of Object.keys(V)) {
     const p = V[k].p; await go(p, '#/unit/' + U['T-101'] + '?log=' + log.id, '#log-history'); await wait(300);
     const row = await p.innerText('tr[data-log="' + log.id + '"]');
-    ok(/Shop invoice PDF/.test(row) && /\$1,226\.66/.test(row) && /WO-0001/.test(row), k + ': the history row shows WO-0001, the Shop invoice PDF button and the cost');
+    ok(/Work order PDF/.test(row) && /\$1,226\.66/.test(row) && /WO-0001/.test(row), k + ': the history row shows WO-0001, the Work order PDF button and the cost');
     await p.evaluate(() => { const h = document.getElementById('log-history'); h.scrollIntoView({ block: 'start' }); });
     await shot(p, 'rm-history-' + k, false);
   }

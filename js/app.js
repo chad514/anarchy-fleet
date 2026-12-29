@@ -1139,12 +1139,15 @@
         var sc = S.get('maintenance_schedules', l.schedule_id);
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
           var pdfs = l.file_paths.filter(function (x) { return /\.pdf$/i.test(x); }).length;
-          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? (/^in-house \(our crew\)/i.test(String(l.shop || '').trim()) ? 'Work order PDF' : 'Shop invoice PDF') : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : 'Photo ' + (n + 1)) + '</a>';
+          var outsideWo = WO && WO.forLog && WO.forLog(l) && !/^in-house \(our crew\)/i.test(String(l.shop || '').trim());
+          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? 'Work order PDF' : outsideWo ? 'Shop invoice PDF' : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : outsideWo ? 'Shop invoice' : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
         var wo = WO && WO.forLog ? WO.forLog(l) : null, woOpen = wo && WO.openHref ? WO.openHref(wo.id) : '';
+        var pdf = historyWoPdf(l), tap = !!(pdf || wo);
         var hit = q && q.log === l.id;
-        return '<tr data-log="' + l.id + '"' + (hit || wo ? ' class="' + (hit ? 'log-hit' : '') + (hit && wo ? ' ' : '') + (wo ? 'log-wo' : '') + '"' : '') + (hit ? ' id="log-hit"' : '') +
-          (wo ? ' data-wo="' + wo.id + '" data-wo-open="' + esc(woOpen) + '" tabindex="0" role="link"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
+        return '<tr data-log="' + l.id + '"' + (hit || tap ? ' class="' + (hit ? 'log-hit' : '') + (hit && tap ? ' ' : '') + (tap ? 'log-wo' : '') + '"' : '') + (hit ? ' id="log-hit"' : '') +
+          (wo ? ' data-wo="' + wo.id + '"' : '') + (pdf ? ' data-wo-pdf="' + esc(pdf) + '"' : (wo ? ' data-wo-open="' + esc(woOpen) + '"' : '')) +
+          (tap ? ' tabindex="0" role="link"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="' + (5 + (showPay ? 1 : 0) + (admin ? 1 : 0)) + '" class="muted">No entries yet.</td></tr>') + '</tbody></table></div>');
     if (q && q.log) { var hit = document.getElementById('log-hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' }); }
@@ -1385,6 +1388,23 @@
     return list;
   }
   function photoTag(path, cls) { return '<img class="' + (cls || 'thumb') + '" data-file="' + esc(path) + '" alt="photo">'; }
+  // Work order / shop invoice PDFs live under logs/ and can show prices. Same rule as the history file buttons.
+  function historyWoPdf(l) {
+    if (!l || !(adminView() || leaseOwns(l.unit_id))) return '';
+    var files = (l.file_paths || []).filter(function (p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); });
+    return files.length ? files[files.length - 1] : '';
+  }
+  function openHistoryPdf(path) {
+    if (!path) return;
+    var links = document.querySelectorAll('a[data-file-link]'), a = null, i;
+    for (i = 0; i < links.length; i++) if (links[i].getAttribute('data-file-link') === path) { a = links[i]; break; }
+    if (a && a.getAttribute('href') && a.classList.contains('file-ready')) { a.click(); return; }
+    S.fileUrl(path).then(function (url) {
+      if (!url) { toast('That PDF is not on this device yet — needs service.'); return; }
+      var t = document.createElement('a'); t.href = url; t.target = '_blank'; t.rel = 'noopener';
+      document.body.appendChild(t); t.click(); t.remove();
+    });
+  }
   // fill <img data-file> from this device or Supabase Storage
   function hydrateFiles() {
     document.querySelectorAll('a[data-file-link]:not([data-done])').forEach(function (a) {
@@ -3052,25 +3072,32 @@
     e.preventDefault();
     go(href, false, a.hasAttribute('data-drill'));
   }, true);
-  // History entries linked to a work order: tap the row to open that WO. Invoice / photo / unit / delete stay on their own controls.
+  // History entries: office tap opens the work order / shop invoice PDF when one is filed; otherwise the WO view.
+  // Drivers never get that PDF (it can show prices) and open the WO view without costs. Invoice / photo / unit / delete stay on their own controls.
   function historyWoOpenTarget(e) {
-    var item = e.target.closest && e.target.closest('[data-wo-open]');
+    var item = e.target.closest && e.target.closest('[data-wo-open], [data-wo-pdf]');
     if (!item) return null;
     if (e.target.closest('a, button, input, select, textarea, summary, label')) return null;
     return item;
+  }
+  function openHistoryEntry(item) {
+    var pdf = item.getAttribute('data-wo-pdf');
+    if (pdf) { openHistoryPdf(pdf); return; }
+    var href = item.getAttribute('data-wo-open');
+    if (href) go(href);
   }
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var item = historyWoOpenTarget(e); if (!item) return;
     e.preventDefault();
-    go(item.getAttribute('data-wo-open'));
+    openHistoryEntry(item);
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    var item = e.target.closest && e.target.closest('[data-wo-open]');
+    var item = e.target.closest && e.target.closest('[data-wo-open], [data-wo-pdf]');
     if (!item || e.target !== item) return;
     e.preventDefault();
-    go(item.getAttribute('data-wo-open'));
+    openHistoryEntry(item);
   });
   document.addEventListener('scroll', function (e) { if (e.target !== document && !(e.target && e.target.id === 'page-scroll')) return; clearTimeout(scrollTimer); scrollTimer = setTimeout(function () { saveScroll(location.hash); }, 120); }, { passive: true, capture: true });
 
@@ -3107,7 +3134,7 @@
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
-    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); },
+    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); }, historyWoPdf: function (l) { return historyWoPdf(l); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,

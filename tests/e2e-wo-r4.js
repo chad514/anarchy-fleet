@@ -138,7 +138,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   const wo = (await q('select * from work_orders where id=$1', [woId]))[0];
   const log = (await q('select * from maintenance_logs where id=$1', [wo.log_id]))[0];
   const pdfPath = log.file_paths.find(p => /\/invoice-WO-/.test(p));
-  ok(pdfPath === 'logs/' + log.id + '/invoice-WO-0001.pdf', 'completing filed the shop invoice at ' + pdfPath);
+  ok(pdfPath === 'logs/' + log.id + '/invoice-WO-0001.pdf', 'completing filed the Anarchy work order PDF at ' + pdfPath);
   fs.copyFileSync(path.join(STORE, 'safety-files', pdfPath), SHOTS + '/invoice-WO-0001.pdf');
   const txt = execFileSync('pdftotext', ['-layout', SHOTS + '/invoice-WO-0001.pdf', '-']).toString();
   ok(/9716 62 Ave/.test(txt) && /Grande Prairie, AB, T8W 2J4/.test(txt) && /GST #: 729736512 RT0001/.test(txt), 'the invoice header prints the company address and GST number from Settings');
@@ -161,7 +161,7 @@ const shot = async (p, name, full) => { await ribbon(p, full); await wait(500); 
   for (const k of Object.keys(V)) {
     const p = V[k].p; await syncNow(p); await go(p, '#/unit/' + U + '?log=' + log.id, '#log-history'); await wait(400);
     const row = await p.innerText('tr[data-log="' + log.id + '"]');
-    ok(/Shop invoice PDF/.test(row) && /\$1,226\.66/.test(row), k + ': the history row shows the Shop invoice PDF and the total');
+    ok(/Work order PDF/.test(row) && /\$1,226\.66/.test(row), k + ': the history row shows the Work order PDF and the total');
     await p.evaluate(() => document.getElementById('log-history').scrollIntoView({ block: 'start' }));
     await shot(p, 'rm-history-' + k, false);
   }
