@@ -55,7 +55,9 @@ Hourly: wage × (ticket hours + wait hours).
 
 Drivers can read and change **their own** `driver_pay_settings.pay_percent`. Office sets pay type, wage, and "Can see rates".
 
-Printable pay statement: pay subtotal + **GST 5%**, minus period deductions, = total pay. Approved reimbursements are added after that as their own line and are not in the GST base, taxable pay, YTD earned pay, or the % share math. Amount payable = total pay + reimbursements. Drivers can open their own statement, pick the month and period, and see their own deductions (read-only) and reimbursements. Admins add deductions. Drivers submit reimbursements with a receipt; only an admin approves.
+Printable pay statement order: total truck revenue (pre-FSC), the % share (period pay base × % rounded once), Adjustments, subtotal after adjustments, **GST 5%** on that subtotal, total pay. Fuel card deductions are stored at the full Max Fuel amount including GST; the statement shows each fuel line as stored ÷ 1.05, rounded to cents. Non-fuel adjustments show as entered. The total still equals share × 1.05 minus the full fuel amount. Approved reimbursements are added after total pay and are not in the GST base. Amount payable = total pay + reimbursements. Drivers can open their own statement, pick the month and period, and see their own deductions (read-only) and reimbursements. Admins add deductions. Drivers submit reimbursements with a receipt; only an admin approves.
+
+When a client's approved billing is lower than the pay base a ticket was paid out on, the admin driver pay page shows a pending billing adjustment. That line is admin-only: not on the printable statement, PDF, or the driver's pay page. It is not deducted until an admin approves it, then it becomes an Adjustments line for the current or next period. Drivers never see client rates or FSC.
 
 `schema.sql` comments on `fleet_59` still say sample / not applied live. Whether the live database has that table was **not** checked.
 

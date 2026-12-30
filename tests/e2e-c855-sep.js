@@ -243,7 +243,7 @@ const shot = async (p, name, phone, maxH) => {
   // Chad's decision 1: C855 loads are not paid by Anarchy, so no % on them. Only B-100 (12 m³ × $24 = $288 → 30% = $86.40) is paid.
   ok(/\$288\.00/.test(bPay) && /\$86\.40/.test(bPay) && /30%/.test(bPay) && !/\$1,608\.00|\$482\.40/.test(bPay), 'Braden pay: only B-100 is paid ($288.00 line-haul, 30% = $86.40); no % on the C855 loads');
   ok((bPay.match(/not paid by Anarchy · no pay line/g) || []).length === 3 && /C855 loads are listed but not paid by Anarchy/.test(bPay), 'the 3 C855 loads (B-200, B-201, B-300) are listed with "not paid by Anarchy · no pay line" and a note under the statement');
-  ok(!/D-100|D-101|FSC|fuel surcharge|separate/i.test(bPay), "no other driver's tickets, no FSC, no 'separate' on his statement");
+  ok(!/D-100|D-101|FSC|fuel surcharge|separate/i.test(bPay.replace(/pre-FSC/gi, '')), "no other driver's tickets, no FSC, no 'separate' on his statement");
   const hasTables = await B.p.evaluate(() => ({ units: __fleet.store.list('units').map(u => u.unit_number + ':' + (u.report_separately ? 1 : 0)).sort().join(), others: __fleet.store.list('load_tickets').filter(t => t.driver_id !== __fleet.store.list('profiles').filter(p => /braden/.test(p.email || ''))[0].id).length, raw: ['lane_rates', 'customer_rates', 'load_ticket_rates', 'nordic_invoices', 'maintenance_log_costs'].map(t => __fleet.store.list(t).length).join() }));
   ok(hasTables.others === 0 && hasTables.raw === '0,0,0,0,0', "Braden's phone holds only his own tickets and none of the rate / Nordic / cost tables");
   await go(B.p, '#/my-pay?month=' + month, '#lt-pay-statement'); await shot(B.p, '09-braden-pay', true, 2000);

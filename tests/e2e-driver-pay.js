@@ -214,7 +214,7 @@ const phoneShot = async (p, name) => {
   ok(/\$672\.00/.test(st) && /\$201\.60/.test(st) && /\$820\.00/.test(st) && /\$246\.00/.test(st) && /30%/.test(st), 'statement shows cube-only Kelt $672 / $201.60 and Whitecap $820 / $246.00 at 30%');
   ok(/\$150\.00/.test(st) && /\$200\.00/.test(st) && /\$1,022\.00/.test(st) && /\$306\.60/.test(st) && !/\$430\.00/.test(st), 'statement shows the m³ ticket with wait / chain-ups and $1,022 / $306.60, no hourly');
   ok(/\$2,514\.00/.test(st) && /\$754\.20/.test(st), 'statement totals pay base $2,514.00 and pay $754.20');
-  ok(!/S-HIDDEN/.test(st) && noFscNote(st) && !/FSC|fuel surcharge/i.test(st), 'statement has no other driver\'s tickets and no FSC caption');
+  ok(!/S-HIDDEN/.test(st) && noFscNote(st) && !/FSC|fuel surcharge/i.test(st.replace(/pre-FSC/gi, '')), 'statement has no other driver\'s tickets and no FSC caption');
   ok(await D.p.evaluate(() => !!document.getElementById('lt-pay-pct-edit') && document.getElementById('lt-pay-pct-input').value === '30'), 'statement includes the driver pay % editor at 30%');
   await phoneShot(D.p, 'driver-pay-statement');
   await phoneShot(D.p, 'no-fsc-note-statement');

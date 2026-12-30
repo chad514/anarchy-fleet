@@ -33,7 +33,7 @@ const go = async (p, hash, sel) => {
   if (sel) await p.waitForSelector(sel, { timeout: 30000 });
 };
 const hashOf = p => p.evaluate(() => location.hash || '#/');
-const noFsc = t => !/FSC|fuel surcharge/i.test(t || '');
+const noFsc = t => !/FSC|fuel surcharge/i.test(String(t || '').replace(/pre-FSC/gi, ''));
 
 (async () => {
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:' + PGPORT + '/fleet?host=' + PGHOST });
