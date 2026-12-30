@@ -39,15 +39,15 @@ Approval copies rates onto `load_ticket_rates`. Later card changes do not rewrit
 
 ## Client rate cards
 
-Admin-only. Customer cards can have several dated rows (`customer_rates.effective_date`, `fleet_46`). A ticket uses the card in effect on its date. Lanes and per-axle rates are not dated by that migration.
+Admin-only. Customer cards can have several dated rows (`customer_rates.effective_date`, `fleet_46`). A ticket uses the card in effect on its date. A lane is used only when its `effective_date` is blank or on/before the ticket date. Per-axle rates are not dated by that migration.
 
-FSC is on the customer card (and can be overridden on a lane / axle / ticket). Types: none, percent, $ per hour, $ per m³. Percent FSC in `js/tickets.js` and `js/nordic-export.js` uses **line-haul + wait**, not chain-ups.
+FSC is on the customer card (and can be overridden on an axle row or a ticket). Lanes have no FSC of their own; every lane uses its client's dated FSC. Types: none, percent, $ per hour, $ per m³. Percent FSC in `js/tickets.js` and `js/nordic-export.js` uses **line-haul + wait**, not chain-ups.
 
 ## Driver pay
 
 Pay types in UI and `driver_pay_access`: **% contract** (`percent`) and **Hourly** (`hourly`). Matches.
 
-% contract: driver's % of pay base (cube + hourly + wait + chain-ups when those rates exist). FSC is not in driver pay.
+% contract: driver's % of pay base (cube + hourly + wait + chain-ups when those rates exist). An m³ basis never adds hourly; an hourly basis never adds cube. Submitted hourly tickets with no lane use the axle row or the customer card in effect on the ticket date. Period pay is the period pay base × % rounded once. FSC is not in driver pay.
 
 Hourly: wage × (ticket hours + wait hours).
 

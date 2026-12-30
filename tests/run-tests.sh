@@ -109,6 +109,7 @@ SQL_TESTS=(
   sql-history.js
   sql-my-pay-hourly.js
   sql-pay-reimbursements.js
+  sql-pay-fixes.js
 )
 
 UNIT_TESTS=(
@@ -157,6 +158,7 @@ CI_E2E=(
   e2e-driver-row-pay.js
   e2e-driver-income.js
   e2e-history-wo-open.js
+  e2e-pay-fixes.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -209,6 +211,7 @@ ALL_E2E=(
   e2e-driver-row-pay.js
   e2e-driver-income.js
   e2e-history-wo-open.js
+  e2e-pay-fixes.js
 )
 
 start_fake() {

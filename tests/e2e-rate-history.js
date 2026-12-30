@@ -198,7 +198,7 @@ const NEXT_JAN = (new Date().getFullYear() + 1) + '-01-01';
   const locked = await rates('153231');
   ok(/locked when approved/.test(locked) && /\$2,100\.00 hourly/.test(locked), 'an approved July load keeps its locked rate ($210/h), not the dated card');
   const laneJul = await rates('153228');
-  ok(/lane rates/.test(laneJul) && /\$1,230\.00 volume/.test(laneJul), 'a July lane load still bills the lane ($41/m³ × 30 = $1,230; lanes are not dated): ' + laneJul.slice(0, 160));
+  ok(/lane rates/.test(laneJul) && /\$1,230\.00 volume/.test(laneJul), 'a July lane load still bills the lane in effect on the ticket date ($41/m³ × 30 = $1,230): ' + laneJul.slice(0, 160));
 
   // ---------- add a dated card ----------
   await go(A.p, '#/load-rate/' + wId + '/history', '#lr-ver-add');
@@ -254,9 +254,12 @@ const NEXT_JAN = (new Date().getFullYear() + 1) + '-01-01';
   ok((await q('select status from load_tickets where id=$1', [T['D-8']]))[0].status === 'approved', 'server: the August load approves on the August card (hourly $100)');
 
   // ---------- driver pay uses the dated card; drivers never get FSC ----------
+  const hj = await as(dan, () => q("select * from public.my_ticket_pay('2026-07', null) where ticket_number='153230'"));
+  const ha = await as(dan, () => q("select * from public.my_ticket_pay('2026-08', null) where ticket_number='153245'"));
+  ok(hj.length === 1 && Number(hj[0].rate_hour) === 205 && ha.length === 1 && Number(ha[0].rate_hour) === 200, 'driver pay (server): July hourly load uses $205/h, August uses $200/h');
   const pj = await as(dan, () => q("select * from public.my_ticket_pay('2026-07', null) where ticket_number='153228'"));
   const pa = await as(dan, () => q("select * from public.my_ticket_pay('2026-08', null) where ticket_number='153244'"));
-  ok(pj.length === 1 && Number(pj[0].rate_hour) === 205 && pa.length === 1 && Number(pa[0].rate_hour) === 200, 'driver pay (server): July lane load uses $205/h, August uses $200/h');
+  ok(pj.length === 1 && Number(pj[0].line_haul) === 1230 && pj[0].hourly == null && pa.length === 1 && Number(pa[0].line_haul) === 1230 && pa[0].hourly == null, 'driver pay (server): m³ lane loads stay cube-only even with hours on the ticket');
   const dv = await as(dan, () => q("select * from public.driver_customer_pay_rates"));
   const cols = dv.length ? Object.keys(dv[0]) : [];
   ok(cols.includes('effective_date') && !cols.some(c => /fsc|rate_m3|other|notes|source|confidence/.test(c)), 'driver rates view adds effective_date only; still no FSC, m³, other charges, notes or source: ' + cols.join(', '));

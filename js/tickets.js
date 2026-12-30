@@ -221,6 +221,11 @@
       if (fm === 'yes' || tm === 'yes') return 2;
       return 1;
     }
+    function laneOnDate(l, t) {
+      var day = String((t && t.ticket_date) || C.today()).slice(0, 10);
+      var eff = String((l && l.effective_date) || '').slice(0, 10);
+      return !eff || !day || eff <= day;
+    }
     function matchLane(t) {
       if (!t) return null;
       var ax = ticketAxles(t);
@@ -228,6 +233,7 @@
         var best = null, bestS = 0, bestEff = '', bestAt = '';
         lanesFor(t.customer).forEach(function (l) {
           if (!pred(l)) return;
+          if (!laneOnDate(l, t)) return;
           var sc = matchScore(l, t.from_location, t.to_location);
           var eff = String(l.effective_date || ''), at = String(l.created_at || '');
           if (sc > bestS || (sc === bestS && sc && (eff > bestEff || (eff === bestEff && at > bestAt)))) {
@@ -249,7 +255,7 @@
       base.basis = lane.basis || 'both';
       base.rate_m3 = lane.rate_m3;
       base.rate_hour = lane.rate_hour;
-      if (lane.fsc_type) { base.fsc_type = lane.fsc_type; base.fsc_value = lane.fsc_value; base.fsc_effective = lane.fsc_effective; }
+      // Lanes have no FSC of their own: keep the client card's dated FSC.
       base.lane = lane; base.lane_id = lane.id; base.lane_from = lane.from_location || ''; base.lane_to = lane.to_location || '';
       if (lane.axles != null && lane.axles !== '') base.axles = +lane.axles;
       base.confidence = lane.confidence || base.confidence;
@@ -1280,7 +1286,7 @@
         (def ? '<tr data-lr="default">' + rateLine(def) + '<td><a href="#/load-rate/default">Edit</a></td></tr>' : '<tr data-lr="default"><td><b>Default</b> <span class="muted">(customers without their own rate)</span></td><td colspan="7" class="muted">Not set</td><td><a href="#/load-rate/default">Set</a></td></tr>') +
         rows.map(function (r) { var nv = customerVersions(r.customer).length; return '<tr data-lr="' + r.id + '">' + rateLine(r) + '<td><a href="#/load-rate/' + r.id + '">Edit</a><div><a href="#/load-rate/' + r.id + '/history" class="lr-hist-link" data-hist="' + r.id + '">' + (nv > 1 ? 'History (' + nv + ')' : 'History') + '</a></div></td></tr>' + laneRows(r.customer); }).join('') + '</tbody></table></div>' +
         (missing.length ? '<h2>Customers on tickets without their own rate</h2><div class="card" id="lr-missing"><div class="chips">' + missing.map(function (c) { return '<a class="chip" href="#/load-rate/new?customer=' + encodeURIComponent(c) + '">' + esc(c) + ' <span class="muted">+ add rate</span></a>'; }).join('') + '</div><p class="muted">These use the default rate' + (def ? '' : ' (not set, so they are not charged)') + '.</p></div>' : '') +
-        '<div class="card"><b>How billing works</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>A ticket uses a matching <b>lane</b> (customer + from/to, and axle count when the lane has one), else a <b>per-axle</b> customer rate, else the customer card (name matched ignoring capitals and spaces), else the Default row. Lane billing and per-axle rates override the card\'s $/m³ and $/hour (and FSC if that row sets one). Wait, chain-up and other charges always come from the customer card. Wait is $150/hour for every customer.</li>' +
+        '<div class="card"><b>How billing works</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>A ticket uses a matching <b>lane</b> (customer + from/to, and axle count when the lane has one), else a <b>per-axle</b> customer rate, else the customer card (name matched ignoring capitals and spaces), else the Default row. Lane billing and per-axle rates override the card\'s $/m³ and $/hour. An axle row can override FSC. Lanes have no FSC of their own; every lane uses the client\'s dated FSC. Wait, chain-up and other charges always come from the customer card. Wait is $150/hour for every customer.</li>' +
         '<li>Matching prefers: lane + axles, then lane for any axles, then customer + axles, then the customer card, then Default. An exact from/to match beats a one-sided (one end blank) match.</li>' +
         '<li><b>Billing</b> decides the main charge: <i>Volume only</i> = m³ × $/m³; <i>Hourly only</i> = hours × $/hour; <i>Both</i> = both lines (only use it if you really bill both).</li>' +
         '<li>Wait hours × $/wait hour and chain-ups × $/chain-up are always added when those rates are filled in. Wait hours are separate from hours. A blank rate is not charged.</li>' +
@@ -1358,7 +1364,7 @@
       }).join('');
       C.layout('Rate history · ' + r.customer, '<div class="page-head"><div><div class="eyebrow"><a href="#/load-rates">Rates</a></div><h1>' + esc(r.customer) + ' · rate history</h1></div><div class="actions"><a class="btn" href="#/load-rate/new?from=' + r.id + '" id="lr-ver-add">' + icon('plus') + ' Add dated rate</a></div></div>' +
         '<div class="card table-wrap"><table class="tbl" id="lr-hist"><thead><tr><th>Effective</th><th>Billing</th><th class="num">$ / m³</th><th class="num">$ / hour</th><th class="num">$ / wait hour</th><th class="num">$ / chain-up</th><th>FSC</th><th class="num">Open loads</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
-        '<div class="card"><b>How dated rates work</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>Each load uses the card in effect on its ticket date. A load dated before the first card uses the first card.</li><li><b>Open loads</b> = loads not approved yet that this card prices today. Approved loads keep the rates locked when they were approved, so adding or changing a dated card never changes them.</li><li>Lanes and per-axle rates are not dated; they still override $/m³ and $/hour. Wait, chain-up, FSC and other charges come from the dated card.</li></ul></div>');
+        '<div class="card"><b>How dated rates work</b><ul class="muted" style="margin:.4rem 0 0 1rem"><li>Each load uses the card in effect on its ticket date. A load dated before the first card uses the first card.</li><li><b>Open loads</b> = loads not approved yet that this card prices today. Approved loads keep the rates locked when they were approved, so adding or changing a dated card never changes them.</li><li>A lane is used only when its start date is blank or on or before the ticket date. Lanes still override $/m³ and $/hour. Per-axle rates are not dated. Wait, chain-up, FSC and other charges come from the dated card. Lanes have no FSC of their own.</li></ul></div>');
     }
     C.acts['lt-ver-delete'] = function (el) {
       if (!admin()) return;
@@ -2304,54 +2310,60 @@
     function lineHaulFor(t) {
       if (!t) return null;
       var lane = matchLane(t);
-      if (!lane || lane.rate_m3 == null || lane.rate_m3 === '' || !(+lane.rate_m3 > 0)) return null;
+      if (!lane || lane.basis === 'hourly' || lane.rate_m3 == null || lane.rate_m3 === '' || !(+lane.rate_m3 > 0)) return null;
       var vol = t.volume_m3 == null || t.volume_m3 === '' ? null : +t.volume_m3;
       if (vol == null || !(vol > 0)) return null;
       return { rate: +lane.rate_m3, volume: vol, amount: r2(+lane.rate_m3 * vol), lane: lane };
     }
-    // Cube tickets: pay base = lane × m³ + hourly + wait + chain-ups present on the ticket.
-    // Hourly: lane rate_hour if set, else the customer / default card. Wait and chain-up stay on the card.
-    // Never a default m³ rate. FSC is not used.
-    // Hourly-billed loads (no per-m³ rate): pay base = hours × hourly + wait + chain-ups, no cube.
-    // Hourly rate: a matching lane with an hourly rate and no per-m³ rate; else, for the office, the hourly rate charged on the
-    // ticket itself (special rates or locked at approval, basis hourly). Wait / chain-up come from that row, else the card. Never invented.
-    function hourlyBaseFor(t) {
-      var hours = qtyOf(t && t.hours);
-      if (hours == null) return null;
-      var lane = matchLane(t), card = payCard(t && t.customer, t && t.ticket_date), rate = null, own = null;
-      if (lane && lane.rate_hour != null && lane.rate_hour !== '' && +lane.rate_hour > 0 && !(+lane.rate_m3 > 0)) rate = +lane.rate_hour;
-      else {
-        var o = admin() && t && t.id ? S().get('load_ticket_rates', t.id) : null;
-        if (o && !o.deleted && (o.source === 'override' || o.source === 'approved') && o.basis === 'hourly' && o.rate_hour != null && +o.rate_hour > 0) { rate = +o.rate_hour; own = o; }
+    // Pay rates: office uses stored approved/override rows first, then the same live match as the ticket (ratesFor).
+    // Drivers use sanitized lanes and the dated pay card. Never FSC, never other charges, never a default m³ rate.
+    function payRateRow(t) {
+      if (!t) return null;
+      if (admin()) return ratesFor(t);
+      var card = payCard(t.customer, t.ticket_date), lane = matchLane(t);
+      if (lane) {
+        var merged = mergeLane(card, lane, 'lane');
+        if (card) { merged.rate_wait = card.rate_wait; merged.chainup_charge = card.chainup_charge; }
+        return merged;
       }
-      if (rate == null) return null;
-      function pick(k) { var v = own && own[k] != null && own[k] !== '' ? own[k] : (card && card[k] != null && card[k] !== '' ? card[k] : null); return v == null ? null : +v; }
-      var parts = { hourly: { qty: hours, rate: rate, amount: r2(rate * hours) } };
+      var ar = axleRow(t.customer, ticketAxles(t));
+      if (ar) {
+        return { src: 'customer', basis: ar.basis || 'both', rate_m3: null, rate_hour: ar.rate_hour != null && ar.rate_hour !== '' ? ar.rate_hour : (card && card.rate_hour), rate_wait: card && card.rate_wait, chainup_charge: card && card.chainup_charge };
+      }
+      if (!card) return null;
+      return { src: 'customer', basis: 'both', rate_m3: null, rate_hour: card.rate_hour, rate_wait: card.rate_wait, chainup_charge: card.chainup_charge };
+    }
+    // Pay base = cube and/or hourly by basis, plus wait + chain-up. m³ never adds hourly; hourly never adds cube.
+    function hourlyBaseFor(t) {
+      var pb = payBaseFor(t);
+      return pb && pb.parts && pb.parts.hourly && !pb.parts.cube ? pb : null;
+    }
+    function payBaseFor(t) {
+      var r = payRateRow(t);
+      if (!r) return null;
+      var basis = r.basis || 'both', card = payCard(t && t.customer, t && t.ticket_date), parts = {};
+      var vol = t && t.volume_m3 != null && t.volume_m3 !== '' ? +t.volume_m3 : null;
+      if (basis !== 'hourly' && r.rate_m3 != null && r.rate_m3 !== '' && +r.rate_m3 > 0 && vol != null && vol > 0) {
+        parts.cube = { qty: vol, rate: +r.rate_m3, amount: r2(+r.rate_m3 * vol) };
+      }
+      var hours = qtyOf(t && t.hours);
+      var hourRate = r.rate_hour != null && r.rate_hour !== '' ? +r.rate_hour : null;
+      if (basis !== 'm3' && hourRate != null && hourRate > 0 && hours != null) {
+        parts.hourly = { qty: hours, rate: hourRate, amount: r2(hourRate * hours) };
+      }
+      if (!parts.cube && !parts.hourly) return null;
+      function pick(k) {
+        if (r[k] != null && r[k] !== '') return +r[k];
+        if (card && card[k] != null && card[k] !== '') return +card[k];
+        return null;
+      }
       var waitRate = pick('rate_wait'), waitHrs = qtyOf(t.wait_hours);
       if (waitRate != null && waitHrs != null) parts.wait = { qty: waitHrs, rate: waitRate, amount: r2(waitRate * waitHrs) };
       var chainRate = pick('chainup_charge'), chains = qtyOf(t.chain_ups);
       if (chainRate != null && chains != null) parts.chain = { qty: chains, rate: chainRate, amount: r2(chainRate * chains) };
-      var base = r2(parts.hourly.amount + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
-      return { lineHaul: null, parts: parts, base: base, lane: lane, card: card };
-    }
-    function payBaseFor(t) {
-      var lh = lineHaulFor(t);
-      if (!lh) return hourlyBaseFor(t);
-      var lane = lh.lane, card = payCard(t && t.customer, t && t.ticket_date), parts = {
-        cube: { qty: lh.volume, rate: lh.rate, amount: lh.amount }
-      };
-      var hourRate = (lane && lane.rate_hour != null && lane.rate_hour !== '') ? +lane.rate_hour
-        : (card && card.rate_hour != null && card.rate_hour !== '' ? +card.rate_hour : null);
-      var hours = qtyOf(t.hours);
-      if (hourRate != null && hours != null) parts.hourly = { qty: hours, rate: hourRate, amount: r2(hourRate * hours) };
-      var waitRate = card && card.rate_wait != null && card.rate_wait !== '' ? +card.rate_wait : null;
-      var waitHrs = qtyOf(t.wait_hours);
-      if (waitRate != null && waitHrs != null) parts.wait = { qty: waitHrs, rate: waitRate, amount: r2(waitRate * waitHrs) };
-      var chainRate = card && card.chainup_charge != null && card.chainup_charge !== '' ? +card.chainup_charge : null;
-      var chains = qtyOf(t.chain_ups);
-      if (chainRate != null && chains != null) parts.chain = { qty: chains, rate: chainRate, amount: r2(chainRate * chains) };
-      var base = r2((parts.cube.amount || 0) + (parts.hourly ? parts.hourly.amount : 0) + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
-      return { lineHaul: lh, parts: parts, base: base, lane: lane, card: card };
+      var base = r2((parts.cube ? parts.cube.amount : 0) + (parts.hourly ? parts.hourly.amount : 0) + (parts.wait ? parts.wait.amount : 0) + (parts.chain ? parts.chain.amount : 0));
+      var lh = parts.cube ? { rate: parts.cube.rate, volume: parts.cube.qty, amount: parts.cube.amount, lane: r.lane || matchLane(t) } : null;
+      return { lineHaul: lh, parts: parts, base: base, lane: r.lane || matchLane(t), card: card };
     }
     // Hourly employees: paid hours (hours + wait hours on the ticket, wait is not inside hours) × the wage the office set. No company rates are used.
     function hourlyPayFor(t, uid) {
@@ -2405,7 +2417,11 @@
       if (!ratesOn() && me() && uid === me().id) return hiddenRatePay(t, uid);
       var base = payBaseFor(t);
       var pct = payPercent(uid);
-      if (!base) return ownTicketPay(t, uid) || { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
+      var own = ownTicketPay(t, uid);
+      // Drivers cannot read load_ticket_rates. A no-lane ticket priced on the server (card fallback, axle, override, or approved)
+      // uses that own-pay row so office / client rates stay hidden.
+      if (!admin() && own && own.matched && t && !matchLane(t)) return own;
+      if (!base) return own || { matched: false, lineHaul: null, parts: null, base: null, percent: pct, pay: null, truck: null };
       var pay = pct == null ? null : r2(base.base * pct / 100);
       return { matched: true, lineHaul: base.lineHaul, parts: base.parts, base: base.base, percent: pct, pay: pay, truck: pay == null ? null : r2(base.base - pay) };
     }
@@ -2576,7 +2592,9 @@
           if (r.info.pay != null) pay += r.info.pay;
         }
       });
-      return { type: 'percent', rates: ratesOn(), ym: ym, uid: uid, percent: payPercent(uid), rows: rows, n: n, m3: r2(m3), hours: r2(hours), waitHours: r2(waitHours), line: r2(line), cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: r2(pay), truck: r2(line - pay),
+      var pctNow = payPercent(uid), lineR = r2(line);
+      var payOut = (pctNow != null && lineR) ? r2(lineR * pctNow / 100) : r2(pay);
+      return { type: 'percent', rates: ratesOn(), ym: ym, uid: uid, percent: pctNow, rows: rows, n: n, m3: r2(m3), hours: r2(hours), waitHours: r2(waitHours), line: lineR, cube: r2(cube), hourly: r2(hourly), wait: r2(wait), chain: r2(chain), pay: payOut, truck: r2(lineR - payOut),
         ownN: rows.filter(function (r) { return r.info.matched && r.info.ownPay; }).length };
     }
     function payMonthBreakdown(s) {
@@ -2717,18 +2735,29 @@
       var hourly = payType(uid) === 'hourly', pct = payPercent(uid), wage = hourlyWage(uid);
       var list = all().filter(function (t) { var d = String(t.ticket_date || ''); return t.driver_id === uid && d >= rg.from && d <= rg.to; })
         .sort(function (a, b) { return String(a.ticket_date).localeCompare(String(b.ticket_date)) || String(a.ticket_number || '').localeCompare(String(b.ticket_number || '')); });
-      var paid = [], unpriced = [], excluded = 0, exUnits = {};
+      var paid = [], unpriced = [], excluded = 0, exUnits = {}, periodBase = 0, periodOk = !hourly && pct != null;
       list.forEach(function (t) {
-        var info = payFor(t, uid), pay = null;
+        var info = payFor(t, uid), pay = null, baseAmt = null;
         if (info.history) {
           if (isSepTicket(t)) { excluded++; exUnits[(sepUnitOf(t) || {}).unit_number || (driverLeaseOp(t.driver_id) ? opName(driverLeaseOp(t.driver_id)) + ' lease op' : '')] = 1; return; }
           pay = importedStmtPay(t, uid);
+          var irow = S().get('load_ticket_import', t.id);
+          if (!hourly && irow && !irow.deleted) baseAmt = (+irow.line_amount || 0) + (+irow.wait_amount || 0) + (+irow.chain_up_amount || 0);
         } else if (info.unpaid) { excluded++; exUnits[info.unit || ''] = 1; return; }
-        else pay = info.pending ? null : info.pay;
-        if (pay == null || pay === '') unpriced.push(t); else paid.push({ t: t, pay: +pay || 0 });
+        else {
+          pay = info.pending ? null : info.pay;
+          if (!hourly && info.base != null) baseAmt = +info.base;
+        }
+        if (pay == null || pay === '') unpriced.push(t);
+        else {
+          if (baseAmt == null) periodOk = false; else periodBase += baseAmt;
+          paid.push({ t: t, pay: +pay || 0 });
+        }
       });
       var tot = { n: paid.length, m3: 0, hours: 0, wait: 0, chain: 0, pay: 0 };
       paid.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.wait += +r.t.wait_hours || 0; tot.chain += +r.t.chain_ups || 0; tot.pay += r.pay; });
+      periodBase = r2(periodBase);
+      tot.pay = (!hourly && periodOk) ? r2(periodBase * pct / 100) : r2(tot.pay);
       var basis = hourly
         ? ('Hourly: ' + (wage == null ? 'hourly wage not set' : money(wage) + '/h') + ' × hours and wait hours on each ticket')
         : ((pct == null ? 'Pay % not set' : r2(pct) + '%') + ' of cube + hourly + wait + chain-ups on the ticket');

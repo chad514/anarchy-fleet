@@ -182,7 +182,7 @@ const shot = async (p, name, phone, maxH) => {
   // ================= dashboard tile =================
   await go(A.p, '#/', '#tile-loads');
   const tileAfter = await txtOf(A.p, '#tile-loads');
-  ok(/Load tickets this month/.test(tileAfter) && /\b3\b/.test(tileAfter) && /\b60 m³/.test(tileAfter) && /C855 separate: 3 · \$1,452/.test(tileAfter), 'dashboard tile: company 3 tickets / 60 m³ plus a "C855 separate: 3 · $1,452" line: ' + tileAfter);
+  ok(/Load tickets this month/.test(tileAfter) && /\b3\b/.test(tileAfter) && /\b60 m³/.test(tileAfter) && /C855 separate: 3 · \$1,320/.test(tileAfter), 'dashboard tile: company 3 tickets / 60 m³ plus a "C855 separate: 3 · $1,320" line: ' + tileAfter);
   await shot(A.p, '06-dashboard-tile', false, 1100);
 
   // ================= Excel export =================
@@ -212,7 +212,7 @@ const shot = async (p, name, phone, maxH) => {
   await pop.waitForLoadState('domcontentloaded'); await pop.waitForSelector('.kpis', { timeout: 15000 });
   const kp = await pop.evaluate(() => { const o = {}; document.querySelectorAll('.kpi').forEach(k => { o[k.querySelector('.k-lab').textContent.replace(/\d+$/, '').trim()] = k.querySelector('.k-val').textContent.trim(); }); return { o, txt: document.body.innerText }; });
   ok(kp.o['Invoice total due'] === '$4,000.00', 'Billing report: Invoice total due is the company invoices only ($4,000.00), not +$1,500 for C855 (' + kp.o['Invoice total due'] + ')');
-  ok(/C855 – reported separately: 3 tickets, \$1,452\.00 as priced in the app; Nordic invoice 131 \(\$1,500\.00 total due\)\. This is not in any figure in this report/i.test(kp.txt), 'Billing report footnote lists C855 – reported separately on its own');
+  ok(/C855 – reported separately: 3 tickets, \$1,320\.00 as priced in the app; Nordic invoice 131 \(\$1,500\.00 total due\)\. This is not in any figure in this report/i.test(kp.txt), 'Billing report footnote lists C855 – reported separately on its own');
   await shot(pop, '07-billing-report', false, 1900); await pop.close();
 
   // ================= Nordic invoice workbook: C855 loads are left OFF (Chad's decision 2) =================

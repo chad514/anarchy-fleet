@@ -91,18 +91,18 @@ const phoneShot = async (p, name) => {
   const ins = (num, to, vol, hrs, wait, status) => db.query("insert into load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, status) values ($1,$2,$3,$4,'Kelt','14-29-74-8w6',$5,$6,$7,$8,$9) returning id", [bid, today, num, unit, to, vol, hrs, wait, status]).then(r => r.rows[0].id);
   const t1 = await ins('H-LANE', '01-14-072-08W6', 28, 4, 0, 'submitted');            // matches the hourly lane
   const t2 = await ins('H-OVERRIDE', '01-14-073-08W6', 28, 2, 3, 'approved');         // drop does not match any lane; hourly special rates on the ticket
-  const t3 = await ins('H-NORATE', '01-14-073-08W6', 28, 2, 0, 'submitted');          // no lane, no ticket rates: stays unpriced
+  const t3 = await ins('H-NORATE', '01-14-073-08W6', 28, 2, 0, 'submitted');          // no lane: submitted hourly prices from the Kelt card
   await db.query("insert into load_ticket_rates (id, source, basis, rate_hour, rate_wait) values ($1,'override','hourly',215,150)", [t2]);
   await syncNow(A.p);
 
   // Admin statement for the driver
   await go(A.p, '#/driver-pay/' + bid, '#lt-pay-statement');
   const st = await A.p.evaluate(() => ({ main: document.querySelector('main').textContent, totals: document.getElementById('lt-pay-totals').textContent, note: (document.getElementById('lt-pay-nomatch-note') || {}).textContent || '' }));
-  // H-LANE 4 h × 215 = 860; H-OVERRIDE 2 h × 215 + 3 h × 150 = 880; total 1,740; 27% = 469.80; H-NORATE has no rate
-  ok(/\$860\.00/.test(st.main) && /\$880\.00/.test(st.main), 'hourly lane ticket $860 and special-rate hourly ticket $880 are priced');
-  ok(/\$1,740\.00/.test(st.totals) && /\$469\.80/.test(st.totals) && /27%/.test(st.totals), 'statement total $1,740.00 and pay (27%) $469.80');
+  // H-LANE 4 h × 215 = 860; H-OVERRIDE 2 h × 215 + 3 h × 150 = 880; H-NORATE 2 h × 215 = 430; total 2,170; 27% = 585.90
+  ok(/\$860\.00/.test(st.main) && /\$880\.00/.test(st.main) && /\$430\.00/.test(st.main), 'hourly lane ticket $860, special-rate hourly ticket $880, and submitted no-lane ticket $430 from the card are priced');
+  ok(/\$2,170\.00/.test(st.totals) && /\$585\.90/.test(st.totals) && /27%/.test(st.totals), 'statement total $2,170.00 and pay (27%) $585.90');
   ok(/Tickets3/.test(st.totals) && /84/.test(st.totals), 'statement counts 3 tickets and 84 m³');
-  ok(/no rate/.test(st.main) && /1 ticket has no rate yet and is not in the total/.test(st.note), 'the unpriced ticket says no rate and does not blank the total');
+  ok(!/no rate/.test(st.main), 'the submitted no-lane hourly ticket is priced from the customer card');
   ok(!/Example data/.test(st.main), 'no example-data label on the live statement');
   ok(!/FSC|fuel surcharge/i.test(st.main), 'no FSC on the statement');
   await phoneShot(A.p, 'brandon-pay-statement');
@@ -120,8 +120,8 @@ const phoneShot = async (p, name) => {
   const dlist = await B.p.evaluate(() => [...document.querySelectorAll('#lt-pay-statement .lt-pay-item')].map(li => li.textContent.replace(/\s+/g, ' ')));
   const dov = dlist.find(x => /H-OVERRIDE/.test(x)) || '', dno = dlist.find(x => /H-NORATE/.test(x)) || '';
   ok(/My pay \$237\.60/.test(dov) && !/no rate/.test(dov), 'driver sees own pay on the special-rate hourly ticket (override, no lane): $880.00 x 27% = $237.60 (' + dov + ')');
-  ok(/no rate/.test(dno), 'driver still sees no rate on the ticket with no lane and no saved hourly rate');
-  ok(/\$469\.80/.test(dst), 'driver month pay total $232.20 + $237.60 = $469.80');
+  ok(!/no rate/.test(dno) && /My pay \$116\.10/.test(dno), 'driver sees own pay on the submitted no-lane hourly ticket priced from the card: $430.00 x 27% = $116.10 (' + dno + ')');
+  ok(/\$585\.90/.test(dst), 'driver month pay total $232.20 + $237.60 + $116.10 = $585.90');
   ok(!/\$215\.00|\$150\.00|\$880\.00/.test(dov), 'driver is not shown the office hourly / wait rate or load value on that ticket');
   await go(B.p, '#/load/' + t2, '#lt-driver-pay');
   const dbox = await B.p.evaluate(() => document.getElementById('lt-driver-pay').textContent);
