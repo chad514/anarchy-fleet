@@ -29,6 +29,7 @@ Loaded from `index.html`, in order:
 | `js/doc-slots.js` | Admin document slots on the unit page |
 | `js/rmhistory.js` | Repairs and maintenance history list |
 | `js/workorders.js` | Work orders and shop invoices |
+| `js/shopinventory.js` | Admin-only shop inventory (parts bought, not on a unit yet) |
 | `js/serviceschedules.js` | Schedule 1 / Schedule 2 |
 | `js/lease.js` | Lease-operator company admin side |
 | `js/app.js` | Screens, routing, settings, users, inspections |
@@ -81,7 +82,7 @@ From `supabase/schema.sql` (plus later `fleet_*.sql` folded into that file):
 
 **Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`, `driver_pay_reimbursements`, `pay_billing_discrepancies` (admin-only pending billing adjustments)
 
-**Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders` (optional `hours`, `wo_prefix` WO or FG), `work_order_costs`, `maintenance_log_full_text`, `office_notes_full_text`
+**Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders` (optional `hours`, `wo_prefix` WO or FG), `work_order_costs`, `shop_inventory`, `shop_inventory_costs`, `maintenance_log_full_text`, `office_notes_full_text`
 
 **Lease:** `lease_admin_changes`, `lease_company_settings`
 
@@ -94,7 +95,7 @@ View: `worker_names` (id + name for members).
 Private buckets in `schema.sql`:
 
 - `inspection-photos` — JPEG/PNG, 5 MB. Inspection photos and signatures.
-- `safety-files` — JPEG/PNG/PDF, 10 MB. Folders include `docs/`, `binder/`, `loads/`, `logs/` (admin invoices), `wallet-cards/`, `reimbursements/<driver id>/`, and others listed in `js/sync.js`.
+- `safety-files` — JPEG/PNG/PDF, 10 MB. Folders include `docs/`, `binder/`, `loads/`, `logs/` (admin invoices), `inventory/<id>/` (admin shop receipts), `wallet-cards/`, `reimbursements/<driver id>/`, and others listed in `js/sync.js`.
 - `bug-reports` — JPEG/PNG, 5 MB. Paths `bugs/<user id>/…`.
 
 Company logo is stored on `settings.logo` as a data URL (or `none` / empty for the built-in image), not as a Storage object. Lease logos are on `lease_company_settings.logo` the same way.

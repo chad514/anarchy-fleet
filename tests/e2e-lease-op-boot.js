@@ -158,15 +158,16 @@ async function signIn(page, email, pass) {
 
     // Now boot v100 straight at root URL (empty hash) from the stale v97 cache!
     await p2.goto(APP);
-    await until(p2, () => !!document.querySelector('#switch-lease.on') && window.__fleet && __fleet.store && __fleet.store.db && __fleet.store.db.version === 24, null, 20000, 'stale v97 cache upgrade & boot');
+    await until(p2, () => !!document.querySelector('#switch-lease.on') && window.__fleet && __fleet.store && __fleet.store.db && __fleet.store.db.version === 25, null, 20000, 'stale v97 cache upgrade & boot');
     const upg = await p2.evaluate(() => ({
       ver: __fleet.store.db.version,
       hasLeaseSettings: __fleet.store.db.objectStoreNames.contains('lease_company_settings'),
       hasReimb: __fleet.store.db.objectStoreNames.contains('driver_pay_reimbursements'),
       hasBill: __fleet.store.db.objectStoreNames.contains('pay_billing_discrepancies'),
+      hasInv: __fleet.store.db.objectStoreNames.contains('shop_inventory'),
       body: document.body.innerText
     }));
-    ok(upg.ver === 24 && upg.hasLeaseSettings && upg.hasReimb && upg.hasBill, 'stale v97 IDB upgraded to v24 with lease_company_settings, driver_pay_reimbursements and pay_billing_discrepancies stores');
+    ok(upg.ver === 25 && upg.hasLeaseSettings && upg.hasReimb && upg.hasBill && upg.hasInv, 'stale v97 IDB upgraded to v25 with lease_company_settings, driver_pay_reimbursements, pay_billing_discrepancies and shop_inventory stores');
     ok(!/Storage problem|App error|LE is not defined/i.test(upg.body), 'stale v97 cache boot at #/ has no error screen');
 
     // Toggle to Anarchy mode on the upgraded stale cache too

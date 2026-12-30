@@ -24,7 +24,7 @@
   }
   var app = document.getElementById('app');
   var configured = /^https?:\/\/\S+$/.test(String(CFG.supabaseUrl || '').trim()) && String(CFG.supabaseAnonKey || '').trim().length > 20;
-  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, DS = null, FL = null, WO = null, RH = null, SS = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
+  var sb = null, S = null, user = null, recovery = false, dirty = false, SF = null, BD = null, LT = null, WC = null, DS = null, FL = null, WO = null, RH = null, SS = null, INV = null, lastInvite = null, authLinkType = '', pendingUserDelete = null;
   try {
     var _linkBlob = String(location.hash || '') + String(location.search || '');
     var _linkType = /(?:^|[?#&])type=([a-zA-Z0-9_]+)/.exec(_linkBlob);
@@ -287,6 +287,11 @@
     if (p === '/repairs') return /[?&]unit=/.test(h) ? '#/repairs' : (adminView() ? '#/?cat=maintenance' : '#/');
     if (p === '/workorders') return '#/repairs';
     if (p === '/rm-history') return '#/repairs';
+    if (p === '/shop-inventory') return '#/cat/equipment';
+    if (p === '/shop-inventory/new' || /^\/shop-inventory\/[0-9a-fA-F-]{36}(\/(edit|use))?$/.test(p)) {
+      var invId = (p.match(/^\/shop-inventory\/([0-9a-fA-F-]{36})/) || [])[1];
+      return invId && /\/(edit|use)$/.test(p) ? '#/shop-inventory/' + invId : '#/shop-inventory';
+    }
     if (p === '/workorder/new' || new RegExp('^/workorder/' + U + '$').test(p)) {
       var from = hashQuery(h).from;
       if (from) {
@@ -756,7 +761,7 @@
     if (A) secs.push({ id: 'loads', title: 'Loads & Billing', drop: true, items: [navItem('#/loads', 'Load tickets', 0, 'nav-loads', 'fileText'), navItem('#/load-rates', 'Rates', 0, 'nav-load-rates', 'settings'), navItem('#/driver-pay', 'Driver pay', 0, 'nav-driver-pay', 'fileText')] });
     if (!A) secs.push({ id: 'my-work', title: 'My work', drop: true, items: [navItem('#/loads', 'My load tickets', 0, 'nav-loads', 'fileText'), navItem('#/my-pay', 'My pay', 0, 'nav-my-pay', 'fileText'), navItem('#/my-income', 'My income', 0, 'nav-my-income', 'chart')] });
     if (!A && isLeaseAdmin()) secs.push({ id: 'lease', title: inLeaseMode() ? leaseCompany(user.id).company_name : 'My fleet (lease admin)', drop: true, items: [navItem('#/lease', 'Fleet dashboard', 0, 'nav-lease', 'dashboard'), navItem('#/units?own=1', 'My fleet units', 0, 'nav-lease-units', 'truck'), navItem('#/lease/loads', 'Loads & revenue', 0, 'nav-lease-loads', 'chart'), navItem('#/workorders', 'Work orders', 0, 'nav-lease-wo', 'wrench'), navItem('#/rm-history', 'Maint. history', 0, 'nav-lease-rmh', 'clock'), navItem('#/lease/drivers', 'Drivers & pay', 0, 'nav-lease-drivers', 'users'), navItem('#/lease/settings', 'Company branding', 0, 'nav-lease-settings', 'settings'), navItem('#/lease-log', 'Change log', 0, 'nav-lease-log', 'list')] });
-    secs.push({ id: 'equipment', title: 'Equipment', drop: true, items: A ? [navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/binders', 'Binders', 0, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
+    secs.push({ id: 'equipment', title: 'Equipment', drop: true, items: A ? [navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/binders', 'Binders', 0, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/?cat=maintenance', 'Maintenance', 0, '', 'wrench'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/shop-inventory', 'Shop inventory', 0, 'nav-shop-inv', 'file'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/inspections?defects=1', 'Defects', 0, '', 'alert'),
       navItem('#/equipment', 'Current equipment', 0, '', 'trailer'), navItem('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), navItem('#/portal', 'My units', 0, '', 'home')]
       : [navItem('#/pretrip?kind=pre_trip', 'Pre-trip', 0, '', 'checkCircle'), navItem('#/binders', 'My binders', bg, 'nav-binders', 'binder'), navItem('#/inspections', 'Inspections', 0, '', 'clipboard'), navItem('#/units', 'Units', 0, '', 'truck'), navItem('#/repairs', 'Repairs needed', 0, 'nav-repairs', 'wrench'), navItem('#/workorders', 'Work orders', 0, 'nav-workorders', 'wrench'), navItem('#/service-schedules', 'Service schedules', 0, 'nav-ss', 'calendar'), navItem('#/rm-history', 'Repairs & maintenance history', 0, 'nav-rmh', 'clock'), navItem('#/dashboard', 'Expiries', 0, '', 'calendar')] });
     secs.push({ id: 'safety', title: 'Safety', drop: true, items: [navItem('#/library?cat=policy', 'Policies', n.policy, '', 'book'), navItem('#/library?cat=procedure', 'Safe job procedures', n.procedure, '', 'list'), navItem('#/meetings', 'Safety meetings', 0, '', 'users'),
@@ -992,7 +997,8 @@
       { id: 'tile-dnd', ic: 'stop', cls: dashTone(dnd.length, 's-dnd'), val: dnd.length, title: 'Do not drive', sub: dnd.length ? dnd.map(function (u) { return u.unit_number + ' — ' + openDefects(u.id).filter(function (d) { return d.severity === 'major'; }).map(function (d) { return d.item_label; }).join(', '); }).join('; ') : 'No units flagged', href: dndHref },
       { id: 'tile-defects', ic: 'alert', cls: dashTone(defs.length, 's-defects'), val: defs.length, title: 'Open defects', sub: defs.length ? (major.length + ' major, ' + (defs.length - major.length) + ' minor') : 'No open defects', href: defHref },
       { id: 'tile-binder', ic: 'binder', cls: dashTone(gapUnits.length, 's-binder'), val: gapUnits.length, title: 'Units with binder gaps', sub: gapUnits.length ? gapUnits.map(function (u) { return u.unit_number; }).join(', ') + ' missing papers' : 'Required paperwork is on file', href: (BD && BD.tileHref ? BD.tileHref('admin') : '#/binders') },
-      { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' }
+      { id: 'tile-current', ic: 'trailer', cls: 's-equip', val: todayEq.length, title: 'Current equipment', sub: todayEq.length ? todayEq.length + ' driver' + (todayEq.length === 1 ? '' : 's') + ' running today' : 'No one has picked equipment today', href: '#/equipment' },
+      { id: 'tile-shop-inv', ic: 'file', cls: '', val: 'Open', valCls: 'lbl', title: 'Shop inventory', sub: 'Parts bought, not on a unit yet', href: '#/shop-inventory' }
     ];
     if (nopt) {
       fleetMore.push({ id: 'no-pretrip', ic: 'clipboard', cls: dashTone(nopt.length, 's-window1'), val: nopt.length, title: 'No pre-trip today', sub: nopt.length ? (nopt.map(function (u) { return u.unit_number; }).join(', ') + (nopt.basis === 'picked' ? ' · Units drivers picked today' : ' · no driver has picked equipment today')) : (nopt.basis === 'picked' ? 'Every unit picked today has a pre-trip' : 'Every active unit has a pre-trip today'), href: nopt.length === 1 ? '#/unit/' + nopt[0].id : '#/inspections?pretrip=missing' });
@@ -2062,6 +2068,7 @@
     if (p === '/bug/new') return pages.bugNew(r.q);
     if ((m = p.match(new RegExp('^/bug/' + UUID + '$')))) return pages.bug(r.q, m[1]);
     if (WO && WO.route(p, r.q)) return;
+    if (INV && INV.route(p, r.q)) return;
     if (RH && RH.route(p, r.q)) return;
     if (SS && SS.route(p, r.q)) return;
     if (BD && BD.route(p, r.q)) return;
@@ -3158,6 +3165,7 @@
   if (window.FleetLease) FL = window.FleetLease(CTX, LT);
   if (window.FleetWorkOrders) WO = window.FleetWorkOrders(CTX);
   if (WO) { CTX.woForLog = function (l) { return WO.forLog(l); }; CTX.woOpenHref = function (id, from) { return WO.openHref(id, from); }; }
+  if (window.FleetShopInventory) INV = window.FleetShopInventory(CTX);
   if (window.FleetRMHistory) RH = window.FleetRMHistory(CTX);
   if (window.FleetServiceSchedules) SS = window.FleetServiceSchedules(CTX);
   S.on(function (what) {

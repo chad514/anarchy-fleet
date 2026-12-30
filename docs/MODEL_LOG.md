@@ -23,3 +23,4 @@
 | 2026-12-30 | Driver pay basis, hourly card fallback, period rounding, lane dates / FSC (v116) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-31 | Engine hours beside odometer, hours-due schedules, Fiesel FG work order numbers (v117) | grok-4.7 | Default Grok model for this project. v117, the next number after main v116. |
 | 2026-12-30 | Pay statement adjustments, fuel GST split, admin billing discrepancy (v118) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-30 | Admin-only Shop inventory sample (v116) | grok-4.7 | Default Grok model for this project. |
