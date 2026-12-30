@@ -20,3 +20,4 @@
 | 2026-12-29 | History entries open the linked work order (v115 sample) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-29 | History tap opens the filed work order PDF for the office; drivers still open the WO view (v115 sample) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-29 | Completing any work order files an Anarchy work order PDF; shop invoice stays a separate button (v115 sample) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-30 | Driver pay basis, hourly card fallback, period rounding, lane dates / FSC (v116) | grok-4.7 | Default Grok model for this project. |

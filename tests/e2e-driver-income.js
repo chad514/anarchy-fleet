@@ -68,7 +68,7 @@ const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
   await db.query("insert into load_ticket_import (id, wait_amount) values ($1, 450)", [h2]);
   // June cube: 28 m³ × $24 = $672 × 27% = $181.44
   await ins(dan, '2026-06-10', 'J-1', '11-31-073-08W6', '01-14-072-08W6', 28, 0, 0, 0, 'app');
-  // November mixed (current pay): cube $672 + hourly 2×$215 + wait $150 + chain $100 = $1,352 × 27% = $365.04
+  // November m³ lane with hours: cube $672 + wait $150 + chain $100 = $922 × 27% = $248.94 (hours do not add hourly)
   await ins(dan, '2026-11-05', 'N-1', '11-31-073-08W6', '01-14-072-08W6', 28, 2, 1, 1, 'app');
   // Sam's ticket must never appear on Dan's income page
   await ins(sam, '2026-12-03', 'S-1', '11-31-073-08W6', '01-14-072-08W6', 40, 0, 0, 0, 'app');
@@ -90,20 +90,20 @@ const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
   await D.p.click('#nav-my-income'); await D.p.waitForSelector('#lt-income-months');
 
   const txt = sel => D.p.evaluate(s => (document.querySelector(s) || {}).textContent || '', sel);
-  // 221.94 + 181.44 + 365.04 = 768.42; GST 38.42; taxed 806.84. Reimbursement $50 is not in those totals.
-  ok((await txt('#lt-income-total')).trim() === '$768.42', 'YTD pay is $768.42 including imported history (got ' + (await txt('#lt-income-total')) + ')');
-  ok((await txt('#lt-income-gst')).trim() === '$38.42' && (await txt('#lt-income-taxed')).trim() === '$806.84', 'taxed total is pay + GST 5%');
+  // 221.94 + 181.44 + 248.94 = 652.32; GST 32.62; taxed 684.94. Reimbursement $50 is not in those totals.
+  ok((await txt('#lt-income-total')).trim() === '$652.32', 'YTD pay is $652.32 including imported history (got ' + (await txt('#lt-income-total')) + ')');
+  ok((await txt('#lt-income-gst')).trim() === '$32.62' && (await txt('#lt-income-taxed')).trim() === '$684.94', 'taxed total is pay + GST 5%');
   ok((await txt('#lt-income-reimb')).trim() === '$50.00', 'approved reimbursement $50.00 is shown separately');
   ok((await txt('#lt-income-ded')).trim() === '$40.00', 'own fuel card deduction $40.00 is shown separately');
-  ok(money(await txt('#lt-income-total')) !== 818.42 && money(await txt('#lt-income-taxed')) !== 856.84, 'reimbursement is not added into pay or the taxed total');
+  ok(money(await txt('#lt-income-total')) !== 702.32 && money(await txt('#lt-income-taxed')) !== 734.94, 'reimbursement is not added into pay or the taxed total');
   ok((await txt('#lt-income-n')).trim() === '4' && (await txt('#lt-income-counted')).trim() === '3', '4 own tickets in 2026, 3 in the pay total');
   ok((await txt('#lt-income-m-2026-03')).includes('$221.94') && /1 without pay/.test(await txt('#lt-income-m-2026-03')), 'March uses the saved imported pay $221.94 and counts 1 ticket without pay');
   ok((await txt('#lt-income-m-2026-06')).includes('$181.44'), 'June cube pay $181.44');
-  ok((await txt('#lt-income-m-2026-11')).includes('$365.04'), 'November uses current pay logic including cube, hourly, wait and chain ($365.04)');
+  ok((await txt('#lt-income-m-2026-11')).includes('$248.94'), 'November m³ ticket with hours is cube + wait + chain, no hourly ($248.94)');
   ok(/no pay amount/.test(await txt('#lt-income-notes')) && /counted here, not guessed/.test(await txt('#lt-income-notes')), 'notes say imported rows without a pay amount are counted, not guessed');
   const main = await D.p.evaluate(() => document.querySelector('main').innerText);
   ok(!/FSC|fuel surcharge|S-1|\bSam\b|Sam fuel|Sam meal/i.test(main), 'no FSC, no other driver, no other driver deductions or reimbursements');
-  ok(!/\$24\.00|\$215\.00|\$672\.00|\$1,352\.00|\$54\.25|18\.7/.test(main), 'no client rates, load totals, or imported FSC amounts');
+  ok(!/\$24\.00|\$215\.00|\$672\.00|\$922\.00|\$54\.25|18\.7/.test(main), 'no client rates, load totals, or imported FSC amounts');
   ok(await D.p.evaluate(() => __fleet.store.list('load_tickets').every(t => t.driver_id === __fleet.user.id)), "driver's phone holds only their own tickets");
   ok(await D.p.evaluate(() => (__fleet.store.list('load_ticket_import') || []).length === 0 && (__fleet.store.list('customer_rates') || []).length === 0 && (__fleet.store.list('load_ticket_rates') || []).length === 0), 'driver phone holds no import billing rows, client rates, or load_ticket_rates');
   ok(await D.p.evaluate(id => (__fleet.store.list('driver_ticket_pay') || []).every(r => r.driver_id === id), dan), 'driver_ticket_pay on the phone is only this driver');
@@ -119,7 +119,7 @@ const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
   await login(S, 'sam@anarchy.test', 'Driver123!');
   await go(S.p, '#/my-income', '#lt-income-months');
   const samMain = await S.p.evaluate(() => document.querySelector('main').innerText);
-  ok(!/H-1|J-1|N-1|Dan fuel|Dan gloves|\$768\.42|\$221\.94/.test(samMain), 'Sam does not see Dan tickets or Dan YTD pay');
+  ok(!/H-1|J-1|N-1|Dan fuel|Dan gloves|\$652\.32|\$221\.94/.test(samMain), 'Sam does not see Dan tickets or Dan YTD pay');
   ok((await S.p.evaluate(() => document.getElementById('lt-income-reimb').textContent)).trim() === '$80.00', 'Sam sees only his own reimbursement');
   ok(await S.p.evaluate(() => __fleet.store.list('load_tickets').every(t => t.driver_id === __fleet.user.id)), "Sam's phone holds only Sam tickets");
 
