@@ -1501,4 +1501,4 @@ html[data-theme=dark] #lt-income-months .muted,html[data-theme=dark] .lt-income-
 
 /* Shop inventory (SAMPLE) */
 #inv-list td a{font-weight:600}
-#inv-receipt .thumb{width:100%;max-width:280px;height:auto;object-fit:contain}
+#inv-receipt .thumb{width:100%;max-width:100%;height:auto;object-fit:contain}

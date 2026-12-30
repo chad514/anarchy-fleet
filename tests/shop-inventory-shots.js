@@ -28,7 +28,50 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const receiptPath = path.join(OUT, 'sample-receipt.jpg');
-  execFileSync('python3', ['-c', 'from PIL import Image, ImageDraw; im=Image.new("RGB",(720,480),(255,255,255)); d=ImageDraw.Draw(im); d.rectangle((16,16,704,464), outline=(40,40,40), width=3); d.text((36,40),"SAMPLE RECEIPT — not a real invoice", fill=(20,20,20)); d.text((36,90),"Unified Valve Group Ltd.", fill=(20,20,20)); d.text((36,130),"Invoice W15015265", fill=(20,20,20)); d.text((36,170),"Fort Vale 3in FNPT PSV", fill=(20,20,20)); d.text((36,210),"Serial 22066014", fill=(20,20,20)); d.text((36,250),"29 Dec 2026", fill=(20,20,20)); im.save("' + receiptPath + '", "JPEG", quality=85)']);
+  execFileSync('python3', ['-c', `
+from PIL import Image, ImageDraw, ImageFont
+W, H = 1000, 1180
+im = Image.new("RGB", (W, H), (255, 255, 255))
+d = ImageDraw.Draw(im)
+bold = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 42)
+title = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 36)
+body = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
+small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 26)
+mono = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 30)
+monob = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 32)
+d.rectangle((18, 18, W - 18, H - 18), outline=(30, 30, 30), width=4)
+y = 48
+d.text((48, y), "SAMPLE RECEIPT", font=bold, fill=(20, 20, 20)); y += 56
+d.text((48, y), "not a real invoice", font=small, fill=(80, 80, 80)); y += 52
+d.line((48, y, W - 48, y), fill=(30, 30, 30), width=2); y += 28
+d.text((48, y), "Unified Valve Group Ltd.", font=title, fill=(20, 20, 20)); y += 50
+d.text((48, y), "Invoice W15015265", font=body, fill=(20, 20, 20)); y += 44
+d.text((48, y), "29 Dec 2026", font=body, fill=(20, 20, 20)); y += 44
+d.text((48, y), "Bill to: Anarchy Logistics Ltd", font=body, fill=(20, 20, 20)); y += 56
+d.line((48, y, W - 48, y), fill=(30, 30, 30), width=2); y += 28
+for name, serial, price in [
+    ("Fort Vale 3in FNPT PSV", "s/n 22066014", "$397.81"),
+    ("Fort Vale 3in FNPT PSV", "s/n 22066010", "$442.81"),
+    ("Girard DOT-407 3in RF PSV", "s/n 69235-01", "$422.12"),
+]:
+    d.text((48, y), name, font=body, fill=(20, 20, 20))
+    d.text((W - 48, y), price, font=mono, fill=(20, 20, 20), anchor="ra"); y += 42
+    d.text((48, y), serial, font=small, fill=(70, 70, 70)); y += 52
+d.line((48, y, W - 48, y), fill=(30, 30, 30), width=2); y += 28
+for label, amount, strong in [
+    ("Subtotal", "$1,262.74", False),
+    ("GST 5%", "$63.14", False),
+    ("Invoice total", "$1,325.88", True),
+    ("Card processing fee", "$31.82", False),
+    ("Amount paid", "$1,357.70", True),
+]:
+    d.text((48, y), label, font=title if strong else body, fill=(20, 20, 20))
+    d.text((W - 48, y), amount, font=monob if strong else mono, fill=(20, 20, 20), anchor="ra"); y += 50
+y += 20
+d.line((48, y, W - 48, y), fill=(30, 30, 30), width=2); y += 28
+d.text((48, y), "Serviced valves. Not on a unit yet.", font=small, fill=(70, 70, 70))
+im.save("${receiptPath}", "JPEG", quality=90)
+`.replace(/\n/g, '\n')]);
 
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:' + PGPORT + '/fleet?host=' + PGHOST });
   await db.connect();
