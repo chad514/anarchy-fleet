@@ -12,7 +12,7 @@ Verified in this tree. "Matches" means the code does what the rule says. Mismatc
 
 ## Maintenance schedules
 
-Ordinary schedules use `maintenance_schedules` with km and/or days.
+Ordinary schedules use `maintenance_schedules` with km and/or days and/or engine hours. Whichever comes first is due. Hours reminder windows are 50 h and 100 h. Drivers may see hours.
 
 Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 
@@ -25,7 +25,9 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 
 ## Work orders
 
-`js/workorders.js`. Drivers can start and complete work orders. Costs live in admin-only `work_order_costs` (GST 5%). Completing writes a `maintenance_logs` row. When the office completes any work order, the app files an Anarchy work order PDF at `logs/<log id>/invoice-WO-####.pdf`. Outside-shop invoices stay separate attachments. Drivers do not see those PDFs. Lease admins can manage work orders and costs on their own units (`fleet_61`).
+`js/workorders.js`. Drivers can start and complete work orders. Costs live in admin-only `work_order_costs` (GST 5%). Completing writes a `maintenance_logs` row. Optional engine hours sit under odometer on the work order form and on the PDF. When the office completes any work order, the app files a work order PDF at `logs/<log id>/invoice-WO-####.pdf` (Anarchy) or `invoice-FG-####.pdf` (Fiesel / lease units). Outside-shop invoices stay separate attachments. Drivers do not see those PDFs. Lease admins can manage work orders and costs on their own units (`fleet_61`).
+
+Fiesel Group units (`units.owner_id` set or `units.report_separately`) use their own FG sequence starting at 1. Anarchy keeps WO. Sample migration `fleet_69` (not applied live) moves C855 WO 64 and 73 to FG-0001 and FG-0002 and closes the Anarchy gaps so the next Anarchy number is 73.
 
 ## Pre-trip inspections
 

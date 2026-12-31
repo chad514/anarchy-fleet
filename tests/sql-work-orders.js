@@ -29,6 +29,9 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const polSnap = async () => JSON.stringify((await q("select tablename, policyname, cmd, roles::text, qual, with_check from pg_policies where tablename in ('load_ticket_rates','maintenance_logs','maintenance_log_costs') or (schemaname='storage') order by 1,2")).rows);
   const polBefore = await polSnap();
   await q(mig); await q(mig);
+  // fleet_52 recreates the old global work_order_guard; put the per-company guard back.
+  const mig69 = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_69_fiesel_wo_numbers.sql'), 'utf8');
+  await q(mig69); await q(mig69);
   ok(await polSnap() === polBefore && !/load_ticket_rates|storage\.objects|create policy[^;]*maintenance_log/i.test(mig), 'the migration leaves load_ticket_rates (admin-only), maintenance_logs / maintenance_log_costs and the storage policies exactly as they were');
   ok((await q("select count(*)::int n from information_schema.tables where table_schema='public'")).rows[0].n === tablesBefore, 'fleet_52 run twice more adds no further table (schema.sql already includes it)');
   ok(/create table if not exists public\.work_orders/.test(mig) && !/drop table|alter table public\.(units|defects|maintenance)/i.test(mig), 'the migration only creates work_orders (no drops, no change to units / defects / logs)');

@@ -37,7 +37,7 @@
       var pdfs = files.filter(function (p) { return /\.pdf$/i.test(p); }).length, img = 0, pdf = 0;
       return '<div class="rmh-files">' + files.map(function (p) {
         var isPdf = /\.pdf$/i.test(p), n = invoiceNo(p), lab;
-        if (isPdf) { pdf++; lab = /\/invoice-WO-/i.test(p) ? 'Work order PDF' : /\/receipt[-_]/i.test(p) ? 'Receipt PDF' + (n ? ' ' + n : '') : (!/^in-house \(our crew\)/i.test(String(l.shop || '').trim()) && woFor(l) ? 'Shop invoice PDF' : (n ? 'Invoice ' + n : 'Invoice PDF') + (pdfs > 1 && !n ? ' ' + pdf : '')); }
+        if (isPdf) { pdf++; lab = /\/invoice-(?:WO|FG)-/i.test(p) ? 'Work order PDF' : /\/receipt[-_]/i.test(p) ? 'Receipt PDF' + (n ? ' ' + n : '') : (!/^in-house \(our crew\)/i.test(String(l.shop || '').trim()) && woFor(l) ? 'Shop invoice PDF' : (n ? 'Invoice ' + n : 'Invoice PDF') + (pdfs > 1 && !n ? ' ' + pdf : '')); }
         else { img++; lab = (!/^in-house \(our crew\)/i.test(String(l.shop || '').trim()) && woFor(l) ? 'Shop invoice' : 'Photo ' + img); }
         return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (isPdf ? '📄 ' : '📷 ') + esc(lab) + '</a>';
       }).join(' ') + '</div>';
@@ -49,7 +49,7 @@
       var cost = canSeeMoney(l.unit_id) ? C.logCost(l.id) : null;
       var wo = woFor(l), open = wo ? woHref(wo) : '';
       var pdf = C.historyWoPdf ? C.historyWoPdf(l) : '', tap = !!(pdf || wo);
-      var aria = pdf ? 'Open work order PDF' : (wo ? 'Open ' + (wo.wo_number != null ? 'WO-' + String(wo.wo_number).padStart(4, '0') : 'work order') : '');
+      var aria = pdf ? 'Open work order PDF' : (wo ? 'Open ' + (wo.wo_number != null ? ((wo.wo_prefix || 'WO') + '-' + String(wo.wo_number).padStart(4, '0')) : 'work order') : '');
       return '<div class="rmh-item' + (tap ? ' rmh-item-wo' : '') + '" data-log="' + l.id + '" data-unit="' + l.unit_id + '"' +
         (wo ? ' data-wo="' + wo.id + '"' : '') + (pdf ? ' data-wo-pdf="' + esc(pdf) + '"' : (wo ? ' data-wo-open="' + esc(open) + '"' : '')) +
         (tap ? ' tabindex="0" role="link" aria-label="' + esc(aria) + '"' : '') + '><div class="rmh-top">' +
@@ -57,7 +57,7 @@
         '<span class="rmh-date">' + esc(l.date || '') + '</span><span class="badge b-unknown rmh-type">' + esc(typeLabel(l.entry_type)) + (sc ? ' · ' + esc(sc.name) : '') + '</span>' + C.pending('maintenance_logs', l.id) +
         (cost != null ? '<b class="rmh-cost">' + money(cost) + '</b>' : '') + '</div>' +
         '<div class="rmh-work">' + esc(work(l)) + '</div>' +
-        '<div class="muted rmh-meta">' + [l.shop ? esc(l.shop) : '', l.odometer != null ? Number(l.odometer).toLocaleString('en-CA') + ' km' : '', l.created_by_name ? 'entered by ' + esc(l.created_by_name) : ''].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted rmh-meta">' + [l.shop ? esc(l.shop) : '', l.odometer != null ? Number(l.odometer).toLocaleString('en-CA') + ' km' : '', l.hours != null ? Number(l.hours).toLocaleString('en-CA') + ' h' : '', l.created_by_name ? 'entered by ' + esc(l.created_by_name) : ''].filter(Boolean).join(' · ') + '</div>' +
         fileButtons(l) + '</div>';
     }
 

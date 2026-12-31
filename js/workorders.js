@@ -25,7 +25,14 @@
     function canEdit(w) { return !!w && w.status === 'open' && (A() || C.leaseOwns(w.unit_id) || mine(w)); }   // drivers: only their own, only while open
     function openedBy(w) { return C.driverName(w.created_by, w.created_by_name) || ''; }
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
-    function woNo(w) { return w.wo_number != null ? 'WO-' + num4(w.wo_number) : 'Work order'; }
+    function isFieselUnit(u) { return !!(u && (u.owner_id || u.report_separately)); }
+    function woPrefix(w) {
+      if (w && w.wo_prefix) return w.wo_prefix;
+      var u = w && S().get('units', w.unit_id);
+      return isFieselUnit(u) ? 'FG' : 'WO';
+    }
+    function woNo(w) { return w && w.wo_number != null ? woPrefix(w) + '-' + num4(w.wo_number) : 'Work order'; }
+    function hrsText(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA') + ' h'; }
     function all() { return S().list('work_orders'); }
     // History entries: prefer work_orders.log_id, else the WO-#### in the work text (the only link on older rows).
     function forLog(l) {
@@ -34,10 +41,10 @@
       var i, w, text, m, n;
       for (i = 0; i < list.length; i++) { w = list[i]; if (w.log_id && w.log_id === l.id) return w; }
       text = String((C.logWork ? C.logWork(l) : '') || '') + ' ' + String(l.work_done || '');
-      m = text.match(/\bWO-0*(\d+)\b/i);
+      m = text.match(/\b(WO|FG)-0*(\d+)\b/i);
       if (!m) return null;
-      n = Number(m[1]);
-      for (i = 0; i < list.length; i++) { w = list[i]; if (Number(w.wo_number) === n && w.unit_id === l.unit_id) return w; }
+      n = Number(m[2]);
+      for (i = 0; i < list.length; i++) { w = list[i]; if (Number(w.wo_number) === n && w.unit_id === l.unit_id && woPrefix(w).toUpperCase() === m[1].toUpperCase()) return w; }
       return null;
     }
     function openHref(id, from) {
@@ -124,7 +131,7 @@
 
 
     // ---------- Anarchy work order PDF (pdf-lib, in the browser) ----------
-    function isWoPdf(p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); }
+    function isWoPdf(p) { return /\/invoice-(?:WO|FG)-[^/]*\.pdf$/i.test(p); }
     function attachedShopFiles(w, extra) {
       var out = [];
       (extra || []).concat((w && w.file_paths) || []).forEach(function (p) {
@@ -193,7 +200,7 @@
       kv('Year / make', desc, M, y); kv('Opened', w.opened_on + (openedBy(w) ? ' by ' + openedBy(w) : ''), 320, y); y -= 14;
       kv('VIN', u.vin, M, y); kv('Completed', w.completed_on, 320, y); y -= 14;
       kv('Plate', u.plate ? [u.plate, u.province].filter(Boolean).join(' ') : '', M, y); kv('Done by', ih ? IH + ' (our crew)' + (ihName(w.shop) ? ' - ' + ihName(w.shop) : '') : w.shop, 320, y); y -= 14;
-      kv('Odometer', w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') + ' km' : 'not recorded', M, y); y -= 16;
+      kv('Odometer', w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') + ' km' : 'not recorded', M, y); kv('Engine hours', w.hours != null ? Number(w.hours).toLocaleString('en-CA') + ' h' : 'not recorded', 320, y); y -= 16;
       if (!ih) {
         var shopRef = shopFiles.length ? shopFiles.map(function (p) { return String(p).split('/').pop(); }).join(', ') : 'none attached';
         T('Shop invoice', M, y, { size: 8, color: mute }); wrap(shopRef, F, 9.5, W - M - 120).forEach(function (ln, k) { T(ln, M + 74, y - k * 12); });
@@ -229,7 +236,7 @@
     }
     // make the PDF and queue it for upload; returns its path (logs/<log id>/invoice-WO-0001.pdf, a new name each time it is re-made)
     function fileInvoice(w, logId, existing) {
-      var rev = (existing || []).filter(function (p) { return /\/invoice-WO-/.test(p); }).length + 1;
+      var rev = (existing || []).filter(function (p) { return /\/invoice-(?:WO|FG)-/.test(p); }).length + 1;
       var path = 'logs/' + logId + '/invoice-' + woNo(w) + (rev > 1 ? '-' + rev : '') + '.pdf';
       return invoicePdf(w, existing).then(function (r) { return S().putFile(path, new Blob([r.bytes], { type: 'application/pdf' })).then(function () { return path; }); });
     }
@@ -378,13 +385,14 @@
       };
       var schRow = function (s) {
         var i = mi[s.id], n = i ? i.level : 'unknown';
-        return chk('sc_' + s.id, picked.s.indexOf(s.id) >= 0, '<b>' + esc(s.name) + '</b> ' + C.badge(n, wnd) + '<span class="muted rp-i-note">' + esc([i && i.due_date ? 'due ' + i.due_date : '', i && i.detail, 'last done ' + (s.last_done_date || 'never') + (s.last_done_km != null ? ' at ' + s.last_done_km.toLocaleString('en-CA') + ' km' : '')].filter(Boolean).join(' · ')) + '</span>', 'wo-sch', 's_' + s.id, 's:' + s.id);
+        return chk('sc_' + s.id, picked.s.indexOf(s.id) >= 0, '<b>' + esc(s.name) + '</b> ' + C.badge(n, wnd) + '<span class="muted rp-i-note">' + esc([i && i.due_date ? 'due ' + i.due_date : '', i && i.detail, 'last done ' + (s.last_done_date || 'never') + (s.last_done_km != null ? ' at ' + s.last_done_km.toLocaleString('en-CA') + ' km' : '') + (s.last_done_hours != null ? ' / ' + s.last_done_hours.toLocaleString('en-CA') + ' h' : '')].filter(Boolean).join(' · ')) + '</span>', 'wo-sch', 's_' + s.id, 's:' + s.id);
       };
       var open = w && w.status === 'open', typed = others.filter(function (t) { return COMMON.indexOf(t) < 0; }).concat(['']);
       var cmRow = function (t, i) { return chk('cm_' + i, others.indexOf(t) >= 0, '<b>' + esc(t) + '</b>', 'wo-cm', 'c' + i, 'o:' + t); };
       var rate = (function () { var c = w && costOf(w); return c && c.shop_rate != null ? Number(c.shop_rate) : lastRate(); })();
       return '<form data-form="workorder" id="wo-form" class="card" data-unit="' + u.id + '" data-id="' + (w ? w.id : '') + '">' +
-        '<div class="grid">' + C.field('Date opened *', 'opened_on', (w && w.opened_on) || C.today(), { type: 'date', required: true }) + C.field('Odometer (km)', 'odometer', w && w.odometer != null ? w.odometer : u.odometer, { type: 'number' }) +
+        '<div class="grid">' + C.field('Date opened *', 'opened_on', (w && w.opened_on) || C.today(), { type: 'date', required: true }) +
+        '<div class="wo-odo-hrs">' + C.field('Odometer (km)', 'odometer', w && w.odometer != null ? w.odometer : u.odometer, { type: 'number' }) + C.field('Engine hours', 'hours', w && w.hours != null ? w.hours : u.engine_hours, { type: 'number', hint: 'optional' }) + '</div>' +
         '</div>' + doneByHtml(w, PRE) +
         (SS() ? SS().formSection(u, w) : '') +
         '<div class="wo-sec"><h2>Open defects on ' + esc(u.unit_number) + ' <span class="muted">(' + defs.length + ')</span></h2>' + (defs.length ? '<div class="wo-list">' + defs.map(defRow).join('') + '</div>' : '<p class="muted">No open defects on this unit.</p>') + '</div>' +
@@ -396,7 +404,7 @@
         (A() ? '<div class="wo-sec" id="wo-costs"><h2>' + (w ? (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') : 'Parts &amp; labour / shop invoice') + ' <span class="muted">(office only)</span></h2>' + partsBlock(w) + '<div class="grid">' + rateField(rate) + '</div>' + totalsHtml(rate) + '<h2 style="margin-top:1rem">Notes &amp; photos</h2>' : '<div class="wo-sec"><h2>Notes &amp; photos</h2>') +
         C.field('Notes', 'notes', w ? w.notes : '', { type: 'textarea' }) + photoBlock(w ? w.id : 'new', w ? w.file_paths : []) + '</div>' +
         (open ? '<div class="wo-sec"><h2>Complete</h2><div class="grid">' + C.field('Completed on', 'completed_on', C.today(), { type: 'date' }) + '</div>' +
-          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date and odometer) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '.</p></div>' : '') +
+          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date, odometer and engine hours) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '.</p></div>' : '') +
         '<div class="actions">' + (open ? '<button type="button" id="wo-complete" data-act="wo-complete">✔ Complete work order</button><button class="sec" id="wo-save">Save changes</button><button type="button" class="btn sm danger" id="wo-cancel" data-act="wo-cancel">Cancel work order</button>' :
           '<button id="wo-start">Start work order</button><a class="btn sec" href="#/workorders">Cancel</a>') + '</div></form>';
     }
@@ -432,7 +440,7 @@
     function summaryHtml(w, u) {
       var log = w.log_id && S().get('maintenance_logs', w.log_id), c = costOf(w) || {};
       var dRows = (w.defect_ids || []).map(function (i) { var d = S().get('defects', i); return d ? '<li data-defect="' + d.id + '">' + (d.status === 'repaired' ? '✅ ' : '⬜ ') + '<b>' + esc(d.item_label) + '</b> <span class="muted">' + (d.status === 'repaired' ? 'repaired ' + esc(d.repaired_at || '') : 'still open') + '</span></li>' : ''; }).join('');
-      var sRows = (w.schedule_ids || []).map(function (i) { var sc = S().get('maintenance_schedules', i); return sc ? '<li data-schedule="' + sc.id + '">' + (w.status === 'completed' ? '✅ ' : '⬜ ') + '<b>' + esc(sc.name) + '</b> <span class="muted">last done ' + esc(sc.last_done_date || '—') + (sc.last_done_km != null ? ' · ' + sc.last_done_km.toLocaleString('en-CA') + ' km' : '') + '</span></li>' : ''; }).join('');
+      var sRows = (w.schedule_ids || []).map(function (i) { var sc = S().get('maintenance_schedules', i); return sc ? '<li data-schedule="' + sc.id + '">' + (w.status === 'completed' ? '✅ ' : '⬜ ') + '<b>' + esc(sc.name) + '</b> <span class="muted">last done ' + esc(sc.last_done_date || '—') + (sc.last_done_km != null ? ' · ' + sc.last_done_km.toLocaleString('en-CA') + ' km' : '') + (sc.last_done_hours != null ? ' · ' + sc.last_done_hours.toLocaleString('en-CA') + ' h' : '') + '</span></li>' : ''; }).join('');
       var oRows = (w.other_items || []).map(function (t) { return '<li>' + (w.status === 'completed' ? '✅ ' : '⬜ ') + esc(t) + '</li>'; }).join('');
       var lm = lineMap(w), logFiles = log ? (log.file_paths || []) : [], invs = logFiles.filter(isWoPdf), inv = invs[invs.length - 1];
       var shopInv = isInHouse(w.shop) ? [] : attachedShopFiles(w, logFiles);
@@ -450,7 +458,7 @@
           : w.status === 'cancelled' ? '<div class="flash warn">This work order was cancelled. Nothing was changed on the unit.</div>'
           : '<div class="flash warn" id="wo-others-note">This work order was started by ' + esc(openedBy(w) || 'someone else') + '. Only they or the office can change or complete it.</div>') +
         '<div class="card"><dl class="kv"><dt>Unit</dt><dd><a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a> <span class="muted">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</span></dd><dt>Opened</dt><dd>' + esc(w.opened_on || '—') + (openedBy(w) ? ' <span class="muted">by ' + esc(openedBy(w)) + '</span>' : '') + '</dd>' +
-        (w.status === 'completed' ? '<dt>Completed</dt><dd>' + esc(w.completed_on || '—') + '</dd>' : '') + '<dt>Odometer</dt><dd>' + (w.odometer != null ? w.odometer.toLocaleString('en-CA') + ' km' : '—') + '</dd><dt>Done by</dt><dd id="wo-done-by">' + esc(doneByText(w)) + '</dd>' +
+        (w.status === 'completed' ? '<dt>Completed</dt><dd>' + esc(w.completed_on || '—') + '</dd>' : '') + '<dt>Odometer</dt><dd>' + (w.odometer != null ? w.odometer.toLocaleString('en-CA') + ' km' : '—') + '</dd><dt>Engine hours</dt><dd>' + (w.hours != null ? w.hours.toLocaleString('en-CA') + ' h' : '—') + '</dd><dt>Done by</dt><dd id="wo-done-by">' + esc(doneByText(w)) + '</dd>' +
         (A() ? '<dt>Parts</dt><dd>' + money(c.parts_cost) + '</dd><dt>Labour</dt><dd>' + money(c.labour_cost) + (c.shop_rate != null ? ' <span class="muted">at ' + money(c.shop_rate) + '/h</span>' : '') + '</dd><dt>Total</dt><dd><b>' + money(total(w)) + '</b>' + (total(w) != null ? ' <span class="muted">incl. GST</span>' : '') + '</dd>' : '') + '<dt>Notes</dt><dd>' + esc(w.notes || '—') + '</dd></dl></div>' +
         (SS() ? SS().summarySection(w, u) : '') + '<h2>Items</h2><div class="card"><ul class="wo-done-list">' + (dRows + sRows + oRows || '<li class="muted">No items.</li>') + '</ul>' +
         ((w.file_paths || []).length ? '<div class="rp-i-photos">' + w.file_paths.map(function (p) { return C.photoTag(p); }).join('') + '</div>' : '') + '</div>' + costs +
@@ -523,7 +531,17 @@
       }
       return { u: u, w: w, d: d, defect_ids: dIds, schedule_ids: sIds, other_items: other, lines: lines, rate: A() ? C.num(d.shop_rate) : null, svc: svc };
     }
-    function nextNumber() { return all().reduce(function (m, w) { return Math.max(m, w.wo_number || 0); }, 0) + 1; }
+    function nextNumber(u) {
+      var fiesel = isFieselUnit(u), owner = u && u.owner_id || null;
+      return all().reduce(function (m, w) {
+        var wu = S().get('units', w.unit_id), wF = isFieselUnit(wu);
+        if (fiesel) {
+          if (!wF) return m;
+          if (owner && wu && wu.owner_id && wu.owner_id !== owner) return m;
+        } else if (wF) return m;
+        return Math.max(m, w.wo_number || 0);
+      }, 0) + 1;
+    }
     function upload(key, id, existing) {
       var paths = (existing || []).slice(), n = paths.length;
       return (PH[key] || []).reduce(function (p, ph) { return p.then(function () { n++; var path = 'repairs/' + id + '/wo-' + n + '.jpg'; paths.push(path); return S().putFile(path, ph.blob); }); }, Promise.resolve()).then(function () { return paths; });
@@ -541,8 +559,8 @@
       if (mode !== 'save' && !r.defect_ids.length && !r.schedule_ids.length && !r.other_items.length && !(r.svc && r.svc.ids.length)) { C.flash('err', 'Tick at least one item (or write an other line) for this work order.'); C.render(); return Promise.resolve(null); }
       var id = w ? w.id : window.FleetSync.uuid(), key = w ? w.id : 'new';
       return upload(key, id, w ? w.file_paths : []).then(function (paths) {
-        var row = Object.assign({ status: 'open', created_by: C.user.id, created_by_name: C.user.name, wo_number: nextNumber() }, w || {}, {
-          id: id, unit_id: u.id, opened_on: opened, odometer: C.int(d.odometer), shop: shopFrom(d, w), notes: C.str(d.notes), defect_ids: r.defect_ids, schedule_ids: r.schedule_ids, other_items: r.other_items,
+        var row = Object.assign({ status: 'open', created_by: C.user.id, created_by_name: C.user.name, wo_number: nextNumber(u), wo_prefix: isFieselUnit(u) ? 'FG' : 'WO' }, w || {}, {
+          id: id, unit_id: u.id, opened_on: opened, odometer: C.int(d.odometer), hours: C.int(d.hours), shop: shopFrom(d, w), notes: C.str(d.notes), defect_ids: r.defect_ids, schedule_ids: r.schedule_ids, other_items: r.other_items,
           service_checklist: r.svc ? r.svc.checklist : ((w && w.service_checklist) || []), file_paths: paths });
         return S().save('work_orders', row, w ? 'update' : 'insert');
       }).then(function (row) {
@@ -580,13 +598,13 @@
     };
     // completing: defects repaired, schedules reset, ONE history entry with the cost
     function complete(w, when) {
-      var u = S().get('units', w.unit_id), odo = w.odometer, tot = total(w), me = C.user;
+      var u = S().get('units', w.unit_id), odo = w.odometer, hrsNow = w.hours, tot = total(w), me = C.user;
       var defs = (w.defect_ids || []).map(function (i) { return S().get('defects', i); }).filter(function (d) { return d && d.status === 'open'; });
       var scs = (w.schedule_ids || []).map(function (i) { return S().get('maintenance_schedules', i); }).filter(Boolean);
       var lines = defs.map(function (d) { return 'Repaired: ' + d.item_label; }).concat(scs.map(function (s) { return 'Service: ' + s.name; })).concat((w.other_items || []).map(function (t) { return 'Other: ' + t; }));
       var work = woNo(w) + ' — ' + lines.join('; ') + (w.notes ? ' — ' + w.notes : '');
       var logId = window.FleetSync.uuid(), invErr = null;
-      var logRow = { id: logId, unit_id: u.id, schedule_id: scs.length === 1 ? scs[0].id : null, entry_type: 'maintenance', date: when, odometer: odo, work_done: work, shop: w.shop || null, file_paths: w.file_paths || [], created_by: me.id, created_by_name: me.name };
+      var logRow = { id: logId, unit_id: u.id, schedule_id: scs.length === 1 ? scs[0].id : null, entry_type: 'maintenance', date: when, odometer: odo, hours: hrsNow, work_done: work, shop: w.shop || null, file_paths: w.file_paths || [], created_by: me.id, created_by_name: me.name };
       // office: make the Anarchy work order PDF and file it with the history entry (logs/<log id>/ in safety-files, office-only)
       var inv = A() ? fileInvoice(Object.assign({}, w, { status: 'completed', completed_on: when }), logId, []).catch(function (e) { invErr = (e && e.message) || String(e); return null; }) : Promise.resolve(null);
       return inv.then(function (pdf) {
@@ -597,10 +615,13 @@
         defs.forEach(function (d) { jobs.push(S().save('defects', Object.assign({}, d, { status: 'repaired', repaired_at: when, repair_note: woNo(w) + (w.shop ? ' (' + w.shop + ')' : '') + (w.notes ? ': ' + w.notes : ''), repaired_by: me.id, log_id: log.id }), 'update')); });
         scs.forEach(function (s) {   // same rule as a maintenance entry: only move "last done" forward
           if (s.last_done_date && when < s.last_done_date) return;
-          var ns = Object.assign({}, s, { last_done_date: when }); if (odo != null && (s.last_done_km == null || odo >= s.last_done_km)) ns.last_done_km = odo;
+          var ns = Object.assign({}, s, { last_done_date: when }); if (odo != null && (s.last_done_km == null || odo >= s.last_done_km)) ns.last_done_km = odo; if (hrsNow != null && (s.last_done_hours == null || hrsNow >= s.last_done_hours)) ns.last_done_hours = hrsNow;
           jobs.push(S().saveLocal('maintenance_schedules', ns));   // local only: the server resets the picked services itself (fleet_52 trigger)
         });
-        if (odo != null && (u.odometer == null || odo > u.odometer)) jobs.push(S().saveLocal('units', Object.assign({}, u, { odometer: odo })));   // the server moves it too
+        var nu = Object.assign({}, u), uTouch = false;
+        if (odo != null && (u.odometer == null || odo > u.odometer)) { nu.odometer = odo; uTouch = true; }   // the server moves it too
+        if (hrsNow != null && (u.engine_hours == null || hrsNow > u.engine_hours)) { nu.engine_hours = hrsNow; uTouch = true; }
+        if (uTouch) jobs.push(S().saveLocal('units', nu));
         jobs.push(S().save('work_orders', Object.assign({}, w, { status: 'completed', completed_on: when, log_id: log.id }), 'update'));
         return Promise.all(jobs).then(function (all) { var row = all[all.length - 1]; return invErr ? Object.assign({}, row, { _invErr: invErr }) : row; });
       });
@@ -622,7 +643,7 @@
         return C.saveLogCost(log.id, total(w)).then(function () {
           var old = log.file_paths || [];
           return fileInvoice(w, log.id, old).then(function (pdf) {   // the newest work order PDF replaces the older one on the entry
-            made = true; return S().save('maintenance_logs', Object.assign({}, log, { file_paths: old.filter(function (p) { return !/\/invoice-WO-/.test(p); }).concat([pdf]) }), 'upsert');
+            made = true; return S().save('maintenance_logs', Object.assign({}, log, { file_paths: old.filter(function (p) { return !/\/invoice-(?:WO|FG)-/.test(p); }).concat([pdf]) }), 'upsert');
           });
         });
       }).then(function () {
