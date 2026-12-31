@@ -69,7 +69,7 @@ RLS is on. Typical pattern: members read operational rows; admins write units, s
 
 From `supabase/schema.sql` (plus later `fleet_*.sql` folded into that file):
 
-**Core:** `profiles`, `invites`, `units`, `maintenance_schedules`, `maintenance_logs`, `settings`
+**Core:** `profiles`, `invites`, `units` (optional `engine_hours`), `maintenance_schedules` (optional `interval_hours` / `last_done_hours`), `maintenance_logs` (optional `hours`), `settings`
 
 **Inspections:** `inspections`, `defects`, `driver_equipment`
 
@@ -81,7 +81,7 @@ From `supabase/schema.sql` (plus later `fleet_*.sql` folded into that file):
 
 **Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`, `driver_pay_reimbursements`
 
-**Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders`, `work_order_costs`, `maintenance_log_full_text`, `office_notes_full_text`
+**Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders` (optional `hours`, `wo_prefix` WO or FG), `work_order_costs`, `maintenance_log_full_text`, `office_notes_full_text`
 
 **Lease:** `lease_admin_changes`, `lease_company_settings`
 
@@ -115,3 +115,5 @@ Whether invite/delete are deployed on the live project was **not** checked (live
 ## Schema files
 
 `supabase/schema.sql` is the full re-runnable schema. Numbered `supabase/fleet_*.sql` files are incremental migrations. Agents apply schema only to a local database.
+
+Sample migrations in this tree, not applied live: `fleet_68_engine_hours.sql`, `fleet_69_fiesel_wo_numbers.sql`. Preview the Fiesel / Anarchy number map with `fleet_69_wo_renumber_dry_run.sql`. After a local renumber, regenerate PDFs with `scripts/renumber-wo-pdfs.js` (dry-run default; refuses the live project).

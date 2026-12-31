@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v116'; // keep in step with sw.js cache VERSION fleet-sync-v116
+  var APP_VERSION = 'v117'; // keep in step with sw.js cache VERSION fleet-sync-v117
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -84,6 +84,8 @@
   function addYear(s) { var p = s.split('-').map(Number); var last = new Date(Date.UTC(p[0] + 1, p[1], 0)).getUTCDate(); return (p[0] + 1) + '-' + pad(p[1]) + '-' + pad(Math.min(p[2], last)); }
   function daysBetween(a, b) { return Math.round((Date.parse(b) - Date.parse(a)) / 864e5); }
   function km(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA') + ' km'; }
+  function hrs(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA') + ' h'; }
+  function odoHrs(odo, hours) { return [km(odo), hrs(hours)].filter(Boolean).join(' · '); }
   function cad(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
   function logCost(id) { var c = S.get('maintenance_log_costs', id); return c && !c.deleted ? c.cost : null; }
   // fleet_54: repair notes that had costs written into them keep only the work description in work_done (what drivers get).
@@ -490,14 +492,15 @@
   var RANK = { expired: 0, window1: 1, window2: 2, unknown: 3, ok: 4 };
   function windows() {
     var s = DB.settings, w1 = int(s.window_1_days) || 30, k1 = int(s.km_window_1) || 0;
-    return { w1: w1, w2: Math.max(int(s.window_2_days) || 60, w1), k1: k1, k2: Math.max(int(s.km_window_2) || 0, k1) };
+    return { w1: w1, w2: Math.max(int(s.window_2_days) || 60, w1), k1: k1, k2: Math.max(int(s.km_window_2) || 0, k1), h1: 50, h2: 100 };
   }
   function levelLabel(l, w) { return { expired: 'Expired / overdue', window1: 'Due ≤ ' + w.w1 + ' days', window2: 'Due ≤ ' + w.w2 + ' days', ok: 'OK', unknown: 'Missing info' }[l]; }
   function badge(l, w) { return '<span class="badge b-' + l + '">' + esc(l === 'ok' ? 'OK' : levelLabel(l, w)) + '</span>'; }
-  function nextDue(sc, odo) {
-    var o = { due_date: null, days_left: null, due_km: null, km_left: null }, t = today();
+  function nextDue(sc, odo, hoursNow) {
+    var o = { due_date: null, days_left: null, due_km: null, km_left: null, due_hours: null, hours_left: null }, t = today();
     if (sc.interval_days && sc.last_done_date) { o.due_date = addDays(sc.last_done_date, sc.interval_days); o.days_left = daysBetween(t, o.due_date); }
     if (sc.interval_km && sc.last_done_km != null) { o.due_km = sc.last_done_km + sc.interval_km; if (odo != null) o.km_left = o.due_km - odo; }
+    if (sc.interval_hours && sc.last_done_hours != null) { o.due_hours = sc.last_done_hours + sc.interval_hours; if (hoursNow != null) o.hours_left = o.due_hours - hoursNow; }
     return o;
   }
   function reminders(unitId) {
@@ -512,13 +515,15 @@
         else { var dl = daysBetween(t, d[1]); items.push({ unit: u, kind: d[0], cat: 'document', due_date: d[1], days_left: dl, detail: d[2], level: cls(dl) }); }
       });
       scheds.filter(function (s) { return s.unit_id === u.id && !s.schedule_kind; }).forEach(function (s) {
-        var n = nextDue(s, u.odometer), lv = [];
+        var n = nextDue(s, u.odometer, u.engine_hours), lv = [];
         if (n.due_date) lv.push(cls(n.days_left));
         if (n.km_left != null) lv.push(n.km_left <= 0 ? 'expired' : n.km_left <= w.k1 ? 'window1' : n.km_left <= w.k2 ? 'window2' : 'ok');
+        if (n.hours_left != null) lv.push(n.hours_left <= 0 ? 'expired' : n.hours_left <= w.h1 ? 'window1' : n.hours_left <= w.h2 ? 'window2' : 'ok');
         var level = lv.length ? lv.sort(function (a, b) { return RANK[a] - RANK[b]; })[0] : 'unknown', parts = [];
         if (n.due_km != null) parts.push('due at ' + km(n.due_km) + (n.km_left != null ? ' (' + (n.km_left <= 0 ? km(-n.km_left) + ' over' : km(n.km_left) + ' left') + ')' : ''));
-        if (!s.last_done_date && s.last_done_km == null) parts.push('never logged — set last service');
-        items.push({ unit: u, kind: s.name, cat: 'maintenance', schedule: s, due_date: n.due_date, days_left: n.days_left, due_km: n.due_km, km_left: n.km_left, detail: parts.join(' · '), level: level });
+        if (n.due_hours != null) parts.push('due at ' + hrs(n.due_hours) + (n.hours_left != null ? ' (' + (n.hours_left <= 0 ? hrs(-n.hours_left) + ' over' : hrs(n.hours_left) + ' left') + ')' : ''));
+        if (!s.last_done_date && s.last_done_km == null && s.last_done_hours == null) parts.push('never logged — set last service');
+        items.push({ unit: u, kind: s.name, cat: 'maintenance', schedule: s, due_date: n.due_date, days_left: n.days_left, due_km: n.due_km, km_left: n.km_left, due_hours: n.due_hours, hours_left: n.hours_left, detail: parts.join(' · '), level: level });
       });
     });
     items.sort(function (a, b) { return (RANK[a.level] - RANK[b.level]) || ((a.days_left == null ? 1e9 : a.days_left) - (b.days_left == null ? 1e9 : b.days_left)) || ((a.km_left == null ? 1e12 : a.km_left) - (b.km_left == null ? 1e12 : b.km_left)); });
@@ -545,7 +550,7 @@
         var isHot = hot && hot.indexOf(remKey(i)) >= 0;
         return '<tr class="r-' + i.level + (isHot ? ' tile-hot' : '') + '"' + (isHot ? ' data-hot="1"' : '') + '>' + (showUnit ? '<td><a href="#/unit/' + i.unit.id + '"><b class="nw">' + esc(i.unit.unit_number) + '</b></a><div class="muted">' + esc(i.unit.type) + (i.unit.driver_id ? ' · ' + esc(driverName(i.unit.driver_id)) : '') + '</div></td>' : '') +
           '<td>' + esc(i.kind) + (i.due_date ? '<div class="muted hide-lg-due">' + esc(i.due_date) + '</div>' : '') + '</td>' +
-          '<td class="nw hide-sm">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + '</td>' +
+          '<td class="nw hide-sm">' + esc(i.due_date || '') + (i.days_left != null ? '<div class="muted">' + ago(i.days_left) + '</div>' : '') + (i.due_km != null ? '<div class="muted">' + km(i.due_km) + '</div>' : '') + (i.due_hours != null ? '<div class="muted">' + hrs(i.due_hours) + '</div>' : '') + '</td>' +
           '<td>' + badge(i.level, w) + '</td><td class="hide-sm">' + esc(i.detail) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -1069,7 +1074,7 @@
       field('Year', 'year', u.year, { type: 'number', extra: 'min="1950" max="2100"' }) + field('Make', 'make', u.make) + field('Model', 'model', u.model) +
       field('VIN', 'vin', u.vin, { extra: 'maxlength="17" style="text-transform:uppercase"' }) + field('Plate', 'plate', u.plate, { extra: 'style="text-transform:uppercase"' }) +
       select('Province', 'province', PROVINCES.map(function (p) { return [p, p]; }), u.province) + select('Status', 'status', Object.keys(STATUS).map(function (k) { return [k, STATUS[k]]; }), u.status) +
-      (LA ? '<label>Assigned driver<input value="' + esc(driverName(u.driver_id) || '— none —') + '" disabled><span class="hint">Set by the office</span></label>' : select('Assigned driver', 'driver_id', [['', '— none —']].concat(drivers), u.driver_id)) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number', extra: 'min="0"' }) + field('Axles', 'axles', u.axles, { type: 'number', hint: 'optional — tractor or trailer axle count (combined on the ticket)', extra: 'min="1" max="20" inputmode="numeric"' }) + '</div>' +
+      (LA ? '<label>Assigned driver<input value="' + esc(driverName(u.driver_id) || '— none —') + '" disabled><span class="hint">Set by the office</span></label>' : select('Assigned driver', 'driver_id', [['', '— none —']].concat(drivers), u.driver_id)) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number', extra: 'min="0"' }) + field('Engine hours', 'engine_hours', u.engine_hours, { type: 'number', extra: 'min="0"', hint: 'optional' }) + field('Axles', 'axles', u.axles, { type: 'number', hint: 'optional — tractor or trailer axle count (combined on the ticket)', extra: 'min="1" max="20" inputmode="numeric"' }) + '</div>' +
       '<h2>Insurance</h2><div class="grid">' + field('Insurance expiry', 'insurance_expiry', u.insurance_expiry, { type: 'date' }) + field('Policy #', 'insurance_policy', u.insurance_policy) + field('Insurer', 'insurer', u.insurer) + '</div>' +
       '<h2>Registration &amp; CVIP</h2><div class="grid">' + field('Registration expiry', 'registration_expiry', u.registration_expiry, { type: 'date' }) +
       field('CVIP inspection date', 'cvip_inspection_date', u.cvip_inspection_date, { type: 'date', extra: 'data-cvip-date' }) +
@@ -1099,8 +1104,8 @@
     var schedForm = function (s, act) {
       s = s || {};
       return '<form data-form="schedule" data-unit="' + u.id + '" data-id="' + (s.id || '') + '" class="grid" style="margin-top:.5rem">' + field('Service name *', 'name', s.name, { required: true, placeholder: 'e.g. Oil change, PM-A, PM-B' }) +
-        field('Every (km)', 'interval_km', s.interval_km, { type: 'number', placeholder: 'e.g. 25000' }) + field('Every (days)', 'interval_days', s.interval_days, { type: 'number', placeholder: 'e.g. 90' }) +
-        field('Last done date', 'last_done_date', s.last_done_date, { type: 'date' }) + field('Last done odometer (km)', 'last_done_km', s.last_done_km, { type: 'number' }) + field('Notes', 'notes', s.notes) +
+        field('Every (km)', 'interval_km', s.interval_km, { type: 'number', placeholder: 'e.g. 25000' }) + field('Every (days)', 'interval_days', s.interval_days, { type: 'number', placeholder: 'e.g. 90' }) + field('Every (hours)', 'interval_hours', s.interval_hours, { type: 'number', placeholder: 'e.g. 500' }) +
+        field('Last done date', 'last_done_date', s.last_done_date, { type: 'date' }) + field('Last done odometer (km)', 'last_done_km', s.last_done_km, { type: 'number' }) + field('Last done hours', 'last_done_hours', s.last_done_hours, { type: 'number' }) + field('Notes', 'notes', s.notes) +
         '<button class="sm">' + act + '</button>' + (s.id ? '<button type="button" class="sm danger" data-act="delete-schedule" data-id="' + s.id + '">Delete</button>' : '') + '</form>';
     };
     var udefs = openDefects(u.id);
@@ -1114,40 +1119,40 @@
       '<div class="actions">' + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + leaveBtn(u) + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (admin ? '<a class="btn sec" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + '<button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div></details></div>' + leaveConfirm(u) +
       '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div class="card"><h2 style="margin-top:0">Details</h2><dl class="kv">' +
       '<dt>Year/Make/Model</dt><dd>' + esc([u.year, u.make, u.model].filter(Boolean).join(' ') || '—') + '</dd><dt>VIN</dt><dd>' + esc(u.vin || '—') + '</dd><dt>Plate</dt><dd>' + esc(u.plate || '—') + ' (' + esc(u.province) + ')</dd>' +
-      '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
+      '<dt>Driver</dt><dd>' + esc(driverName(u.driver_id) || '—') + '</dd><dt>Odometer</dt><dd>' + (km(u.odometer) || '—') + '</dd><dt>Engine hours</dt><dd>' + (hrs(u.engine_hours) || '—') + '</dd><dt>Insurer</dt><dd>' + esc(u.insurer || '—') + (u.insurance_policy ? ' · Policy ' + esc(u.insurance_policy) : '') + '</dd>' +
       '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(unitNotes(u) || '—') + '</dd></dl></div>' +
       '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
       (DS ? DS.unitCard(u) : '') + (WO ? WO.unitCard(u) : '') + (SS ? SS.unitCard(u) : '') +
       '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (scheds.map(function (s) {
-        var n = nextDue(s, u.odometer), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
-        return '<tr class="r-' + (it ? it.level : '') + (it && hot.indexOf(remKey(it)) >= 0 ? ' tile-hot' : '') + '"><td><b>' + esc(s.name) + '</b>' + pending('maintenance_schedules', s.id) + (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + '</td><td>' + [s.interval_km ? km(s.interval_km) : '', s.interval_days ? s.interval_days + ' days' : ''].filter(Boolean).join(' or ') + '</td>' +
-          '<td>' + esc(s.last_done_date || '—') + (s.last_done_km != null ? '<div class="muted">' + km(s.last_done_km) + '</div>' : '') + '</td><td>' + esc(n.due_date || '') + (n.due_km != null ? '<div class="muted">' + km(n.due_km) + '</div>' : '') + ' ' + (it ? badge(it.level, w) : '') + '</td>' +
+        var n = nextDue(s, u.odometer, u.engine_hours), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
+        return '<tr class="r-' + (it ? it.level : '') + (it && hot.indexOf(remKey(it)) >= 0 ? ' tile-hot' : '') + '"><td><b>' + esc(s.name) + '</b>' + pending('maintenance_schedules', s.id) + (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + '</td><td>' + [s.interval_km ? km(s.interval_km) : '', s.interval_days ? s.interval_days + ' days' : '', s.interval_hours ? s.interval_hours + ' h' : ''].filter(Boolean).join(' or ') + '</td>' +
+          '<td>' + esc(s.last_done_date || '—') + (s.last_done_km != null ? '<div class="muted">' + km(s.last_done_km) + '</div>' : '') + (s.last_done_hours != null ? '<div class="muted">' + hrs(s.last_done_hours) + '</div>' : '') + '</td><td>' + esc(n.due_date || '') + (n.due_km != null ? '<div class="muted">' + km(n.due_km) + '</div>' : '') + (n.due_hours != null ? '<div class="muted">' + hrs(n.due_hours) + '</div>' : '') + ' ' + (it ? badge(it.level, w) : '') + '</td>' +
           (admin ? '<td><details><summary class="btn sm sec">Edit</summary>' + schedForm(s, 'Save') + '</details></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="5" class="muted">No schedules yet.</td></tr>') + '</tbody></table>' +
       (admin ? '<details style="margin-top:.75rem"><summary class="btn sm">+ Add schedule</summary>' + schedForm(null, 'Add schedule') + '</details>' : '') + '</div>' +
       '<h2 id="log">Log maintenance / inspection</h2><form data-form="log" data-unit="' + u.id + '" class="card"><div class="grid">' +
       select('Entry type', 'entry_type', [['maintenance', 'Maintenance / repair'], ['inspection', 'Inspection'], ['note', 'Note']], 'maintenance') +
       select('Completes schedule (optional)', 'schedule_id', [['', '— none —']].concat(scheds.map(function (s) { return [s.id, s.name]; })), '') +
-      field('Date *', 'date', today(), { type: 'date', required: true }) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number' }) +
+      field('Date *', 'date', today(), { type: 'date', required: true }) + field('Odometer (km)', 'odometer', u.odometer, { type: 'number' }) + field('Engine hours', 'hours', u.engine_hours, { type: 'number', hint: 'optional' }) +
       (showPay ? field('Cost (CAD)', 'cost', '', { type: 'number', step: '0.01' }) : '') + field('Shop / done by', 'shop', '') + '</div>' +
       field('Work done / notes *', 'work_done', '', { type: 'textarea', required: true }) +
       (admin ? '<label style="flex-direction:row;align-items:center;gap:.5rem;font-weight:400"><input type="checkbox" name="is_cvip" style="width:auto"> This was a CVIP inspection — set CVIP expiry to date + 1 year</label>' : '') +
-      '<div class="actions"><button>Save entry</button><span class="muted">Works offline. Picking a schedule resets its “last done”. A higher odometer updates the unit.</span></div></form>' +
-      '<h2 id="log-history">Repairs &amp; maintenance history <span class="muted">(' + logs.length + ' entries' + (showPay ? ' · total ' + cad(total) : '') + ')</span> ' + (RH ? '<a class="btn sm sec" id="rmh-unit-btn" href="#/rm-history?unit=' + u.id + '">All units history</a>' : '') + '</h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Work</th><th class="hide-sm">Odometer</th>' + (showPay ? '<th>Cost</th>' : '') + '<th class="hide-sm">Shop / by</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      '<div class="actions"><button>Save entry</button><span class="muted">Works offline. Picking a schedule resets its “last done”. A higher odometer or engine hours updates the unit.</span></div></form>' +
+      '<h2 id="log-history">Repairs &amp; maintenance history <span class="muted">(' + logs.length + ' entries' + (showPay ? ' · total ' + cad(total) : '') + ')</span> ' + (RH ? '<a class="btn sm sec" id="rmh-unit-btn" href="#/rm-history?unit=' + u.id + '">All units history</a>' : '') + '</h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Work</th><th class="hide-sm">Odometer / hours</th>' + (showPay ? '<th>Cost</th>' : '') + '<th class="hide-sm">Shop / by</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (logs.map(function (l) {
         var sc = S.get('maintenance_schedules', l.schedule_id);
         var files = showPay && l.file_paths && l.file_paths.length ? '<div>' + l.file_paths.map(function (p, n) {
           var pdfs = l.file_paths.filter(function (x) { return /\.pdf$/i.test(x); }).length;
           var outsideWo = WO && WO.forLog && WO.forLog(l) && !/^in-house \(our crew\)/i.test(String(l.shop || '').trim());
-          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-WO-/i.test(p) ? 'Work order PDF' : outsideWo ? 'Shop invoice PDF' : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : outsideWo ? 'Shop invoice' : 'Photo ' + (n + 1)) + '</a>';
+          return '<a class="btn sm sec" data-file-link="' + esc(p) + '">' + (/\.pdf$/i.test(p) ? '📄 ' : '📷 ') + (/\.pdf$/i.test(p) ? (/\/invoice-(?:WO|FG)-/i.test(p) ? 'Work order PDF' : outsideWo ? 'Shop invoice PDF' : pdfs > 1 ? 'PDF ' + (n + 1) : 'Invoice PDF') : outsideWo ? 'Shop invoice' : 'Photo ' + (n + 1)) + '</a>';
         }).join(' ') + '</div>' : '';
         var wo = WO && WO.forLog ? WO.forLog(l) : null, woOpen = wo && WO.openHref ? WO.openHref(wo.id) : '';
         var pdf = historyWoPdf(l), tap = !!(pdf || wo);
         var hit = q && q.log === l.id;
         return '<tr data-log="' + l.id + '"' + (hit || tap ? ' class="' + (hit ? 'log-hit' : '') + (hit && tap ? ' ' : '') + (tap ? 'log-wo' : '') + '"' : '') + (hit ? ' id="log-hit"' : '') +
           (wo ? ' data-wo="' + wo.id + '"' : '') + (pdf ? ' data-wo-pdf="' + esc(pdf) + '"' : (wo ? ' data-wo-open="' + esc(woOpen) + '"' : '')) +
-          (tap ? ' tabindex="0" role="link"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + files + '</td><td class="hide-sm">' + km(l.odometer) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
+          (tap ? ' tabindex="0" role="link"' : '') + '><td>' + esc(l.date) + pending('maintenance_logs', l.id) + '</td><td>' + esc(l.entry_type) + (sc ? '<div class="muted">' + esc(sc.name) + '</div>' : '') + '</td><td>' + esc(logWork(l)) + (l.hours != null ? '<div class="muted">' + odoHrs(l.odometer, l.hours) + '</div>' : '') + files + '</td><td class="hide-sm">' + esc(odoHrs(l.odometer, l.hours)) + '</td>' + (showPay ? '<td>' + cad(logCost(l.id)) + '</td>' : '') + '<td class="hide-sm">' + esc(l.shop || '') + '<div class="muted">' + esc(driverName(l.created_by, l.created_by_name)) + '</div></td>' +
           (admin ? '<td><button class="sm sec" data-act="delete-log" data-id="' + l.id + '">✕</button></td>' : '') + '</tr>';
       }).join('') || '<tr><td colspan="' + (5 + (showPay ? 1 : 0) + (admin ? 1 : 0)) + '" class="muted">No entries yet.</td></tr>') + '</tbody></table></div>');
     if (q && q.log) { var hit = document.getElementById('log-hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' }); }
@@ -1391,7 +1396,7 @@
   // Work order / shop invoice PDFs live under logs/ and can show prices. Same rule as the history file buttons.
   function historyWoPdf(l) {
     if (!l || !(adminView() || leaseOwns(l.unit_id))) return '';
-    var files = (l.file_paths || []).filter(function (p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); });
+    var files = (l.file_paths || []).filter(function (p) { return /\/invoice-(?:WO|FG)-[^/]*\.pdf$/i.test(p); });
     return files.length ? files[files.length - 1] : '';
   }
   function openHistoryPdf(path) {
@@ -2351,7 +2356,7 @@
     if (DB.units.some(function (u) { return u.unit_number.toLowerCase() === num_.toLowerCase() && u.id !== id; })) { flash('err', 'That unit number already exists.'); return render(); }
     var o = { unit_number: num_, type: d.type === 'trailer' ? 'trailer' : d.type === 'light' ? 'light' : 'truck', year: int(d.year), make: str(d.make), model: str(d.model),
       vin: str(d.vin) && d.vin.trim().toUpperCase(), plate: str(d.plate) && d.plate.trim().toUpperCase(), province: PROVINCES.indexOf(d.province) >= 0 ? d.province : 'AB',
-      status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), axles: (function () { var n = int(d.axles); return (n != null && n >= 1 && n <= 20) ? n : null; })(), notes: str(d.notes),
+      status: STATUS[d.status] ? d.status : 'active', driver_id: str(d.driver_id), odometer: int(d.odometer), engine_hours: int(d.engine_hours), axles: (function () { var n = int(d.axles); return (n != null && n >= 1 && n <= 20) ? n : null; })(), notes: str(d.notes),
       insurance_expiry: dt(d.insurance_expiry), insurance_policy: str(d.insurance_policy), insurer: str(d.insurer), registration_expiry: dt(d.registration_expiry),
       cvip_inspection_date: dt(d.cvip_inspection_date), cvip_expiry: dt(d.cvip_expiry), report_separately: !!d.report_separately };
     if (!o.cvip_expiry && o.cvip_inspection_date) o.cvip_expiry = addYear(o.cvip_inspection_date);
@@ -2364,8 +2369,8 @@
   };
   forms.schedule = function (f, d) {
     if (!canManage(f.dataset.unit)) return;
-    var o = { name: str(d.name), interval_km: int(d.interval_km), interval_days: int(d.interval_days), last_done_date: dt(d.last_done_date), last_done_km: int(d.last_done_km), notes: str(d.notes) };
-    if (!o.name || (!o.interval_km && !o.interval_days)) { flash('err', 'A schedule needs a name and a km and/or day interval.'); return render(); }
+    var o = { name: str(d.name), interval_km: int(d.interval_km), interval_days: int(d.interval_days), interval_hours: int(d.interval_hours), last_done_date: dt(d.last_done_date), last_done_km: int(d.last_done_km), last_done_hours: int(d.last_done_hours), notes: str(d.notes) };
+    if (!o.name || (!o.interval_km && !o.interval_days && !o.interval_hours)) { flash('err', 'A schedule needs a name and a km, day, and/or hours interval.'); return render(); }
     var id = f.dataset.id || null, cur = id ? S.get('maintenance_schedules', id) : null;
     S.save('maintenance_schedules', Object.assign({ unit_id: f.dataset.unit, created_by: user.id }, cur || {}, o)).then(function () { flash('ok', id ? 'Schedule saved.' : 'Schedule added.'); render(); });
   };
@@ -2373,19 +2378,20 @@
     var u = S.get('units', f.dataset.unit); if (!u) return;
     var date = dt(d.date), work = str(d.work_done);
     if (!date || !work) { flash('err', 'Date and work done are required.'); return render(); }
-    var odo = int(d.odometer), sc = d.schedule_id ? S.get('maintenance_schedules', d.schedule_id) : null;
+    var odo = int(d.odometer), hrsNow = int(d.hours), sc = d.schedule_id ? S.get('maintenance_schedules', d.schedule_id) : null;
     if (sc && sc.unit_id !== u.id) sc = null;
-    var row = { unit_id: u.id, schedule_id: sc ? sc.id : null, entry_type: ['maintenance', 'inspection', 'note'].indexOf(d.entry_type) >= 0 ? d.entry_type : 'maintenance', date: date, odometer: odo, work_done: work, shop: str(d.shop), created_by: user.id, created_by_name: user.name };
+    var row = { unit_id: u.id, schedule_id: sc ? sc.id : null, entry_type: ['maintenance', 'inspection', 'note'].indexOf(d.entry_type) >= 0 ? d.entry_type : 'maintenance', date: date, odometer: odo, hours: hrsNow, work_done: work, shop: str(d.shop), created_by: user.id, created_by_name: user.name };
     // employees may only ADD entries (insert); the server then moves the schedule's "last done" and the odometer.
     S.save('maintenance_logs', row, canManage(u.id) ? 'upsert' : 'insert').then(function (saved) {
       var jobs = [];
       if (adminView() || leaseOwns(u.id)) jobs.push(saveLogCost(saved.id, num(d.cost)));
       // show the same effect right away on this device
       if (sc && (!sc.last_done_date || date >= sc.last_done_date)) {
-        var ns = Object.assign({}, sc, { last_done_date: date }); if (odo != null && (sc.last_done_km == null || odo >= sc.last_done_km)) ns.last_done_km = odo; jobs.push(S.saveLocal('maintenance_schedules', ns));
+        var ns = Object.assign({}, sc, { last_done_date: date }); if (odo != null && (sc.last_done_km == null || odo >= sc.last_done_km)) ns.last_done_km = odo; if (hrsNow != null && (sc.last_done_hours == null || hrsNow >= sc.last_done_hours)) ns.last_done_hours = hrsNow; jobs.push(S.saveLocal('maintenance_schedules', ns));
       }
       var nu = Object.assign({}, u), touched = false;
       if (odo != null && (u.odometer == null || odo > u.odometer)) { nu.odometer = odo; touched = true; }
+      if (hrsNow != null && (u.engine_hours == null || hrsNow > u.engine_hours)) { nu.engine_hours = hrsNow; touched = true; }
       if (d.is_cvip && canManage(u.id)) { nu.cvip_inspection_date = date; nu.cvip_expiry = addYear(date); jobs.push(S.save('units', nu)); }
       else if (touched) jobs.push(S.saveLocal('units', nu));
       return Promise.all(jobs);
@@ -2682,14 +2688,14 @@
   acts['csv-units'] = function () {
     download('units-' + today() + '.csv', csv(DB.units, [['Unit', function (u) { return u.unit_number; }], ['Type', function (u) { return typeLabel(u.type); }], ['Year', function (u) { return u.year; }], ['Make', function (u) { return u.make; }], ['Model', function (u) { return u.model; }],
       ['VIN', function (u) { return u.vin; }], ['Plate', function (u) { return u.plate; }], ['Province', function (u) { return u.province; }], ['Status', function (u) { return u.status; }], ['Driver', function (u) { return driverName(u.driver_id); }],
-      ['Odometer (km)', function (u) { return u.odometer; }], ['Insurer', function (u) { return u.insurer; }], ['Policy #', function (u) { return u.insurance_policy; }], ['Insurance expiry', function (u) { return u.insurance_expiry; }],
+      ['Odometer (km)', function (u) { return u.odometer; }], ['Engine hours', function (u) { return u.engine_hours; }], ['Insurer', function (u) { return u.insurer; }], ['Policy #', function (u) { return u.insurance_policy; }], ['Insurance expiry', function (u) { return u.insurance_expiry; }],
       ['Registration expiry', function (u) { return u.registration_expiry; }], ['CVIP inspection date', function (u) { return u.cvip_inspection_date; }], ['CVIP expiry', function (u) { return u.cvip_expiry; }], ['Notes', function (u) { return unitNotes(u); }]]), 'text/csv;charset=utf-8');
   };
   acts['csv-expiries'] = function () {
     var w = windows(), rows = reminders().filter(function (i) { return ['expired', 'window1', 'window2'].indexOf(i.level) >= 0; });
     download('upcoming-expiries-' + today() + '.csv', csv(rows, [['Unit', function (i) { return i.unit.unit_number; }], ['Type', function (i) { return i.unit.type; }], ['Driver', function (i) { return driverName(i.unit.driver_id); }],
       ['Category', function (i) { return i.cat; }], ['Item', function (i) { return i.kind; }], ['Due date', function (i) { return i.due_date; }], ['Days left', function (i) { return i.days_left; }], ['Due at (km)', function (i) { return i.due_km; }],
-      ['Km left', function (i) { return i.km_left; }], ['Status', function (i) { return levelLabel(i.level, w); }], ['Details', function (i) { return i.detail; }]]), 'text/csv;charset=utf-8');
+      ['Km left', function (i) { return i.km_left; }], ['Due at (hours)', function (i) { return i.due_hours; }], ['Hours left', function (i) { return i.hours_left; }], ['Status', function (i) { return levelLabel(i.level, w); }], ['Details', function (i) { return i.detail; }]]), 'text/csv;charset=utf-8');
   };
   acts['export-json'] = function () {
     download('fleet-copy-' + today() + '.json', JSON.stringify({ app: 'fleet-manager-sync', exported_at: new Date().toISOString(), settings: DB.settings, units: DB.units, schedules: DB.schedules, logs: DB.logs,
@@ -2713,9 +2719,9 @@
     var d = function (n) { return addDays(today(), n); }, me = user.id;
     var base = { province: 'AB', status: 'active', insurer: 'Example Insurance Co.', created_by: me };
     var units = [
-      { unit_number: 'EX-101', type: 'truck', year: 2020, make: 'Kenworth', model: 'T680', vin: '1XKYD49X0LJ000001', plate: 'EXA1001', odometer: 612400, insurance_expiry: d(-5), insurance_policy: 'EX-POL-0001', registration_expiry: d(20), cvip_inspection_date: addDays(d(45), -365), cvip_expiry: d(45), notes: 'EXAMPLE unit — insurance intentionally expired.' },
-      { unit_number: 'EX-102', type: 'truck', year: 2018, make: 'Freightliner', model: 'Cascadia', vin: '3AKJGLDR0JS000002', plate: 'EXA1002', odometer: 845210, insurance_expiry: d(150), insurance_policy: 'EX-POL-0002', registration_expiry: d(55), cvip_inspection_date: addDays(d(-12), -365), cvip_expiry: d(-12), notes: 'EXAMPLE unit — CVIP intentionally overdue.' },
-      { unit_number: 'EX-103', type: 'truck', year: 2022, make: 'Peterbilt', model: '579', vin: '1XPBD49X0ND000003', plate: 'EXA1003', odometer: 210050, status: 'out_of_service', insurance_expiry: d(200), insurance_policy: 'EX-POL-0003', registration_expiry: d(240), cvip_expiry: d(300), notes: 'EXAMPLE unit — in shop.' },
+      { unit_number: 'EX-101', type: 'truck', year: 2020, make: 'Kenworth', model: 'T680', vin: '1XKYD49X0LJ000001', plate: 'EXA1001', odometer: 612400, engine_hours: 18420, insurance_expiry: d(-5), insurance_policy: 'EX-POL-0001', registration_expiry: d(20), cvip_inspection_date: addDays(d(45), -365), cvip_expiry: d(45), notes: 'EXAMPLE unit — insurance intentionally expired.' },
+      { unit_number: 'EX-102', type: 'truck', year: 2018, make: 'Freightliner', model: 'Cascadia', vin: '3AKJGLDR0JS000002', plate: 'EXA1002', odometer: 845210, engine_hours: 22110, insurance_expiry: d(150), insurance_policy: 'EX-POL-0002', registration_expiry: d(55), cvip_inspection_date: addDays(d(-12), -365), cvip_expiry: d(-12), notes: 'EXAMPLE unit — CVIP intentionally overdue.' },
+      { unit_number: 'EX-103', type: 'truck', year: 2022, make: 'Peterbilt', model: '579', vin: '1XPBD49X0ND000003', plate: 'EXA1003', odometer: 210050, engine_hours: 6120, status: 'out_of_service', insurance_expiry: d(200), insurance_policy: 'EX-POL-0003', registration_expiry: d(240), cvip_expiry: d(300), notes: 'EXAMPLE unit — in shop.' },
       { unit_number: 'EX-T201', type: 'trailer', year: 2019, make: 'Great Dane', model: '53 ft Reefer', vin: '1GRAA0621KB000004', plate: 'EXT2001', odometer: null, insurance_expiry: d(25), insurance_policy: 'EX-POL-0004', registration_expiry: d(90), cvip_expiry: d(10), notes: 'EXAMPLE trailer.' },
       { unit_number: 'EX-T202', type: 'trailer', year: 2015, make: 'Manac', model: '53 ft Flatdeck', vin: '2M5921612F1000005', plate: 'EXT2002', odometer: null, insurance_expiry: d(180), insurance_policy: 'EX-POL-0005', registration_expiry: d(180), cvip_expiry: d(200), notes: 'EXAMPLE trailer — all current.' }];
     units.reduce(function (p, x) {
@@ -2723,11 +2729,13 @@
         return S.save('units', Object.assign({}, base, x)).then(function (u) {
           if (u.type === 'truck') {
             var oilKm = u.unit_number === 'EX-101' ? u.odometer - 24300 : u.odometer - 8000;
+            var oilHrs = u.engine_hours != null ? (u.unit_number === 'EX-101' ? u.engine_hours - 480 : u.engine_hours - 120) : null;
             return S.save('maintenance_schedules', { unit_id: u.id, name: 'Oil change', interval_km: 25000, interval_days: 120, last_done_date: d(-60), last_done_km: oilKm, notes: 'EXAMPLE schedule', created_by: me }).then(function (oil) {
               return Promise.all([
                 S.save('maintenance_schedules', { unit_id: u.id, name: 'PM-A service', interval_km: 40000, interval_days: 180, last_done_date: d(u.unit_number === 'EX-102' ? -200 : -150), last_done_km: u.odometer - 30000, notes: 'EXAMPLE — grease, filters, brake check', created_by: me }),
                 S.save('maintenance_schedules', { unit_id: u.id, name: 'PM-B service', interval_km: 120000, interval_days: 365, last_done_date: d(-300), last_done_km: u.odometer - 90000, notes: 'EXAMPLE — full inspection, fluids', created_by: me }),
-                S.save('maintenance_logs', { unit_id: u.id, schedule_id: oil.id, entry_type: 'maintenance', date: d(-60), odometer: oilKm, work_done: 'EXAMPLE: Oil & filter change, 15W-40', shop: 'Example Truck Service, Edmonton AB', created_by: me }).then(function (l) { return saveLogCost(l.id, 485.5); })]);
+                u.unit_number === 'EX-101' ? S.save('maintenance_schedules', { unit_id: u.id, name: 'Engine oil (hours)', interval_hours: 500, last_done_date: d(-40), last_done_hours: u.engine_hours - 470, notes: 'EXAMPLE — due by engine hours', created_by: me }) : Promise.resolve(),
+                S.save('maintenance_logs', { unit_id: u.id, schedule_id: oil.id, entry_type: 'maintenance', date: d(-60), odometer: oilKm, hours: oilHrs, work_done: 'EXAMPLE: Oil & filter change, 15W-40', shop: 'Example Truck Service, Edmonton AB', created_by: me }).then(function (l) { return saveLogCost(l.id, 485.5); })]);
             });
           }
           return Promise.all([S.save('maintenance_schedules', { unit_id: u.id, name: 'Trailer PM / brake inspection', interval_km: null, interval_days: 90, last_done_date: d(u.unit_number === 'EX-T201' ? -80 : -20), last_done_km: null, notes: 'EXAMPLE schedule', created_by: me }),
@@ -3136,7 +3144,7 @@
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
     isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); }, historyWoPdf: function (l) { return historyWoPdf(l); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
-    windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName,
+    windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName, hrs: hrs,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
     parseHash: parseHash, setDirty: function (v) { dirty = v; }, isDirty: function () { return dirty; }, formDirty: formDirty, clearDraft: clearDraft, goBack: goBack, isTopScreen: isTopScreen, parentHash: parentHash, isRerender: function () { return rerender; }, refresh: function () { bgRender(); }, saveSettings: function (s, msg) { return saveSettings(s, msg); }, PROVINCES: PROVINCES,
     tileWhy: tileWhy, icon: icon, myEquip: myEquip, equipUnits: equipUnits, inspections: inspections,

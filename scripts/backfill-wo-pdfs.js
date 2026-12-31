@@ -35,8 +35,8 @@ function refuseLive() {
 }
 function isInHouse(shop) { return /^in-house \(our crew\)/i.test(String(shop || '').trim()); }
 function ihName(shop) { var m = String(shop || '').trim().match(/^in-house \(our crew\)\s*(?:[-–—:]\s*)?(.*)$/i); return m ? m[1].trim() : ''; }
-function woNo(w) { return w.wo_number != null ? 'WO-' + String(w.wo_number).padStart(4, '0') : 'Work order'; }
-function isWoPdf(p) { return /\/invoice-WO-[^/]*\.pdf$/i.test(p); }
+function woNo(w) { return w.wo_number != null ? ((w.wo_prefix || 'WO') + '-' + String(w.wo_number).padStart(4, '0')) : 'Work order'; }
+function isWoPdf(p) { return /\/invoice-(?:WO|FG)-[^/]*\.pdf$/i.test(p); }
 function isoDate(d) {
   if (!d) return '';
   if (d instanceof Date && !isNaN(d.getTime())) return d.toISOString().slice(0, 10);
@@ -166,7 +166,7 @@ async function makePdf(w, unit, cost, settings, defects, schedules, attached) {
     }
     if (!log) { console.log('SKIP ' + woNo(w) + ': no history entry'); skipped++; continue; }
     const existing = log.file_paths || [];
-    const rev = existing.filter(p => /\/invoice-WO-/.test(p)).length + 1;
+    const rev = existing.filter(p => /\/invoice-(?:WO|FG)-/.test(p)).length + 1;
     const pdfPath = 'logs/' + log.id + '/invoice-' + woNo(w) + (rev > 1 ? '-' + rev : '') + '.pdf';
     const attached = [];
     existing.concat(w.file_paths || []).forEach(p => { if (p && !isWoPdf(p) && attached.indexOf(p) < 0) attached.push(p); });
@@ -181,7 +181,7 @@ async function makePdf(w, unit, cost, settings, defects, schedules, attached) {
     } catch (e) {
       console.log('  note: storage.objects insert skipped (' + e.message + ')');
     }
-    const next = existing.filter(p => !/\/invoice-WO-/.test(p)).concat([pdfPath]);
+    const next = existing.filter(p => !/\/invoice-(?:WO|FG)-/.test(p)).concat([pdfPath]);
     await db.query('update maintenance_logs set file_paths=$1, updated_at=now() where id=$2', [next, log.id]);
     log.file_paths = next;
     made++;

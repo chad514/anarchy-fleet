@@ -106,6 +106,8 @@ SQL_TESTS=(
   sql-lease-op.js
   sql-lease-op-driver.js
   sql-work-orders.js
+  sql-engine-hours.js
+  sql-fiesel-wo.js
   sql-history.js
   sql-my-pay-hourly.js
   sql-pay-reimbursements.js

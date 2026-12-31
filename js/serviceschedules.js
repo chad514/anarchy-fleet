@@ -164,7 +164,7 @@
         return { kind: c.kind, items: (c.items || []).map(function (it) { return { text: it.text, done: !!it.done }; }), defects: n === 0 ? defs : [] };
       });
     }
-    function woNo(w) { return w.wo_number != null ? 'WO-' + String(w.wo_number).padStart(4, '0') : 'Work order'; }
+    function woNo(w) { return w.wo_number != null ? ((w.wo_prefix || 'WO') + '-' + String(w.wo_number).padStart(4, '0')) : 'Work order'; }
     function saveBlob(bytes, name) { C.download(name, bytes, 'application/pdf'); }
     function printBytes(bytes) {
       var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));

@@ -17,7 +17,7 @@
   function bucketFor(path) { return /^bugs\//.test(path) ? BUG_BUCKET : /^(docs|meetings|incidents|tickets|flha|sig|binder|loads|logs|signoffs|wallet-cards|reimbursements)\//.test(path) ? SAFETY_BUCKET : BUCKET; }
   var COLUMNS = {
     driver_equipment: ['id', 'driver_id', 'truck_id', 'trailer_ids', 'selected_at', 'deleted', 'updated_at'],
-    units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
+    units: ['id', 'unit_number', 'type', 'make', 'model', 'year', 'vin', 'plate', 'province', 'status', 'driver_id', 'odometer', 'engine_hours', 'axles', 'insurer', 'insurance_policy', 'insurance_expiry',
       'registration_expiry', 'cvip_inspection_date', 'cvip_expiry', 'notes', 'crosses_us', 'extra_provincial', 'hauls_dg', 'leased', 'report_separately', 'owner_id', 'oversize', 'tank_trailer', 'tank_spec', 'deleted', 'created_by', 'created_at', 'updated_at'],
     binder_docs: ['id', 'unit_id', 'item_key', 'file_paths', 'doc_number', 'expires_on', 'in_vehicle', 'na', 'notes', 'done_on', 'interval_months', 'facility_reg', 'created_by', 'deleted', 'created_at', 'updated_at'],
     load_tickets: ['id', 'driver_id', 'ticket_date', 'ticket_number', 'unit_id', 'trailer_id', 'axles', 'customer', 'po_afe', 'from_location', 'to_location', 'product', 'volume_m3', 'loads',
@@ -35,8 +35,8 @@
     driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_ticket_pay: ['id', 'driver_id', 'ticket_date', 'driver_pay', 'pay_percent', 'matched', 'deleted', 'created_at', 'updated_at', 'pay_base', 'cube', 'hourly', 'wait', 'chain'], // own pay per ticket; fleet_64 adds pay-base parts (nulled when rates are hidden)
     worker_names: ['id', 'full_name', 'active', 'deleted', 'updated_at'],
-    maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'schedule_kind', 'interval_months', 'last_done_date', 'last_done_km', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
-    maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'interval_hours', 'schedule_kind', 'interval_months', 'last_done_date', 'last_done_km', 'last_done_hours', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'hours', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     maintenance_log_full_text: ['id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_54: admin-only full repair text (with costs); pulled only, written by the server trigger
     office_notes_full_text: ['id', 'source_table', 'row_id', 'unit_id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_55: admin-only full unit / binder notes (with amounts); pulled only
@@ -48,7 +48,7 @@
       'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at'],
     defect_repair_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     work_order_costs: ['id', 'parts_cost', 'labour_cost', 'shop_rate', 'gst_rate', 'lines', 'deleted', 'created_at', 'updated_at'],
-    work_orders: ['id', 'wo_number', 'unit_id', 'status', 'opened_on', 'completed_on', 'odometer', 'shop', 'notes', 'defect_ids', 'schedule_ids', 'other_items', 'service_checklist', 'file_paths', 'log_id', 'created_by', 'created_by_name', 'deleted', 'created_at', 'updated_at'],
+    work_orders: ['id', 'wo_number', 'wo_prefix', 'unit_id', 'status', 'opened_on', 'completed_on', 'odometer', 'hours', 'shop', 'notes', 'defect_ids', 'schedule_ids', 'other_items', 'service_checklist', 'file_paths', 'log_id', 'created_by', 'created_by_name', 'deleted', 'created_at', 'updated_at'],
     // ---- safety & compliance ----
     worker_records: ['id', 'worker_id', 'position', 'phone', 'emergency_contact', 'emergency_phone', 'hire_date', 'licence_number', 'licence_class', 'licence_province',
       'licence_expiry', 'air_brake', 'medical_expiry', 'abstract_date', 'notes', 'deleted', 'created_at', 'updated_at'],
@@ -78,7 +78,7 @@
     binder_docs: { file_paths: [], in_vehicle: false, na: false },
     units: { report_separately: false },
     maintenance_logs: { file_paths: [] },
-    work_orders: { status: 'open', defect_ids: [], schedule_ids: [], other_items: [], service_checklist: [], file_paths: [] },
+    work_orders: { status: 'open', wo_prefix: 'WO', defect_ids: [], schedule_ids: [], other_items: [], service_checklist: [], file_paths: [] },
     load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
     driver_pay_reimbursements: { status: 'pending' },
     customer_rates: { basis: 'both', is_default: false, fsc_type: 'none', other_charges: [], confidence: 'known' },
