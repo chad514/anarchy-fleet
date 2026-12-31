@@ -18,8 +18,10 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 
 - Schedule 1 (`s1`): oil change and grease. Trucks and light units.
 - Schedule 2 (`s2`): grease only. Trucks, light units, trailers.
-- Defaults in code: S1 every **25,000 km or 6 months**; S2 every **10,000 km or 3 months**. These match the stated numbers.
-- Code comment still says "Placeholder defaults (Chad has not given intervals yet)". Intervals are editable in settings.
+- Defaults in code: S1 every **25,000 km or 6 months**; S2 every **10,000 km or 3 months**. Hours stay empty until the office types them. EXAMPLE data uses S1 **300 h** and S2 **100 h** on powered units; trailers have no hours.
+- Due is whichever of km, date, or engine hours comes first. Hours show on the Service schedules page and the schedule editor.
+- A work order Service type picker (None / Schedule 1 oil change & grease / Schedule 2 grease) attaches the matching schedule. Oil & filter change defaults to Schedule 1; grease-only defaults to Schedule 2. Completing Schedule 1 resets Schedule 1 and Schedule 2 with the work order date, odometer and engine hours. Completing Schedule 2 resets Schedule 2.
+- The chosen checklist (`work_orders.service_checklist`) shows on the work order with tick boxes and prints on the work order PDF (ticked / unticked, who did it, date, km, hours).
 - No reminders: S1/S2 rows are left out of the reminder list (`js/app.js` filters `schedule_kind`). Due status shows on the schedules page.
 - Printable PDF checklists (blank, or a work order's ticks). Matches.
 

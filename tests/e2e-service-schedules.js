@@ -63,7 +63,7 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   await A.p.fill('form[data-form=user-new] [name=name]', 'Example Driver'); await A.p.fill('form[data-form=user-new] [name=email]', 'driver@anarchy.test'); await A.p.fill('form[data-form=user-new] [name=password]', 'Driver123!');
   await A.p.click('form[data-form=user-new] button'); await A.p.waitForSelector('text=Account created for Example Driver'); await syncNow(A.p);
   const adm = (await q("select id from profiles where email='owner@anarchy.test'"))[0].id;
-  const truck = (await q("insert into units (unit_number, type, make, model, status, odometer) values ('EX-T1','truck','Kenworth','T880','active',100000) returning id"))[0].id;
+  const truck = (await q("insert into units (unit_number, type, make, model, status, odometer, engine_hours) values ('EX-T1','truck','Kenworth','T880','active',100000,4200) returning id"))[0].id;
   const pickup = (await q("insert into units (unit_number, type, status) values ('EX-P1','light','active') returning id"))[0].id;
   const trailer = (await q("insert into units (unit_number, type, status) values ('EX-TR1','trailer','active') returning id"))[0].id;
   // latest odometer comes from an inspection newer than the unit odometer
@@ -74,12 +74,15 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   await go(A.p, '#/service-schedules'); await syncNow(A.p); await go(A.p, '#/units'); await go(A.p, '#/service-schedules', '#ss-setup-btn');
   ok(/5 Schedule 1 \/ 2 rows are not set up/.test(await mainText(A.p)), 'setup card counts 5 missing rows (truck 2, pickup 2, trailer 1)');
   await A.p.click('#ss-setup-btn'); await until(A.p, () => document.querySelectorAll('#ss-table .ss-card').length === 5, null, 20000, '5 schedule cards'); await syncNow(A.p);
-  let rows = await q("select u.unit_number, s.schedule_kind, s.interval_km, s.interval_months, s.last_done_date from maintenance_schedules s join units u on u.id=s.unit_id order by 1, 2");
+  let rows = await q("select u.unit_number, s.schedule_kind, s.interval_km, s.interval_months, s.interval_hours, s.last_done_date from maintenance_schedules s join units u on u.id=s.unit_id order by 1, 2");
   ok(rows.length === 5, 'server has 5 Schedule 1 / 2 rows: ' + JSON.stringify(rows.map(r => r.unit_number + ':' + r.schedule_kind)));
   ok(!rows.some(r => r.unit_number === 'EX-TR1' && r.schedule_kind === 's1'), 'trailer gets Schedule 2 only');
   ok(rows.filter(r => r.schedule_kind === 's1').every(r => r.interval_km === 25000 && r.interval_months === 6), 'Schedule 1 default every 25,000 km or 6 months');
   ok(rows.filter(r => r.schedule_kind === 's2').every(r => r.interval_km === 10000 && r.interval_months === 3), 'Schedule 2 default every 10,000 km or 3 months');
+  ok(rows.every(r => r.interval_hours == null), 'setup leaves hours empty until the office types them');
   ok(rows.every(r => r.last_done_date === null), 'setup does not invent last-service dates');
+  ok((await A.p.locator('.ss-card[data-ss-unit="EX-T1"][data-ss-kind="s1"] input[name=interval_hours]').count()) === 1, 'powered-unit schedule editor has an hours interval field');
+  ok((await A.p.locator('.ss-card[data-ss-unit="EX-TR1"][data-ss-kind="s2"] input[name=interval_hours]').count()) === 0, 'trailer schedule editor has no hours field');
 
   // ---------- no reminders ----------
   await go(A.p, '#/?cat=maintenance'); await wait(1500);
@@ -96,13 +99,15 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   await go(A.p, '#/service-schedules', '#ss-table');
   await card.locator('summary').click();
   await card.locator('input[name=interval_km]').fill('12000'); await card.locator('input[name=interval_months]').fill('4');
+  await card.locator('input[name=interval_hours]').fill('300');
   await card.locator('input[name=last_done_date]').fill('2026-06-01');
   await card.locator('button:has-text("Save")').click(); await wait(1500); await syncNow(A.p);
-  let p1 = (await q("select interval_km, interval_months, last_done_date::text d from maintenance_schedules where unit_id=$1 and schedule_kind='s1'", [pickup]))[0];
-  ok(p1.interval_km === 12000 && p1.interval_months === 4 && p1.d === '2026-06-01', 'per-unit interval + last done edited: ' + JSON.stringify(p1));
+  let p1 = (await q("select interval_km, interval_months, interval_hours, last_done_date::text d from maintenance_schedules where unit_id=$1 and schedule_kind='s1'", [pickup]))[0];
+  ok(p1.interval_km === 12000 && p1.interval_months === 4 && p1.interval_hours === 300 && p1.d === '2026-06-01', 'per-unit interval + hours + last done edited: ' + JSON.stringify(p1));
   await go(A.p, '#/service-schedules', '#ss-table');
   card = A.p.locator('.ss-card[data-ss-unit="EX-P1"][data-ss-kind="s1"]');
   ok(/Overdue/.test(await card.locator('.ss-status').textContent()), 'pickup Schedule 1 last done 2026-06-01 + 4 months shows Overdue on the schedule');
+  ok(/every 300 h/.test(await card.textContent()), 'pickup Schedule 1 card shows the hours interval');
 
   // ---------- edit checklist ----------
   await A.p.click('#ss-cl-s2 details summary');
@@ -121,22 +126,25 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   await go(A.p, '#/unit/' + truck, '#unit-ss-card');
   const h1 = await A.p.locator('#unit-ss-card .ss-unit-row[data-ss-kind="s1"] a:has-text("Start service")').getAttribute('href');
   await go(A.p, h1, '#wo-form');
-  ok(await A.p.isChecked('[name=svc_s1]') && !(await A.p.isChecked('[name=svc_s2]')), 'Start service (Schedule 1) pre-ticks Schedule 1 service');
+  ok(await A.p.inputValue('#wo-svc-type') === 's1', 'Start service (Schedule 1) sets Service type to Schedule 1');
   ok((await A.p.locator('#ss-wo-s1 .ss-ck').count()) === 11, 'Schedule 1 checklist has 11 items');
   await A.p.check('#wo-form input[name^=df_]');
   await A.p.check('#ss-wo-s1 input[name=ck_s1_0]'); await A.p.check('#ss-wo-s1 input[name=ck_s1_5]');
   await A.p.fill('#wo-form input[name=odometer]', '104500');
+  await A.p.fill('#wo-form input[name=hours]', '4250');
   await A.p.click('#wo-start'); await A.p.waitForSelector('#wo-complete'); await syncNow(A.p);
   let wo = (await q("select id, status, defect_ids, schedule_ids, service_checklist from work_orders order by created_at desc limit 1"))[0];
-  ok(wo.defect_ids.length === 1 && wo.schedule_ids.length === 1, 'work order saved with the defect and the Schedule 1 row');
+  ok(wo.defect_ids.length === 1 && wo.schedule_ids.length === 2, 'work order saved with the defect and Schedule 1 + Schedule 2 rows');
   ok(wo.service_checklist[0].kind === 's1' && wo.service_checklist[0].items.filter(i => i.done).length === 2, 'checklist ticks saved (2 ticked)');
   [dl] = await Promise.all([A.p.waitForEvent('download'), A.p.click('#ss-wo-s1 button.ss-dl')]); await dl.saveAs('/tmp/ss-wo-s1.pdf');
   ok(fs.readFileSync('/tmp/ss-wo-s1.pdf').slice(0, 4).toString() === '%PDF', 'open work order checklist downloads as a PDF');
   for (let i = 0; i < 11; i++) await A.p.check('#ss-wo-s1 input[name=ck_s1_' + i + ']');
   await A.p.click('#wo-complete'); await until(A.p, () => /Completed/.test(document.querySelector('main').textContent), null, 30000, 'completed'); await syncNow(A.p);
-  const s1 = (await q("select last_done_date::text d, last_done_km from maintenance_schedules where unit_id=$1 and schedule_kind='s1'", [truck]))[0];
+  const s1 = (await q("select last_done_date::text d, last_done_km, last_done_hours from maintenance_schedules where unit_id=$1 and schedule_kind='s1'", [truck]))[0];
+  const s2truck = (await q("select last_done_date::text d, last_done_km, last_done_hours from maintenance_schedules where unit_id=$1 and schedule_kind='s2'", [truck]))[0];
   const today = (await q("select current_date::text d"))[0].d;
-  ok(s1.d === today && s1.last_done_km === 104500, 'completing marks Schedule 1 serviced with date + odometer: ' + JSON.stringify(s1));
+  ok(s1.d === today && s1.last_done_km === 104500 && s1.last_done_hours === 4250, 'completing marks Schedule 1 serviced with date + odometer + hours: ' + JSON.stringify(s1));
+  ok(s2truck.d === today && s2truck.last_done_km === 104500 && s2truck.last_done_hours === 4250, 'completing Schedule 1 also resets Schedule 2: ' + JSON.stringify(s2truck));
   ok((await q("select status from defects where unit_id=$1", [truck]))[0].status === 'repaired', 'the defect on the same work order is marked repaired');
   const log = (await q("select work_done, schedule_id from maintenance_logs where unit_id=$1 and work_done like 'WO-%'", [truck]))[0];
   ok(log && /Service: Schedule 1/.test(log.work_done) && /Repaired: Marker light out/.test(log.work_done), 'history entry filed: ' + (log && log.work_done));
@@ -147,7 +155,7 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   // ---------- Schedule 2 on a trailer ----------
   const h2 = await A.p.locator('.ss-card[data-ss-unit="EX-TR1"][data-ss-kind="s2"] a:has-text("Start service")').getAttribute('href');
   await go(A.p, h2, '#wo-form');
-  ok(await A.p.isChecked('[name=svc_s2]') && (await A.p.locator('#ss-wo-s2 .ss-ck').count()) === 4, 'Schedule 2 work order on the trailer uses the edited 4-item checklist');
+  ok(await A.p.inputValue('#wo-svc-type') === 's2' && (await A.p.locator('#ss-wo-s2 .ss-ck').count()) === 4, 'Schedule 2 work order on the trailer uses the edited 4-item checklist');
   await A.p.click('#wo-start'); await A.p.waitForSelector('#wo-complete'); await syncNow(A.p);
   await A.p.click('#wo-complete'); await until(A.p, () => /Completed/.test(document.querySelector('main').textContent), null, 30000, 'completed'); await syncNow(A.p);
   const s2 = (await q("select last_done_date::text d from maintenance_schedules where unit_id=$1 and schedule_kind='s2'", [trailer]))[0];

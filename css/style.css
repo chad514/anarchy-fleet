@@ -1103,6 +1103,8 @@ tr.log-wo:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .ss-card-acts .ss-edit[open] { flex-basis: 100%; }
 .ss-unit-row { padding: .5rem 0; border-bottom: 1px solid var(--line, #e5e7eb); }
 .ss-unit-row:last-child { border-bottom: 0; }
+.ss-svc-type { display: block; margin: .2rem 0 .4rem; }
+.ss-svc-type select { max-width: 28rem; }
 
 
 /* ===== SAMPLE v84: admin Pay statement (printable driver pay statement) ===== */
