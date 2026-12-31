@@ -373,7 +373,7 @@
       }).join('');
       return '<div class="wo-sec" id="wo-services"><h2>Service schedules</h2>' +
         '<label class="ss-svc-type">Service type<select name="svc_type" id="wo-svc-type" data-ss-svc-type>' + opts + '</select></label>' +
-        '<p class="muted" style="margin:.2rem 0 .5rem">Schedule 1 is oil change and grease (resets Schedule 1 and Schedule 2). Schedule 2 is grease only. Ticking Oil &amp; filter change or Grease chassis picks the matching type.</p>' +
+        '<p class="muted" style="margin:.2rem 0 .5rem">Schedule 1 is oil change and grease (resets Schedule 1 and Schedule 2). Schedule 2 is grease only. Ticking Oil &amp; filter change or Grease chassis picks the matching type; set Service type back to None if this is only a repair line.</p>' +
         '<div class="wo-list">' + kinds.map(function (k) {
         var sc = rowFor(u.id, k), on = pick === k;
         var st = sc ? status(sc, u) : null;
@@ -402,8 +402,6 @@
       var kind = d.svc_type === 's1' || d.svc_type === 's2' ? d.svc_type : '';
       if (!kind && d.svc_s1 != null) kind = 's1';
       else if (!kind && d.svc_s2 != null) kind = 's2';
-      if (!kind && d.cm_0 != null && (applies('s1', u) || rowFor(u.id, 's1'))) kind = 's1';
-      else if (!kind && d.cm_1 != null && (applies('s2', u) || rowFor(u.id, 's2'))) kind = 's2';
       if (kind === 's1' && !(applies('s1', u) || rowFor(u.id, 's1'))) kind = applies('s2', u) ? 's2' : '';
       if (kind) {
         var sc = rowFor(u.id, kind);
