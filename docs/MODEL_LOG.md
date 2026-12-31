@@ -24,4 +24,4 @@
 | 2026-12-31 | Engine hours beside odometer, hours-due schedules, Fiesel FG work order numbers (v117) | grok-4.7 | Default Grok model for this project. v117, the next number after main v116. |
 | 2026-12-30 | Pay statement adjustments, fuel GST split, admin billing discrepancy (v118) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-30 | Admin-only Shop inventory page (v119) | grok-4.7 | Default Grok model for this project. |
-| 2026-12-31 | Service schedule hours, auto Schedule 1/2 on work orders, checklist on the WO PDF (v120 sample) | grok-4.7 | Default Grok model for this project. |
+| 2026-12-31 | Service schedule hours, auto Schedule 1/2 on work orders, checklist on the WO PDF (v120) | grok-4.7 | Default Grok model for this project. |
