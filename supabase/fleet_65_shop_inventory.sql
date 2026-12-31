@@ -1,7 +1,7 @@
 -- fleet_65_shop_inventory
--- SAMPLE: admin-only shop inventory for parts and serviced items bought but not tied to a unit yet.
+-- admin-only shop inventory for parts and serviced items bought but not tied to a unit yet.
 -- Shop inventory never goes on a work order until it is actually used on a job.
--- Apply only to a local database. Do not apply to the live project.
+-- Approved by Chad (Dec 30, 2026) to go live.
 -- Safe to run twice.
 --
 -- ONLY ADDS two tables (nothing existing changes):

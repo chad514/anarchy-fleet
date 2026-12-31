@@ -7039,7 +7039,7 @@ alter table public.documents add constraint documents_jurisdiction_check
 -- SAMPLE: drivers can read their own fuel-card deductions and open their own pay statement.
 -- Reimbursements: a driver submits a receipt (photo or PDF). Admin approves or rejects.
 -- Approved amounts are added to that driver's pay statement for the pay period.
--- Apply only to a local database. Do not apply to the live project.
+-- Approved by Chad (Dec 30, 2026) to go live.
 -- Safe to run twice.
 
 -- Drivers may SELECT only their own deduction rows. Insert / update / delete stay admin-only.
@@ -7961,9 +7961,9 @@ revoke all on public.pay_billing_discrepancies from anon, public;
 grant select, insert, update, delete on public.pay_billing_discrepancies to authenticated;
 -- ---- fleet_65_shop_inventory (also in supabase/fleet_65_shop_inventory.sql) ----
 -- fleet_65_shop_inventory
--- SAMPLE: admin-only shop inventory for parts and serviced items bought but not tied to a unit yet.
+-- admin-only shop inventory for parts and serviced items bought but not tied to a unit yet.
 -- Shop inventory never goes on a work order until it is actually used on a job.
--- Apply only to a local database. Do not apply to the live project.
+-- Approved by Chad (Dec 30, 2026) to go live.
 -- Safe to run twice.
 --
 -- ONLY ADDS two tables (nothing existing changes):

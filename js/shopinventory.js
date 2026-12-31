@@ -1,4 +1,4 @@
-/* Fleet Manager — Shop inventory (SAMPLE, fleet_65).
+/* Fleet Manager — Shop inventory (fleet_65).
    Admin-only list of parts and serviced items bought but not tied to a unit yet.
    Shop inventory never goes on a work order until it is actually used on a job.
    Dollar amounts live in shop_inventory_costs (admin-only). Drivers never see this page. */
