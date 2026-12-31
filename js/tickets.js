@@ -2779,7 +2779,7 @@
         '<div class="ps-card ps-card-tot"><div class="ps-card-top"><b>Gross pay · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</b><b class="ps-card-pay">' + money(tot.pay) + '</b></div>' +
         '<div class="ps-card-q">' + esc([(n2(tot.m3) || '0') + ' m³', (n2(tot.hours) || '0') + ' h', 'wait ' + (n2(tot.wait) || '0') + ' h', (tot.chain || '0') + ' chain-ups'].join(' · ')) + '</div></div></div>';
       var head = '<thead><tr><th>Date</th><th>Ticket #</th><th>Unit / trailer</th><th>Customer</th><th>From → to</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th><th class="num">Pay</th></tr></thead>';
-      // SAMPLE v117: truck revenue (pre-FSC), % share, adjustments, GST 5% on the subtotal after adjustments, then total pay.
+      // v118: truck revenue (pre-FSC), % share, adjustments, GST 5% on the subtotal after adjustments, then total pay.
       // Fuel card amounts are stored GST-included; the statement shows stored / 1.05 so the total still equals share × 1.05 − full fuel.
       // Approved reimbursements stay after total pay and are never in the GST base. Pending billing discrepancies are not on this statement.
       var figs = stmtPayFigures(uid, ym, part, { tot: tot, periodBase: periodBase, periodOk: periodOk, hourly: hourly, pct: pct });
@@ -2807,7 +2807,7 @@
       try { document.title = 'Pay statement - ' + name + ' - ' + rg.label; } catch (e) { }
     }
 
-    // ---------- SAMPLE v85 / v117: GST 5% on driver pay after adjustments ----------
+    // ---------- v85 / v118: GST 5% on driver pay after adjustments ----------
     // Fuel card deductions are stored at the full Max Fuel amount including GST. Adjustments show fuel without GST (stored / 1.05).
     // Non-fuel adjustments show as entered. GST 5% is on the subtotal after adjustments. Reimbursements stay after total pay.
     function isFuelDed(r) { return String((r && r.type) || 'Fuel card') === 'Fuel card'; }

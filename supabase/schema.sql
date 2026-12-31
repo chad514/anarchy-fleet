@@ -7904,10 +7904,10 @@ end $$;
 revoke execute on function public.work_order_guard() from public, anon, authenticated;
 
 -- ---- fleet_67_pay_billing_discrepancies (also in supabase/fleet_67_pay_billing_discrepancies.sql) ----
--- NOT APPLIED live. Admin-only pending billing adjustments. Drivers never read this table.
+-- Admin-only pending billing adjustments. Drivers never read this table.
 
 -- fleet_67_pay_billing_discrepancies
--- SAMPLE v117. NOT APPLIED to the live database. Do not run this on live until Chad approves.
+-- v118. Approved by Chad (Dec 30, 2026) to go live.
 -- Name does not collide with fleet_65 (shop inventory) or fleet_66 (pay basis).
 --
 -- When a client's approved billing comes in lower than the pay base a ticket was paid out on,
