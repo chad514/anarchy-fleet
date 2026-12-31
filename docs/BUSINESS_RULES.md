@@ -29,6 +29,10 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 
 Fiesel Group units (`units.owner_id` set or `units.report_separately`) use their own FG sequence starting at 1. Anarchy keeps WO. Sample migration `fleet_69` (not applied live) moves C855 WO 64 and 73 to FG-0001 and FG-0002 and closes the Anarchy gaps so the next Anarchy number is 73.
 
+## Shop inventory
+
+Admin-only (`js/shopinventory.js`, `fleet_65`). Parts and serviced items bought for the shop that are not on a unit yet. Nothing goes on a work order until it is used on a job. Drivers and lease admins do not see the page, the menu item, or any rows. Costs (`unit_cost`, GST, extra fees, total) live in `shop_inventory_costs`. Receipts go in `safety-files/inventory/<id>/`. Location and notes are free text with no prices. **Use on work order** adds the part, qty and unit cost to that work order’s `work_order_costs.lines` and marks the item used.
+
 ## Pre-trip inspections
 
 NSC Standard 13 Schedule 1 checklist. Submitted inspections are locked. Major defects show DO NOT DRIVE. Photos in `inspection-photos`.
