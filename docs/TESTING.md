@@ -46,8 +46,8 @@ SQL tests talk to local Postgres as `authenticated` with JWT claims, the same wa
 
 On an app deploy, update the expected version in:
 
-- `tests/e2e-auto-bug.js` (asserts `app_version === 'v118'`)
-- `tests/e2e-bug-reports.js` (asserts `v118`)
+- `tests/e2e-auto-bug.js` (asserts `app_version === 'v117'`)
+- `tests/e2e-bug-reports.js` (asserts `v117`)
 
 SQL coverage for this sample: `tests/sql-engine-hours.js`, `tests/sql-fiesel-wo.js`.
 
