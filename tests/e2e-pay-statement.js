@@ -53,7 +53,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
     ok(/Anarchy Logistics Ltd/.test(s.txt) && /9716 62 Ave/.test(s.txt) && /Grande Prairie/.test(s.txt), part + ': company header with address');
     ok(/Dana Driver/.test(s.txt), part + ': driver name');
     ok(s.print, part + ': Print / Save as PDF button');
-    ok(!/FSC|fuel surcharge/i.test(s.txt), part + ': no FSC on the statement');
+    ok(!/FSC|fuel surcharge/i.test(s.txt.replace(/pre-FSC/gi, '')), part + ': no FSC on the statement');
     ok(!/\$200\.00\/h|\$150\.00\/h|\$800\.00|\$850\.00|Truck share|Line-haul/i.test(s.txt), part + ': no client rates, billed amounts or truck share');
     ok(/27% of cube \+ hourly \+ wait \+ chain-ups/.test(s.basis), part + ': pay basis (' + s.basis + ')');
   }
@@ -111,7 +111,7 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
   let e1 = await stmt(ym, '16-end');
   ok(/TEST fuel card B/i.test(e1.sum) && !/TEST fuel card A/i.test(e1.sum), '16th-end statement has only the 16th-end deduction');
   ok(e1.gross === '$324.00' && e1.gst === '$16.20' && e1.sub === '$340.20' && e1.net === '$289.95', '16th-end: 324.00 + 16.20 = 340.20 − 50.25 = net $289.95 (' + [e1.gross, e1.gst, e1.sub, e1.net].join(', ') + ')');
-  ok(!/FSC|fuel surcharge/i.test(m1.txt) && !/\$200\.00\/h|\$150\.00\/h|Truck share|Line-haul/i.test(m1.txt), 'with GST and deductions: still no FSC, client rates, billed amounts or truck share');
+  ok(!/FSC|fuel surcharge/i.test(m1.txt.replace(/pre-FSC/gi, '')) && !/\$200\.00\/h|\$150\.00\/h|Truck share|Line-haul/i.test(m1.txt), 'with GST and deductions: still no FSC, client rates, billed amounts or truck share');
 
   // fuel statement arrived after the 1st-15th pay: move that deduction to the next period (16th-end)
   await payPage();

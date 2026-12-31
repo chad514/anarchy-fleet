@@ -7,8 +7,8 @@
   'use strict';
   var SAFETY = ['worker_records', 'tickets', 'documents', 'bulletins', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'courses', 'course_keys', 'course_attempts', 'training_records', 'wallet_cards'];
-  var TABLES = ['profiles', 'worker_names', 'settings', 'lease_company_settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_deductions', 'driver_pay_reimbursements', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
-  var PUSH_ORDER = ['bug_reports', 'settings', 'lease_company_settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_deductions', 'driver_pay_reimbursements', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
+  var TABLES = ['profiles', 'worker_names', 'settings', 'lease_company_settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'lane_location_hints', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_deductions', 'driver_pay_reimbursements', 'pay_billing_discrepancies', 'driver_pay_access', 'driver_line_haul_lanes', 'driver_customer_pay_rates', 'driver_ticket_pay', 'load_ticket_import', 'nordic_invoices', 'nordic_month_payments', 'bug_reports'].concat(SAFETY);
+  var PUSH_ORDER = ['bug_reports', 'settings', 'lease_company_settings', 'units', 'maintenance_schedules', 'maintenance_logs', 'maintenance_log_costs', 'maintenance_log_full_text', 'office_notes_full_text', 'inspections', 'defects', 'defect_repair_costs', 'work_orders', 'work_order_costs', 'driver_equipment', 'binder_docs', 'load_tickets', 'customer_rates', 'customer_axle_rates', 'lane_rates', 'load_ticket_rates', 'driver_pay_settings', 'driver_pay_deductions', 'driver_pay_reimbursements', 'pay_billing_discrepancies', 'driver_pay_access', // parents before children; lane_location_hints, driver_line_haul_lanes, driver_customer_pay_rates, driver_ticket_pay, worker_names, load_ticket_import, nordic_invoices and nordic_month_payments are pull-only
     'worker_records', 'tickets', 'documents', 'bulletins', 'courses', 'course_keys', 'acknowledgements', 'meetings', 'hazard_assessments', 'incidents',
     'corrective_actions', 'course_attempts', 'training_records', 'wallet_cards'];
   var BUCKET = 'inspection-photos'; // private Supabase Storage bucket for defect photos + signatures
@@ -30,6 +30,7 @@
     driver_pay_settings: ['id', 'driver_id', 'pay_percent', 'updated_by', 'deleted', 'created_at', 'updated_at'],
     driver_pay_deductions: ['id', 'driver_id', 'pay_period_start', 'amount', 'type', 'note', 'created_by', 'deleted', 'created_at', 'updated_at'], // fleet_59 / fleet_63: fuel card deductions; drivers read their own rows
     driver_pay_reimbursements: ['id', 'driver_id', 'receipt_date', 'pay_period_start', 'description', 'amount', 'receipt_path', 'status', 'reviewed_by', 'reviewed_at', 'created_by', 'deleted', 'created_at', 'updated_at'], // fleet_63
+    pay_billing_discrepancies: ['id', 'driver_id', 'ticket_id', 'pay_period_start', 'paid_base', 'approved_billing', 'deduct_amount', 'status', 'deduction_id', 'note', 'created_by', 'reviewed_by', 'reviewed_at', 'deleted', 'created_at', 'updated_at'], // fleet_67: admin-only pending billing adjustments
     driver_pay_access: ['id', 'driver_id', 'can_see_rates', 'pay_type', 'hourly_wage', 'updated_by', 'deleted', 'created_at', 'updated_at'], // admin writes; the employee only reads their own row
     driver_line_haul_lanes: ['id', 'customer', 'from_location', 'to_location', 'axles', 'basis', 'rate_m3', 'rate_hour', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'effective_date', 'deleted', 'created_at', 'updated_at'],
@@ -81,6 +82,7 @@
     work_orders: { status: 'open', wo_prefix: 'WO', defect_ids: [], schedule_ids: [], other_items: [], service_checklist: [], file_paths: [] },
     load_tickets: { loads: 1, chain_ups: 0, photo_paths: [], status: 'submitted' },
     driver_pay_reimbursements: { status: 'pending' },
+    pay_billing_discrepancies: { status: 'pending' },
     customer_rates: { basis: 'both', is_default: false, fsc_type: 'none', other_charges: [], confidence: 'known' },
     lane_rates: { basis: 'both', confidence: 'known' },
     customer_axle_rates: { basis: 'both', confidence: 'known' },
@@ -131,7 +133,7 @@
   // Bump IDB_VERSION whenever a new table/store is added so existing devices
   // run onupgradeneeded and create the store. Never raise this in a way that
   // deletes object stores — only add missing ones.
-  var IDB_VERSION = 23; // driver_pay_reimbursements (fleet_63); v22 // driver_pay_deductions (fleet_59); v20 // office_notes_full_text (fleet_55); v19 // maintenance_log_full_text (fleet_54); v18 // work_orders + work_order_costs (fleet_52); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
+  var IDB_VERSION = 24; // pay_billing_discrepancies (fleet_67); v23 // driver_pay_reimbursements (fleet_63); v22 // driver_pay_deductions (fleet_59); v20 // office_notes_full_text (fleet_55); v19 // maintenance_log_full_text (fleet_54); v18 // work_orders + work_order_costs (fleet_52); v17 bug_reports (fleet_40); v53 added load_ticket_import, nordic_invoices, nordic_month_payments; v49 added driver_pay_access; v47 added worker_names
   function hasStore(db, name) {
     return !!(db && db.objectStoreNames && db.objectStoreNames.contains(name));
   }

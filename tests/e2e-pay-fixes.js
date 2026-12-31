@@ -85,7 +85,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
 
   await go(D.p, '#/my-pay?month=2026-12', '#lt-pay-statement');
   const kylePay = await D.p.evaluate(() => document.querySelector('main').textContent);
-  ok(/ARC-1/.test(kylePay) && /\$376\.57/.test(kylePay) && !/\$197\.12/.test(kylePay) && !/FSC|fuel surcharge/i.test(kylePay), 'submitted Arc hourly ticket with no lane is priced from the card: driver pay $376.57, no client rate');
+  ok(/ARC-1/.test(kylePay) && /\$376\.57/.test(kylePay) && !/\$197\.12/.test(kylePay) && !/FSC|fuel surcharge/i.test(kylePay.replace(/pre-FSC/gi, '')), 'submitted Arc hourly ticket with no lane is priced from the card: driver pay $376.57, no client rate');
 
   const B = await mk();
   await go(B.p, '', 'form[data-form=login]');
@@ -104,7 +104,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   ok(stmt.gross === '$4,339.38', 'Bryce Dec 1–15 pay subtotal is period revenue $17,357.50 × 25% = $4,339.38 (got ' + stmt.gross + ')');
   ok(stmt.gst === '$216.97', 'GST 5% is on gross pay only: $216.97 (got ' + stmt.gst + ')');
   ok(/Gloves/.test(stmt.reimb) && stmt.net === '$4,596.35', 'approved reimbursement is added after total pay and is not in GST (net ' + stmt.net + ')');
-  ok(!/FSC|fuel surcharge/i.test(stmt.txt), 'Bryce statement shows no FSC');
+  ok(!/FSC|fuel surcharge/i.test(stmt.txt.replace(/pre-FSC/gi, '')), 'Bryce statement shows no FSC');
 
   await go(A.p, '#/load/' + kyleTicket, '#lt-rates');
   const adminFsc = await A.p.evaluate(() => {

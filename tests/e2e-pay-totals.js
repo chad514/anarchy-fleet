@@ -74,7 +74,7 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
     theme: document.documentElement.getAttribute('data-theme'),
     rates: __fleet.store.list('load_ticket_rates').length,
     own: (__fleet.store.list('driver_ticket_pay') || []).filter(r => r.matched).map(r => ({ pay: +r.driver_pay, base: r.pay_base == null ? null : +r.pay_base, hourly: r.hourly == null ? null : +r.hourly, wait: r.wait == null ? null : +r.wait, cube: r.cube == null ? null : +r.cube })),
-    fsc: /FSC|fuel surcharge/i.test(document.querySelector('main').textContent)
+    fsc: /FSC|fuel surcharge/i.test(document.querySelector('main').textContent.replace(/pre-FSC/gi, ''))
   }));
   ok(my.view === 'employee' && my.theme === 'dark', 'My pay is open in employee view and dark mode');
   ok(/Cube\$7,380\.00/.test(my.totals.replace(/\s/g, '')) && /Hourly\$7,040\.00/.test(my.totals.replace(/\s/g, '')) && /Wait\$375\.00/.test(my.totals.replace(/\s/g, '')), 'My pay lists Cube $7,380, Hourly $7,040, Wait $375');

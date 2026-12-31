@@ -104,7 +104,7 @@ const phoneShot = async (p, name) => {
   ok(/Tickets3/.test(st.totals) && /84/.test(st.totals), 'statement counts 3 tickets and 84 m³');
   ok(!/no rate/.test(st.main), 'the submitted no-lane hourly ticket is priced from the customer card');
   ok(!/Example data/.test(st.main), 'no example-data label on the live statement');
-  ok(!/FSC|fuel surcharge/i.test(st.main), 'no FSC on the statement');
+  ok(!/FSC|fuel surcharge/i.test(st.main.replace(/pre-FSC/gi, '')), 'no FSC on the statement');
   await phoneShot(A.p, 'brandon-pay-statement');
 
   // Driver phone: hourly lane works for the driver, and (fleet_50, bug 347118c5) so does the special-rate hourly ticket,
@@ -128,7 +128,7 @@ const phoneShot = async (p, name) => {
   ok(/My pay \(27%\)\s*\$237\.60/.test(dbox) && !/no rate/.test(dbox) && !/\$215|\$150\.00|FSC/i.test(dbox), 'driver ticket page: My pay (27%) $237.60, no rates, no FSC');
   await phoneShot(B.p, 'hourly-override-driver-ticket');
   await go(B.p, '#/my-pay', '#lt-pay-statement');
-  ok(await B.p.evaluate(() => !/FSC|fuel surcharge|Example data/i.test(document.querySelector('main').textContent) && __fleet.store.list('load_ticket_rates').length === 0), 'driver sees no FSC and holds no raw ticket rates');
+  ok(await B.p.evaluate(() => !/FSC|fuel surcharge|Example data/i.test(document.querySelector('main').textContent.replace(/pre-FSC/gi, '')) && __fleet.store.list('load_ticket_rates').length === 0), 'driver sees no FSC and holds no raw ticket rates');
   ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); return r.length > 0 && r.every(x => !('rate_hour' in x) && !('rate_m3' in x) && !('fsc_value' in x)); }), 'driver phone own-pay rows carry no rate or FSC fields');
   ok(await B.p.evaluate(() => { const r = __fleet.store.list('driver_ticket_pay'); const ov = r.find(x => x.matched && +x.driver_pay === 237.6); return ov && +ov.pay_base === 880 && +ov.hourly === 430 && +ov.wait === 450; }), 'fleet_64: own-pay row for the special-rate hourly ticket carries pay base $880, hourly $430, wait $450');
   await phoneShot(B.p, 'hourly-override-driver-mypay');

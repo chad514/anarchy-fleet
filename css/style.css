@@ -1155,6 +1155,9 @@ tr.log-wo:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .ded-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.3rem .6rem}
 #ded-add,#rmb-add{border-top:1px solid var(--line,#e5e7eb);padding-top:.6rem;margin-top:.4rem}
 .pay-stmt .ps-sum-reimb th,.pay-stmt .ps-sum-reimb td{color:inherit}
+.bill-detail-body{margin:.35rem 0;font-size:.9rem}
+#lt-pay-summary .ps-sum{justify-content:stretch}
+#lt-pay-summary .ps-sum-tbl{width:100%}
 /* On screen, the pay statement follows dark mode. Print / PDF stays paper-like. */
 @media screen{
   html[data-theme=dark] .print-page.pay-stmt,html[data-theme=dark] .pay-stmt{background:var(--bg);color:var(--text)}

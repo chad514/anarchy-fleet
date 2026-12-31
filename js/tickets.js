@@ -2709,7 +2709,7 @@
     function payStatementPicker(uid, ym, base, part) {
       part = payPartOf({ part: part });
       return '<form data-form="lt-pay-stmt" data-driver="' + esc(uid) + '" data-month="' + esc(ym) + '" data-base="' + esc(base) + '" class="card" id="lt-pay-stmt-pick">' +
-        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Changing Period also filters the deductions list below. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
+        '<b>Pay statement</b><p class="muted" style="margin:.25rem 0 .5rem">Printable statement of this driver\'s own pay for ' + esc(monthLabel(ym)) + ': the whole month, the 1st – 15th or the 16th – end of month. Changing Period also filters the adjustments list below. Shows only this driver\'s own pay, so it is safe to hand to the driver.</p>' +
         C.select('Period', 'part', STMT_PARTS, part) +
         '<div class="actions"><button class="btn" id="lt-pay-stmt-btn">🧾 Pay statement</button></div></form>';
     }
@@ -2779,29 +2779,12 @@
         '<div class="ps-card ps-card-tot"><div class="ps-card-top"><b>Gross pay · ' + tot.n + ' ticket' + (tot.n === 1 ? '' : 's') + '</b><b class="ps-card-pay">' + money(tot.pay) + '</b></div>' +
         '<div class="ps-card-q">' + esc([(n2(tot.m3) || '0') + ' m³', (n2(tot.hours) || '0') + ' h', 'wait ' + (n2(tot.wait) || '0') + ' h', (tot.chain || '0') + ' chain-ups'].join(' · ')) + '</div></div></div>';
       var head = '<thead><tr><th>Date</th><th>Ticket #</th><th>Unit / trailer</th><th>Customer</th><th>From → to</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th><th class="num">Pay</th></tr></thead>';
-      // SAMPLE v85: pay subtotal + GST 5% = subtotal; minus deductions = total pay.
-      // Approved reimbursements are not taxable pay and are not in the GST base. They are added after total pay.
-      var gross = r2(tot.pay), gst = r2(gross * GST_RATE), sub = r2(gross + gst);
-      var deds = stmtDeductions(uid, ym, part), dedTot = r2(deds.reduce(function (a, x) { return a + (+x.amount || 0); }, 0));
-      var totalPay = r2(sub - dedTot);
-      var reimbs = stmtReimbursements(uid, ym, part).filter(function (x) { return x.status === 'approved'; });
-      var reimbTot = r2(reimbs.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)), net = r2(totalPay + reimbTot);
+      // v118: truck revenue (pre-FSC), % share, adjustments, GST 5% on the subtotal after adjustments, then total pay.
+      // Fuel card amounts are stored GST-included; the statement shows stored / 1.05 so the total still equals share × 1.05 − full fuel.
+      // Approved reimbursements stay after total pay and are never in the GST base. Pending billing discrepancies are not on this statement.
+      var figs = stmtPayFigures(uid, ym, part, { tot: tot, periodBase: periodBase, periodOk: periodOk, hourly: hourly, pct: pct });
       var gstNo = String(st.gst_number || GST_NO_DEFAULT).trim();
-      var dedLabel = function (x) { return esc(dedText(x)) + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
-      var reimbLabel = function (x) { return esc(x.description || 'Reimbursement') + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
-      var paySummary = '<div class="ps-sum" id="pay-stmt-sum"><table class="ps-sum-tbl"><tbody>' +
-        '<tr><th>Pay subtotal</th><td class="num" id="pay-stmt-gross">' + money(gross) + '</td></tr>' +
-        '<tr><th>GST (5%) <span class="muted ps-gstno" id="pay-stmt-gstno">GST # ' + esc(gstNo) + '</span></th><td class="num" id="pay-stmt-gst">' + money(gst) + '</td></tr>' +
-        '<tr class="ps-sum-sub"><th>Subtotal</th><td class="num" id="pay-stmt-subtotal">' + money(sub) + '</td></tr>' +
-        (deds.length ? deds.map(function (x) { return '<tr class="ps-sum-ded"><th>Less: ' + dedLabel(x) + '</th><td class="num">−' + money(x.amount) + '</td></tr>'; }).join('') +
-          (deds.length > 1 ? '<tr class="ps-sum-ded"><th>Total deductions</th><td class="num" id="pay-stmt-dedtotal">−' + money(dedTot) + '</td></tr>' : '')
-          : '<tr class="ps-sum-ded"><th>Less: deductions</th><td class="num muted">none</td></tr>') +
-        '<tr class="ps-sum-sub"><th>Total pay</th><td class="num" id="pay-stmt-totalpay">' + money(totalPay) + '</td></tr>' +
-        (reimbs.length ? reimbs.map(function (x) { return '<tr class="ps-sum-reimb"><th>Reimbursements: ' + reimbLabel(x) + '</th><td class="num">+' + money(x.amount) + '</td></tr>'; }).join('') +
-          (reimbs.length > 1 ? '<tr class="ps-sum-reimb"><th>Total reimbursements</th><td class="num" id="pay-stmt-reimbtotal">+' + money(reimbTot) + '</td></tr>' : '')
-          : '<tr class="ps-sum-reimb"><th>Reimbursements</th><td class="num muted" id="pay-stmt-reimbtotal">none</td></tr>') +
-        '</tbody></table></div>' +
-        '<div class="ps-total-box"><span>Amount payable</span><b id="pay-stmt-net">' + money(net) + '</b></div>';
+      var paySummary = stmtSummaryHtml(figs, gstNo, part);
       var html = '<div class="print-page pay-stmt" id="pay-stmt"><div class="no-print actions"><button onclick="window.print()" id="pay-stmt-print">🖨 Print / Save as PDF</button><a class="btn sec" href="' + esc(back) + '">Back to pay</a></div>' +
         '<div class="print-head ps-head"><div class="ps-co">' + (logo ? '<img src="' + esc(logo) + '" alt="logo">' : '') + '<div><h1>' + esc(st.company_name || 'Anarchy Logistics Ltd') + '</h1>' + addr.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div></div><div class="ps-doctitle">Driver pay<br>statement</div></div>' +
         
@@ -2824,9 +2807,85 @@
       try { document.title = 'Pay statement - ' + name + ' - ' + rg.label; } catch (e) { }
     }
 
-    // ---------- SAMPLE v85 (Chad, Dec 21): GST 5% on driver pay + deductions (fuel card) on the pay statement ----------
-    // Pay subtotal + 5% GST = subtotal; minus the deductions for the pay period = total pay. A deduction is the full card amount (GST included,
-    // no GST math on deductions). Approved reimbursements are added after total pay and are not part of GST or taxable pay.
+    // ---------- v85 / v118: GST 5% on driver pay after adjustments ----------
+    // Fuel card deductions are stored at the full Max Fuel amount including GST. Adjustments show fuel without GST (stored / 1.05).
+    // Non-fuel adjustments show as entered. GST 5% is on the subtotal after adjustments. Reimbursements stay after total pay.
+    function isFuelDed(r) { return String((r && r.type) || 'Fuel card') === 'Fuel card'; }
+    function adjAmount(r) { var a = +((r && r.amount) || 0); return isFuelDed(r) ? r2(a / 1.05) : r2(a); }
+    function stmtPayFigures(uid, ym, part, seed) {
+      seed = seed || {};
+      var hourly = seed.hourly != null ? seed.hourly : payType(uid) === 'hourly';
+      var pct = seed.pct != null ? seed.pct : payPercent(uid);
+      var tot = seed.tot, periodBase = seed.periodBase, periodOk = seed.periodOk;
+      if (!tot) {
+        var built = stmtPeriodPay(uid, ym, part);
+        tot = built.tot; periodBase = built.periodBase; periodOk = built.periodOk; hourly = built.hourly; pct = built.pct;
+      }
+      var share = r2(tot.pay);
+      var deds = stmtDeductions(uid, ym, part);
+      var adjs = deds.map(function (x) { return { row: x, amount: adjAmount(x) }; });
+      var adjTot = r2(adjs.reduce(function (a, x) { return a + x.amount; }, 0));
+      var afterAdj = r2(share - adjTot);
+      var gst = r2(afterAdj * GST_RATE);
+      var totalPay = r2(afterAdj + gst);
+      var reimbs = stmtReimbursements(uid, ym, part).filter(function (x) { return x.status === 'approved'; });
+      var reimbTot = r2(reimbs.reduce(function (a, x) { return a + (+x.amount || 0); }, 0));
+      return { hourly: hourly, pct: pct, revenue: (!hourly && periodOk) ? r2(periodBase) : null, share: share, deds: deds, adjs: adjs, adjTot: adjTot,
+        afterAdj: afterAdj, gst: gst, totalPay: totalPay, reimbs: reimbs, reimbTot: reimbTot, net: r2(totalPay + reimbTot) };
+    }
+    function stmtPeriodPay(uid, ym, part) {
+      var rg = stmtRange(ym, part);
+      var hourly = payType(uid) === 'hourly', pct = payPercent(uid);
+      var list = all().filter(function (t) { var d = String(t.ticket_date || ''); return t.driver_id === uid && d >= rg.from && d <= rg.to; });
+      var paid = [], periodBase = 0, periodOk = !hourly && pct != null;
+      list.forEach(function (t) {
+        var info = payFor(t, uid), pay = null, baseAmt = null;
+        if (info.history) {
+          if (isSepTicket(t)) return;
+          pay = importedStmtPay(t, uid);
+          var irow = S().get('load_ticket_import', t.id);
+          if (!hourly && irow && !irow.deleted) baseAmt = (+irow.line_amount || 0) + (+irow.wait_amount || 0) + (+irow.chain_up_amount || 0);
+        } else if (info.unpaid) return;
+        else {
+          pay = info.pending ? null : info.pay;
+          if (!hourly && info.base != null) baseAmt = +info.base;
+        }
+        if (pay == null || pay === '') return;
+        if (baseAmt == null) periodOk = false; else periodBase += baseAmt;
+        paid.push({ t: t, pay: +pay || 0 });
+      });
+      var tot = { n: paid.length, m3: 0, hours: 0, wait: 0, chain: 0, pay: 0 };
+      paid.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.wait += +r.t.wait_hours || 0; tot.chain += +r.t.chain_ups || 0; tot.pay += r.pay; });
+      periodBase = r2(periodBase);
+      tot.pay = (!hourly && periodOk) ? r2(periodBase * pct / 100) : r2(tot.pay);
+      return { hourly: hourly, pct: pct, periodBase: periodBase, periodOk: periodOk, tot: tot };
+    }
+    function stmtSummaryHtml(figs, gstNo, part) {
+      var pctLbl = figs.pct == null ? 'not set' : (r2(figs.pct) + '%');
+      var dedLabel = function (x) { return esc(dedText(x)) + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
+      var reimbLabel = function (x) { return esc(x.description || 'Reimbursement') + (part === 'month' ? ' <span class="muted">(' + esc(periodLabelOf(x.pay_period_start)) + ')</span>' : ''); };
+      return '<div class="ps-sum" id="pay-stmt-sum"><table class="ps-sum-tbl"><tbody>' +
+        (figs.revenue != null ? '<tr><th>Total truck revenue (pre-FSC)</th><td class="num" id="pay-stmt-revenue">' + money(figs.revenue) + '</td></tr>' : '') +
+        '<tr><th>' + (figs.hourly ? 'Pay' : ('Share (' + esc(pctLbl) + ')')) + '</th><td class="num" id="pay-stmt-gross">' + money(figs.share) + '</td></tr>' +
+        (figs.adjs.length ? figs.adjs.map(function (x) { return '<tr class="ps-sum-ded"><th>Adjustments: ' + dedLabel(x.row) + '</th><td class="num" id="pay-stmt-adj-' + esc(x.row.id) + '">−' + money(x.amount) + '</td></tr>'; }).join('') +
+          '<tr class="ps-sum-ded"><th>Adjustments subtotal</th><td class="num" id="pay-stmt-adjtotal">−' + money(figs.adjTot) + '</td></tr>'
+          : '<tr class="ps-sum-ded"><th>Adjustments</th><td class="num muted" id="pay-stmt-adjtotal">none</td></tr>') +
+        '<tr class="ps-sum-sub"><th>Subtotal after adjustments</th><td class="num" id="pay-stmt-subtotal">' + money(figs.afterAdj) + '</td></tr>' +
+        '<tr><th>GST (5%) <span class="muted ps-gstno" id="pay-stmt-gstno">GST # ' + esc(gstNo || GST_NO_DEFAULT) + '</span></th><td class="num" id="pay-stmt-gst">' + money(figs.gst) + '</td></tr>' +
+        '<tr class="ps-sum-sub"><th>Total pay</th><td class="num" id="pay-stmt-totalpay">' + money(figs.totalPay) + '</td></tr>' +
+        (figs.reimbs.length ? figs.reimbs.map(function (x) { return '<tr class="ps-sum-reimb"><th>Reimbursements: ' + reimbLabel(x) + '</th><td class="num">+' + money(x.amount) + '</td></tr>'; }).join('') +
+          (figs.reimbs.length > 1 ? '<tr class="ps-sum-reimb"><th>Total reimbursements</th><td class="num" id="pay-stmt-reimbtotal">+' + money(figs.reimbTot) + '</td></tr>' : '')
+          : '<tr class="ps-sum-reimb"><th>Reimbursements</th><td class="num muted" id="pay-stmt-reimbtotal">none</td></tr>') +
+        '</tbody></table></div>' +
+        '<div class="ps-total-box"><span>Amount payable</span><b id="pay-stmt-net">' + money(figs.net) + '</b></div>';
+    }
+    function payPageSummaryCard(uid, ym, part) {
+      var figs = stmtPayFigures(uid, ym, part);
+      var gstNo = String((C.DB.settings || {}).gst_number || GST_NO_DEFAULT).trim();
+      return '<div class="card pay-stmt" id="lt-pay-summary"><b>Pay statement totals</b>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Same totals as the printable statement for this period. Fuel card lines are shown without GST.</p>' +
+        stmtSummaryHtml(figs, gstNo, part).replace(/pay-stmt-/g, 'pay-page-') + '</div>';
+    }
     // pay_period_start is the 1st (1st-15th pay) or the 16th (16th-end pay); a whole-month statement takes both.
     // A fuel statement that arrives after pay is moved to the next pay period. Admin only (fleet_59 table is admin-only).
     var GST_RATE = 0.05, GST_NO_DEFAULT = '729736512 RT0001';
@@ -2870,7 +2929,7 @@
     }
     // v94 fix (Chad, Dec 23: 'There is no drop down options. Put a couple in like fuel, repairs, miscellaneous'). Type was a text box
     // with a datalist holding only 'Fuel card', and Android showed no choices. It is now a real select with these three.
-    var DED_TYPES = ['Fuel card', 'Repairs', 'Miscellaneous'];
+    var DED_TYPES = ['Fuel card', 'Repairs', 'Miscellaneous', 'Billing'];
     function dedTypeChoices(cur) {
       var l = DED_TYPES.slice();
       if (cur && l.indexOf(cur) < 0) l.push(cur); // an older deduction with another type keeps it unless the admin picks another
@@ -2905,6 +2964,75 @@
         '<p class="muted" style="margin:.25rem 0 .5rem">Taken off this pay statement for ' + esc(periodTxt) + '. Full card amount, GST included.' + (readOnly ? '' : ' If the fuel statement comes in after pay, move the deduction to the next period.') + '</p>' +
         (list.length ? '<ul class="ded-list" id="ded-list">' + rows + '</ul>' : '<p class="muted" id="ded-none">No deductions for this pay period.</p>') +
         (readOnly ? '' : '<form data-form="ded-add" data-driver="' + esc(uid) + '" id="ded-add"><b>Add a deduction</b>' + dedFields(null, cur) + '<div class="actions"><button class="btn" id="ded-add-btn">Add deduction</button></div></form>') + '</div>';
+    }
+    function billingOf(uid) {
+      return (S().list('pay_billing_discrepancies') || []).filter(function (r) { return r && !r.deleted && r.driver_id === uid; })
+        .sort(function (a, b) { return dedDay(a.pay_period_start).localeCompare(dedDay(b.pay_period_start)) || String(a.created_at || '').localeCompare(String(b.created_at || '')); });
+    }
+    function stmtBillingPending(uid, ym, part) {
+      return billingOf(uid).filter(function (r) {
+        if (r.status !== 'pending') return false;
+        var p = dedDay(r.pay_period_start);
+        if (p.slice(0, 7) !== ym) return false;
+        if (part === '1-15') return +p.slice(8, 10) === 1;
+        if (part === '16-end') return +p.slice(8, 10) === 16;
+        return true;
+      });
+    }
+    function ticketPaidBase(t, uid) {
+      var info = payFor(t, uid);
+      if (info && info.base != null) return r2(info.base);
+      return null;
+    }
+    function billingDeductAmount(uid, paidBase, approved) {
+      var shortfall = r2((+paidBase || 0) - (+approved || 0));
+      if (!(shortfall > 0)) return null;
+      if (payType(uid) === 'hourly') return shortfall;
+      var pct = payPercent(uid);
+      if (pct == null) return null;
+      return r2(shortfall * pct / 100);
+    }
+    function billingCard(uid, ym, part) {
+      if (!(C.isAdmin && C.isAdmin()) || !admin()) return '';
+      part = payPartOf({ part: part });
+      var pending = stmtBillingPending(uid, ym, part);
+      var pendingTot = r2(pending.reduce(function (a, x) { return a + (+x.deduct_amount || 0); }, 0));
+      var rg = stmtRange(ym, part);
+      var tickets = all().filter(function (t) { var d = String(t.ticket_date || ''); return t.driver_id === uid && d >= rg.from && d <= rg.to && !isHistory(t); })
+        .sort(function (a, b) { return String(a.ticket_date).localeCompare(String(b.ticket_date)); });
+      var ticketOpts = tickets.map(function (t) { return [t.id, (t.ticket_number || 'Ticket') + ' · ' + (t.ticket_date || '')]; });
+      var rows = pending.map(function (r) {
+        var t = S().get('load_tickets', r.ticket_id) || {};
+        var p = dedDay(r.pay_period_start);
+        return '<li class="ded-item" data-bill="' + esc(r.id) + '"><div class="ded-top"><b>Ticket #' + esc(t.ticket_number || '') + '</b><b class="ded-amt">' + money(r.deduct_amount) + '</b></div>' +
+          '<div class="muted">Pending · pay period ' + esc(periodLabelOf(p)) + '</div>' +
+          '<details class="ded-edit bill-detail"><summary>Ticket detail</summary>' +
+          '<div class="bill-detail-body" id="bill-detail-' + esc(r.id) + '">' +
+          '<div>Ticket #' + esc(t.ticket_number || '—') + ' · ' + esc(t.ticket_date || '') + '</div>' +
+          '<div>Paid out on (pre-FSC): ' + money(r.paid_base) + '</div>' +
+          '<div>Client approved billing (pre-FSC): ' + money(r.approved_billing) + '</div>' +
+          '<div>Pay subject to approval: ' + money(r.deduct_amount) + '</div>' +
+          (r.note ? '<div class="muted">' + esc(r.note) + '</div>' : '') +
+          '</div></details>' +
+          '<div class="actions ded-acts">' +
+          '<button type="button" class="btn sm" data-act="bill-approve" data-id="' + esc(r.id) + '" data-period="' + esc(p) + '">Approve — this period</button>' +
+          '<button type="button" class="btn sm sec" data-act="bill-approve" data-id="' + esc(r.id) + '" data-period="' + esc(nextPeriodStart(p)) + '">Approve — next period</button>' +
+          '</div></li>';
+      }).join('');
+      var form = ticketOpts.length
+        ? '<form data-form="bill-add" data-driver="' + esc(uid) + '" data-month="' + esc(ym) + '" data-part="' + esc(part) + '" id="bill-add"><b>Record client approved billing</b>' +
+          '<p class="muted">If the client approved less than the ticket was paid out on, a pending line is added. It is not deducted until you approve it.</p>' +
+          '<div class="ded-fields">' + C.select('Ticket', 'ticket_id', ticketOpts, ticketOpts[0][0]) +
+          C.field('Client approved billing ($)', 'approved_billing', '', { type: 'number', step: '0.01', required: true, extra: 'min="0" inputmode="decimal"' }) +
+          C.field('Note', 'note', '', { placeholder: 'optional' }) + '</div>' +
+          '<div class="actions"><button class="btn" id="bill-add-btn">Save approved billing</button></div></form>'
+        : '<p class="muted">No tickets in this period to compare.</p>';
+      return '<div class="card" id="lt-billing-pending"><b>Billing adjustments (pending)</b>' +
+        '<p class="muted" style="margin:.25rem 0 .5rem">Admin only. Shown here until you approve. Not on the printable statement, PDF, or the driver\'s pay page.</p>' +
+        (pending.length
+          ? '<div class="ded-top" id="bill-pending-total"><b>Pay subject to approval to deduct</b><b>' + money(pendingTot) + '</b></div><ul class="ded-list" id="bill-list">' + rows + '</ul>'
+          : '<p class="muted" id="bill-none">No pending billing adjustments for this pay period.</p>') +
+        form + '</div>';
     }
     function reimbursementsOf(uid) {
       return (S().list('driver_pay_reimbursements') || []).filter(function (r) { return r && !r.deleted && r.driver_id === uid; })
@@ -3053,6 +3181,39 @@
       if (!window.confirm('Delete this reimbursement (' + (r.description || '') + ', ' + money(r.amount) + ')?')) return;
       S().remove('driver_pay_reimbursements', r.id).then(function () { C.flash('ok', 'Reimbursement deleted.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
     };
+    C.forms['bill-add'] = function (f, d) {
+      if (!(C.isAdmin && C.isAdmin()) || !admin()) return;
+      var uid = f.getAttribute('data-driver'), ym = f.getAttribute('data-month'), part = f.getAttribute('data-part') || 'month';
+      var tid = String(d.ticket_id || ''), approved = d.approved_billing === '' || d.approved_billing == null ? null : r2(+String(d.approved_billing).replace(/[$,\s]/g, ''));
+      var t = S().get('load_tickets', tid);
+      if (!t || t.driver_id !== uid) return C.flash('err', 'Pick a ticket for this driver.');
+      if (approved == null || isNaN(approved) || approved < 0) return C.flash('err', 'Enter the client approved billing amount.');
+      var paid = ticketPaidBase(t, uid);
+      if (paid == null) return C.flash('err', 'This ticket has no pay base yet.');
+      if (!(approved < paid)) return C.flash('err', 'Approved billing is not lower than what the ticket was paid out on.');
+      var deduct = billingDeductAmount(uid, paid, approved);
+      if (deduct == null || !(deduct > 0)) return C.flash('err', 'Could not work out the pay to deduct. Check the driver pay %.');
+      var per = periodStartOf(t.ticket_date);
+      var existing = billingOf(uid).filter(function (r) { return r.ticket_id === tid && r.status === 'pending'; })[0];
+      var row = existing ? Object.assign({}, existing) : { id: window.FleetSync.uuid(), driver_id: uid, ticket_id: tid, created_by: me().id, deleted: false };
+      row.pay_period_start = per; row.paid_base = paid; row.approved_billing = approved; row.deduct_amount = deduct;
+      row.status = 'pending'; row.note = String(d.note || '').trim() || null; row.deduction_id = null;
+      S().save('pay_billing_discrepancies', row)
+        .then(function () { C.flash('ok', 'Pending billing adjustment saved. It is not deducted until you approve it.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
+    C.acts['bill-approve'] = function (el) {
+      if (!(C.isAdmin && C.isAdmin()) || !admin()) return;
+      var r = S().get('pay_billing_discrepancies', el.dataset.id); if (!r || r.status !== 'pending') return;
+      var per = dedPeriod(el.dataset.period) || dedDay(r.pay_period_start);
+      var t = S().get('load_tickets', r.ticket_id) || {};
+      var dedId = window.FleetSync.uuid();
+      S().save('driver_pay_deductions', { id: dedId, driver_id: r.driver_id, pay_period_start: per, amount: r2(r.deduct_amount),
+        type: 'Billing', note: 'Ticket #' + (t.ticket_number || '') + ' billing adjustment', created_by: me().id, deleted: false })
+        .then(function () {
+          return S().save('pay_billing_discrepancies', Object.assign({}, r, { status: 'approved', deduction_id: dedId, pay_period_start: per, reviewed_by: me().id, reviewed_at: new Date().toISOString() }));
+        })
+        .then(function () { C.flash('ok', 'Billing adjustment approved and deducted for ' + periodLabelOf(per) + '.'); C.render(); S().sync().catch(function () {}); }).catch(function (e) { C.flash('err', C.errText(e)); });
+    };
 
     function pagePay(q, driverId) {
       var uid = driverId || (me() && me().id);
@@ -3120,7 +3281,9 @@
         '<p class="page-lead">' + lead + '</p>' +
         '<form data-form="lt-pay-month" data-base="' + esc(base) + '" data-part="' + esc(part) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
         (seePay ? payStatementPicker(uid, ym, base, part) : '') +
+        (seePay ? payPageSummaryCard(uid, ym, part) : '') +
         (seePay ? deductionsCard(uid, ym, part, !(C.isAdmin && C.isAdmin())) : '') +
+        (seePay && C.isAdmin && C.isAdmin() && admin() && /^#\/driver-pay\//.test(location.hash || '') ? billingCard(uid, ym, part) : '') +
         (seePay ? reimbursementsCard(uid, ym, part, !!(C.isAdmin && C.isAdmin())) : '') +
         (s.type === 'hourly' ? '' : payPctEditor(uid)) + totals + (s.type !== 'hourly' && s.rates && s.line ? payPie(s.pay, s.truck) : '') +
         (isOwn ? '<p class="lt-income-link"><a class="btn sec" href="#/my-income?year=' + esc(String(ym).slice(0, 4)) + '" id="lt-my-income-link">My income – ' + esc(String(ym).slice(0, 4)) + ' →</a></p>' : '') + table);

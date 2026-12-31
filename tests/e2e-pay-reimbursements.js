@@ -86,7 +86,7 @@ const go = async (p, hash, sel) => {
     rmb: !!document.getElementById('rmb-add'),
     stmt: !!document.getElementById('lt-pay-stmt-pick'),
     edit: !!document.querySelector('#lt-deductions [data-act=ded-next], #lt-deductions [data-act=ded-delete], #ded-add'),
-    fsc: /FSC|fuel surcharge/i.test(document.body.innerText),
+    fsc: /FSC|fuel surcharge/i.test(document.body.innerText.replace(/pre-FSC/gi, '')),
     sam: /Sam fuel/.test(document.body.innerText)
   }));
   ok(/Dana fuel/.test(mine.ded) && mine.rmb && mine.stmt && !mine.edit && !mine.fsc && !mine.sam, 'driver My pay shows own deduction read-only, period picker, reimbursement form, no FSC');
@@ -112,7 +112,7 @@ const go = async (p, hash, sel) => {
     net: document.getElementById('pay-stmt-net').textContent.trim(),
     earned: ((__fleet.store && document.getElementById('lt-stat-earned')) || {}).textContent || ''
   }));
-  ok(await D.p.evaluate(() => /Dana fuel/.test(document.getElementById('pay-stmt-sum').innerText) && !/Shop gloves/.test(document.getElementById('pay-stmt-sum').innerText) && !/FSC|fuel surcharge/i.test(document.body.innerText)), 'pending reimbursement is not on the statement; deduction is; no FSC');
+  ok(await D.p.evaluate(() => /Dana fuel/.test(document.getElementById('pay-stmt-sum').innerText) && !/Shop gloves/.test(document.getElementById('pay-stmt-sum').innerText) && !/FSC|fuel surcharge/i.test(document.body.innerText.replace(/pre-FSC/gi, ''))), 'pending reimbursement is not on the statement; deduction is; no FSC');
 
   const S = await mk();
   await login(S, 'sam@anarchy.test', 'Driver123!');

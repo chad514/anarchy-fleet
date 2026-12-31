@@ -79,7 +79,7 @@ From `supabase/schema.sql` (plus later `fleet_*.sql` folded into that file):
 
 **Loads and rates:** `load_tickets`, `customer_rates`, `load_ticket_rates`, `lane_rates`, `lane_location_hints`, `customer_axle_rates`, `load_ticket_import`, `nordic_invoices`, `nordic_month_payments`
 
-**Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`, `driver_pay_reimbursements`
+**Pay:** `driver_pay_settings`, `driver_pay_access`, `driver_pay_deductions`, `driver_pay_reimbursements`, `pay_billing_discrepancies` (admin-only pending billing adjustments)
 
 **Costs / notes:** `maintenance_log_costs`, `defect_repair_costs`, `work_orders` (optional `hours`, `wo_prefix` WO or FG), `work_order_costs`, `maintenance_log_full_text`, `office_notes_full_text`
 
