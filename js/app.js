@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v119'; // keep in step with sw.js cache VERSION fleet-sync-v119
+  var APP_VERSION = 'v120'; // keep in step with sw.js cache VERSION fleet-sync-v120
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -2749,7 +2749,20 @@
             S.save('maintenance_logs', { unit_id: u.id, schedule_id: null, entry_type: 'inspection', date: d(-20), odometer: null, work_done: 'EXAMPLE: Lights, tires and brakes checked — OK', shop: 'In-house', created_by: me })]);
         });
       });
-    }, Promise.resolve()).then(function () { flash('ok', 'EXAMPLE data loaded: 3 trucks and 2 trailers.'); go('#/'); });
+    }, Promise.resolve()).then(function () {
+      // EXAMPLE Schedule 1 / 2: powered units use Chad's hour intervals (S1 300 h, S2 100 h). Trailers have no engine hours.
+      var jobs = [];
+      DB.units.filter(function (u) { return /^EX-/.test(u.unit_number); }).forEach(function (u) {
+        var lastKm = u.odometer, lastHrs = u.engine_hours;
+        if (u.type !== 'trailer') {
+          jobs.push(S.save('maintenance_schedules', { unit_id: u.id, name: 'Schedule 1 — Oil change & grease', schedule_kind: 's1', interval_km: 25000, interval_months: 6, interval_hours: 300, last_done_date: d(-40), last_done_km: lastKm != null ? lastKm - 8000 : null, last_done_hours: lastHrs != null ? lastHrs - 80 : null, notes: 'EXAMPLE — 300 hour interval', created_by: me }));
+          jobs.push(S.save('maintenance_schedules', { unit_id: u.id, name: 'Schedule 2 — Grease service', schedule_kind: 's2', interval_km: 10000, interval_months: 3, interval_hours: 100, last_done_date: d(-20), last_done_km: lastKm != null ? lastKm - 3000 : null, last_done_hours: lastHrs != null ? lastHrs - 40 : null, notes: 'EXAMPLE — 100 hour interval', created_by: me }));
+        } else {
+          jobs.push(S.save('maintenance_schedules', { unit_id: u.id, name: 'Schedule 2 — Grease service', schedule_kind: 's2', interval_km: 10000, interval_months: 3, interval_hours: null, last_done_date: d(-20), last_done_km: null, last_done_hours: null, notes: 'EXAMPLE trailer — no engine hours', created_by: me }));
+        }
+      });
+      return Promise.all(jobs);
+    }).then(function () { flash('ok', 'EXAMPLE data loaded: 3 trucks and 2 trailers.'); go('#/'); });
   };
 
   // ---------- inspection forms + actions ----------

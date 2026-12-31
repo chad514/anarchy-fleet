@@ -221,6 +221,22 @@
         y -= 5; HR(y + 2); y -= 10;
       });
       if (!lines.length) { T('No repair lines.', M + 22, y, { color: mute }); y -= 18; }
+      // service checklist: the work order is the service record (ticked / unticked, who, date, km, hours)
+      var cl = Array.isArray(w.service_checklist) ? w.service_checklist : [];
+      cl.filter(function (c) { return c && (c.kind === 's1' || c.kind === 's2') && Array.isArray(c.items); }).forEach(function (c) {
+        if (y < 140) newPage();
+        y -= 8; T((c.kind === 's1' ? 'Schedule 1 - Oil change & grease' : 'Schedule 2 - Grease') + ' checklist', M, y, { bold: 1, size: 11 }); y -= 14;
+        T('Done by: ' + (doneByText(w) || '-') + '    Date: ' + (w.completed_on || w.opened_on || '-') + '    Km: ' + (w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') : '-') + '    Hours: ' + (w.hours != null ? Number(w.hours).toLocaleString('en-CA') : '-'), M, y, { size: 8.5, color: mute }); y -= 16;
+        c.items.forEach(function (it) {
+          if (y < 60) newPage();
+          page.drawRectangle({ x: M, y: y - 2, width: 10, height: 10, borderWidth: 1, borderColor: ink });
+          if (it.done) { page.drawLine({ start: { x: M + 2, y: y + 2.5 }, end: { x: M + 4.2, y: y - 0.2 }, thickness: 1.4, color: ink }); page.drawLine({ start: { x: M + 4.2, y: y - 0.2 }, end: { x: M + 8.5, y: y + 6.5 }, thickness: 1.4, color: ink }); }
+          var ckLines = wrap(it.text, F, 9.5, W - 2 * M - 20);
+          ckLines.forEach(function (ln, k) { T(ln, M + 16, y - k * 12); });
+          y -= 12 * Math.max(1, ckLines.length) + 2;
+        });
+        y -= 6;
+      });
       // totals (in-house with no costs entered: no amounts)
       if (showMoney) {
       if (y < 190) newPage();
@@ -404,7 +420,7 @@
         (A() ? '<div class="wo-sec" id="wo-costs"><h2>' + (w ? (isInHouse(w.shop) ? 'Parts &amp; labour' : 'Shop invoice') : 'Parts &amp; labour / shop invoice') + ' <span class="muted">(office only)</span></h2>' + partsBlock(w) + '<div class="grid">' + rateField(rate) + '</div>' + totalsHtml(rate) + '<h2 style="margin-top:1rem">Notes &amp; photos</h2>' : '<div class="wo-sec"><h2>Notes &amp; photos</h2>') +
         C.field('Notes', 'notes', w ? w.notes : '', { type: 'textarea' }) + photoBlock(w ? w.id : 'new', w ? w.file_paths : []) + '</div>' +
         (open ? '<div class="wo-sec"><h2>Complete</h2><div class="grid">' + C.field('Completed on', 'completed_on', C.today(), { type: 'date' }) + '</div>' +
-          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date, odometer and engine hours) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '.</p></div>' : '') +
+          '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date, odometer and engine hours) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '. A Schedule 1 service also resets Schedule 2.</p></div>' : '') +
         '<div class="actions">' + (open ? '<button type="button" id="wo-complete" data-act="wo-complete">✔ Complete work order</button><button class="sec" id="wo-save">Save changes</button><button type="button" class="btn sm danger" id="wo-cancel" data-act="wo-cancel">Cancel work order</button>' :
           '<button id="wo-start">Start work order</button><a class="btn sec" href="#/workorders">Cancel</a>') + '</div></form>';
     }
@@ -501,7 +517,12 @@
         SVC = r; return true;
       });
     }
-    function svcCount(f) { return f ? f.querySelectorAll('#wo-services input[name^="svc_"]:checked').length : 0; }
+    function svcCount(f) {
+      if (!f) return 0;
+      var pick = f.querySelector('#wo-svc-type');
+      if (pick && (pick.value === 's1' || pick.value === 's2')) return 1;
+      return f.querySelectorAll('#wo-services input[name^="svc_"]:checked').length;
+    }
     function read(f) {
       var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; });
       var u = S().get('units', f.dataset.unit), id = f.dataset.id || '', w = id ? S().get('work_orders', id) : null, dIds = [], sIds = [];
