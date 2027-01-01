@@ -28,3 +28,4 @@
 | 2027-01-01 | Admin Edit on completed work orders and service schedules (v121) | grok-4.7 | Default Grok model for this project. |
 | 2027-01-01 | Fiesel Group header on lease work orders and schedules (v122) | grok-4.7 | Default Grok model for this project. Version v122 so it does not collide with the v121 edit-completed-WO change. |
 | 2027-01-01 | Year selector so 2026 loads, pay, YTD and reports stay reachable after New Year (v123) | grok-4.7 | Default Grok model for this project. |
+| 2027-01-01 | Billing report FSC counted once, shared ticket pricing (v124) | grok-4.7 | Default Grok model for this project. |
