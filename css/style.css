@@ -404,13 +404,35 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
   .lt-tot th,.lt-tot td{padding:.28rem .08rem;font-size:.7rem}
   .lt-tot th{letter-spacing:0;font-size:.56rem}
   .lt-tot .num{white-space:nowrap}
-  .lt-tot .lt-c-name{width:16%}
+  .lt-tot .lt-c-name{width:15.5%}
   .lt-tot .lt-c-qty{width:12.5%}
   .lt-tot .lt-c-money{width:16.5%}
   .lt-tot .lt-c-fsc{width:14%}
   .lt-tot-note-row td{padding:.02rem .16rem .36rem}
   .lt-grid{grid-template-columns:1fr}
 }
+
+/* Admin summary tables: each row takes two lines on small phones so amounts stay readable. */
+@media screen and (max-width:560px){
+  .lt-tot-admin table,.lt-tot-admin tbody,.lt-tot-admin tfoot{display:block;width:100%}
+  .lt-tot-admin thead,.lt-tot-admin colgroup{display:none}
+  .lt-tot-admin tbody tr,.lt-tot-admin tfoot tr{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:.25rem;padding:.45rem .6rem;border-bottom:1px solid var(--line2,var(--line))}
+  .lt-tot-admin tbody tr>td,.lt-tot-admin tfoot tr>th,.lt-tot-admin tfoot tr>td{display:block;min-width:0;padding:0;border:0;background:transparent;font-size:.8rem;width:auto}
+  .lt-tot-admin tr.lt-tot-row>:first-child{grid-column:1 / span 4;text-align:left;font-weight:650}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(2){grid-column:5 / span 2}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(3){grid-column:7 / span 3}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(4){grid-column:10 / span 3}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(n+5){grid-column:span 4;padding-top:.2rem}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(n+2)::before{display:block;content:attr(data-label);font-size:.62rem;font-weight:600;text-transform:uppercase;letter-spacing:0;color:var(--muted,#6b7280)}
+  .lt-tot-admin .lt-tot-note-row{padding-top:0}
+  .lt-tot-admin tr.lt-tot-row:has(+ .lt-tot-note-row){padding-bottom:.15rem;border-bottom:0}
+  .lt-tot-admin .lt-tot-note-row>th,.lt-tot-admin .lt-tot-note-row>td{grid-column:1 / -1}
+  .lt-tot-admin tr.lt-tot-row>:nth-child(5){text-align:left}
+  .lt-tot-admin tfoot{border-top:2px solid var(--line)}
+  .lt-tot-admin tfoot tr:last-child,.lt-tot-admin tbody tr:last-child:only-child{border-bottom:0}
+  .lt-tot-admin tr>td[colspan]{grid-column:1 / -1}
+}
+
 @media (max-width:1399px){.hide-md{display:none}}
 .lt-oc{display:flex;flex-direction:column;gap:.4rem;margin:.3rem 0}
 .lt-oc-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
