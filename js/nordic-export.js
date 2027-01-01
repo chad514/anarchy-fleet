@@ -686,7 +686,7 @@
       '<div class="card" style="margin-bottom:12px"><h2>Customer × month (line $)</h2><table><thead><tr>' + heatHead + '</tr></thead><tbody>' + heatBody + '</tbody></table></div>' +
       '<div class="split"><div class="card"><h2>' + esc(model.truckTitle || 'By truck (Oct 2026 subject-to-brokerage)') + '</h2>' + trucks + '</div>' +
         '<div class="card"><h2>' + esc(model.driverTitle || 'By driver (Oct 2026 line + wait)') + '</h2>' + drivers + '</div></div>' +
-      '<div class="card"><h2>Payment timeline</h2><table><thead><tr><th>Work month</th>' + (hasInv ? '<th>Invoices</th>' : '') + '<th>Invoice date</th><th>Paid (~15th, ≈45 days)</th><th class="num">Invoice total due</th><th class="num">Nordic deductions</th><th class="num">Net paid</th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
+      (model.filtered ? '' : '<div class="card"><h2>Payment timeline</h2><table><thead><tr><th>Work month</th>' + (hasInv ? '<th>Invoices</th>' : '') + '<th>Invoice date</th><th>Paid (~15th, ≈45 days)</th><th class="num">Invoice total due</th><th class="num">Nordic deductions</th><th class="num">Net paid</th></tr></thead><tbody>' + pays + '</tbody></table></div>') +
       '<footer><p>' + esc(model.sourceNote || 'Source: Anarchy Fleet App tickets, approved only, and the submitted Nordic contractor invoices for Jul–Oct 2026. FSC shown only where Nordic’s % is on file (none on these submissions). Figures that depend on an unknown are footnoted.') + '</p>' + notes +
       '<p>Anarchy Logistics Ltd. · 9716 62 Ave, Grande Prairie, AB  ·  Generated for internal review — not a tax invoice.</p></footer></div></body></html>';
   }
@@ -1047,7 +1047,9 @@
     wrap.setAttribute('aria-labelledby', 'lt-nordic-dialog-title');
     wrap.innerHTML = '<div class="lt-nordic-card card">' +
       '<h2 id="lt-nordic-dialog-title">Nordic invoice</h2>' +
-      '<p class="muted">Exports every approved ticket in ' + esc(monthTitle(month)) + ', one tab per truck. Idle trucks stay at invoice 0. Fuel surcharge rate is left blank.</p>' +
+      '<p class="muted">' + (ctx.filters && ctx.filters.label
+          ? 'Exports the approved tickets shown on Loads in ' + esc(monthTitle(month)) + ' matching: ' + esc(ctx.filters.label) + '. One tab per truck.'
+          : 'Exports every approved ticket in ' + esc(monthTitle(month)) + ', one tab per truck. Idle trucks stay at invoice 0. Fuel surcharge rate is left blank.') + '</p>' +
       '<form id="lt-nordic-form">' +
       '<label>First invoice number<input type="number" id="lt-nordic-invoice-no" name="invoice_start" min="1" step="1" required value="' + inv + '"></label>' +
       '<label>Brokerage %<input type="number" id="lt-nordic-brokerage" name="brokerage_pct" min="0" max="100" step="0.01" required value="' + pct + '"><span class="hint">Default 16. Used on every billed tab for this file.</span></label>' +
@@ -1288,8 +1290,95 @@
     return model;
   }
 
+  // A filtered billing report is built only from the approved tickets shown on Loads.
+  // Monthly Nordic invoices and payments cover whole months, so they are not shown here.
+  function filteredReportModel(ctx, logo) {
+    var list = (ctx.reportTickets || ctx.tickets || []).filter(function (t) { return t && !t.deleted && (!t.status || t.status === 'approved'); });
+    var monthOf = ctx.monthOf || function (t) { return String(t.ticket_date || '').slice(0, 7); };
+    var opts = {
+      month: ctx.month || 'all', year: ctx.year, brokerage_pct: ctx.brokerage_pct,
+      unitNumber: ctx.unitNumber, driverName: ctx.driverName, ratesFor: ctx.ratesFor,
+      amountsFor: ctx.amountsFor, monthOf: monthOf, customerOf: ctx.customerOf
+    };
+    var bill = billingFromTickets(list, opts);
+    var monthSet = {};
+    list.forEach(function (t) {
+      if (!ticketInPick(t, opts)) return;
+      var a = pricedFor(t, opts);
+      if (hasMainRate(a && a.rates)) monthSet[monthOf(t)] = 1;
+    });
+    var months = Object.keys(monthSet).sort();
+    var per = months.map(function (m) { return { month: m, sum: billingFromTickets(list, Object.assign({}, opts, { month: m })) }; });
+    var k = {
+      gross: bill.gross, brokerage: bill.brokerage, brokeragePct: bill.brokeragePct,
+      chain: bill.chain, other: bill.other, gst: bill.gst, totalDue: bill.totalDue,
+      tickets: bill.tickets, m3: bill.m3, hours: bill.hours, netPaid: null, deductions: null,
+      netNote: 'Nordic payments are recorded per month, not per filter', deductNote: 'Recorded per month, not per filter'
+    };
+    if (ctx.month === 'all' && per.length) {
+      // Keep the existing all-months method: add up each month's own figures.
+      ['gross', 'brokerage', 'chain', 'other', 'gst', 'totalDue'].forEach(function (key) {
+        k[key] = r2(per.reduce(function (n, x) { return n + (+x.sum[key] || 0); }, 0));
+      });
+      k.brokeragePct = k.gross ? k.brokerage / k.gross : bill.brokeragePct;
+    }
+    var heat = {};
+    per.forEach(function (x, i) {
+      x.sum.byCustomer.forEach(function (c) {
+        if (!heat[c.customer]) heat[c.customer] = { customer: c.customer, vals: months.map(function () { return 0; }), total: 0 };
+        heat[c.customer].vals[i] = r2(heat[c.customer].vals[i] + c.value);
+        heat[c.customer].total = r2(heat[c.customer].total + c.value);
+      });
+    });
+    var heatRows = Object.keys(heat).map(function (c) { return heat[c]; }).sort(function (a, b) { return b.total - a.total; });
+    var byMonth = per.map(function (x) {
+      return { label: (SHORT[+x.month.slice(5, 7) - 1] || '') + ' ' + x.month.slice(0, 4), lines: x.sum.lines, wait: x.sum.wait, chain: x.sum.chain };
+    });
+    var period = ctx.month && ctx.month !== 'all' ? monthTitle(ctx.month) : ('All months' + (ctx.year ? ' of ' + ctx.year : ''));
+    var label = ctx.filters.label;
+    var notes = ['Filtered to the tickets shown on Loads: ' + label + '. Only approved tickets with a rate are included.'];
+    if (ctx.filters.status === 'submitted') notes.push('Submitted tickets are not billed until they are approved.');
+    notes.push('Nordic payments and month-end deductions are recorded for whole months and are left out of filtered reports.');
+    if (ctx.separate && ctx.separate.note) notes.push(ctx.separate.note);
+    var model = {
+      title: period + ' billing report — ' + label,
+      subtitle: 'Anarchy Logistics Ltd.  ·  ' + period + '  ·  Filters: ' + label,
+      logo: logo || '',
+      kpis: k,
+      byCustomer: bill.byCustomer.map(function (c) { return { label: c.customer, value: c.value }; }),
+      byMonth: byMonth, split: byMonth,
+      waterfall: [
+        { label: 'Line-haul', value: bill.lines },
+        { label: 'Wait time', value: bill.wait },
+        { label: 'Subject to brokerage', value: k.gross },
+        { label: 'Less ' + r2(k.brokeragePct * 100) + '% brokerage', value: k.brokerage },
+        { label: 'Chain-ups (kept)', value: k.chain },
+        { label: 'GST 5%', value: k.gst },
+        { label: 'Invoice total due', value: k.totalDue }
+      ],
+      heat: heatRows,
+      monthCols: months.map(function (m) { return (SHORT[+m.slice(5, 7) - 1] || '') + ' ' + m.slice(0, 4); }),
+      byTruck: bill.byTruck, byDriver: bill.byDriver,
+      customerTitle: 'Revenue by customer (lines, filtered)',
+      truckTitle: 'By truck (filtered, line + wait)', driverTitle: 'By driver (filtered, line + wait)',
+      balanceNote: 'Nordic payments are recorded per month, not per filter.',
+      sourceNote: 'Source: Anarchy Fleet App tickets matching the Loads filters, approved only.',
+      payments: [], filtered: true,
+      footnotes: notes
+    };
+    return attachFsc(model, ctx, ctx.month, bill);
+  }
+
   function runReportExport(ctx) {
     ctx = ctx || {};
+    if (ctx.filters && ctx.filters.label) {
+      return logoDataUri().then(function (logo) {
+        var model = filteredReportModel(ctx, logo);
+        if (ctx.dark) model.dark = true;
+        openHtml(reportHtml(model), 'report-' + (ctx.month === 'all' ? 'all-months-' + (ctx.year || '') : (ctx.month || '')) + '-filtered.html', ctx.download);
+        if (ctx.toast) ctx.toast('Opened the filtered billing report (' + ctx.filters.label + '). Print it to save a PDF.');
+      }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });
+    }
     if (ctx.month === 'all') { // v88: All months = totals over every month, not October
       return logoDataUri().then(function (logo) {
         var allBill = billingFromTickets(ctx.reportTickets || ctx.tickets || [], {
@@ -1330,7 +1419,7 @@
     nordicCustomer: nordicCustomer, linesFromTicket: linesFromTicket, ticketsToInput: ticketsToInput,
     buildWorkbook: buildWorkbook, loadExcelJS: loadExcelJS, loadTemplate: loadTemplate,
     reportHtml: reportHtml, reportModel: reportModel, allMonthsModel: allMonthsModel, summarizeSheets: summarizeSheets,
-    priceTicket: priceTicket, billingFromTickets: billingFromTickets, billingKpis: billingKpis, attachFsc: attachFsc,
+    priceTicket: priceTicket, filteredReportModel: filteredReportModel, billingFromTickets: billingFromTickets, billingKpis: billingKpis, attachFsc: attachFsc,
     runInvoiceExport: runInvoiceExport, runReportExport: runReportExport,
     nextInvoiceNo: nextInvoiceNo, saveNextInvoice: saveNextInvoice, closeExportDialog: closeExportDialog,
     money: money, BLANK_TEMPLATE: BLANK_TEMPLATE, firstName: firstName,
