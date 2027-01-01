@@ -135,13 +135,13 @@ const r2 = n => Math.round(n * 100) / 100;
       ok(keys.every(x => x in k) && keys.length >= 10, label + ': same cards as the month report (' + Object.keys(k).join(', ') + ')');
       for (const m of yearMonths) console.log(label + ' month ' + m + ':', per[m].title, JSON.stringify(per[m].k));
       console.log(label + ' ALL ' + y + ':', JSON.stringify(k));
-      for (const key of ['Gross billed (lines + wait)', 'Brokerage withheld', 'Chain-ups + GST', 'Invoice total due', 'Net paid', 'Tickets', 'Volume', 'Hours', 'Nordic deductions']) {
+      for (const key of ['Billed', 'Brokerage 16%', 'GST', 'Total due', 'Tickets', 'Hours', 'm³']) {
         const vals = yearMonths.map(m => num(per[m].k[key])).filter(v => v != null);
         const want = vals.length ? r2(vals.reduce((a, b) => a + b, 0)) : null;
         const got = num(k[key]);
         ok(want == null ? got == null : got != null && Math.abs(got - want) < 0.02 * yearMonths.length, label + ': ' + y + ' ' + key + ' ' + k[key] + ' = sum of the ' + yearMonths.length + ' month reports (' + want + ')');
       }
-      if (yearMonths.length > 1) ok(k['Gross billed (lines + wait)'] !== oct.k['Gross billed (lines + wait)'] || y !== '2026', label + ': ' + y + ' gross is not just one month (' + k['Gross billed (lines + wait)'] + ' vs October ' + oct.k['Gross billed (lines + wait)'] + ')');
+      if (yearMonths.length > 1) ok(k['Billed'] !== oct.k['Billed'] || y !== '2026', label + ': ' + y + ' billed is not just one month (' + k['Billed'] + ' vs October ' + oct.k['Billed'] + ')');
       fs.mkdirSync(SHOTS, { recursive: true });
       await pop.screenshot({ path: path.join(SHOTS, 'all-months-report-' + (rv || 'company') + '-' + y + '-phone.png'), fullPage: true });
       console.log(label + ' ALL MONTHS ' + y + ':', JSON.stringify(k));
@@ -171,7 +171,7 @@ const r2 = n => Math.round(n * 100) / 100;
     await approve("ticket_number='LEASE-1'");
     await syncNow(A.p); await syncNow(A.p);
     const co = await checkAll('', 'Company only (with a lease-op unit)');
-    ok(co.k['Tickets'] === company.k['Tickets'] && co.k['Gross billed (lines + wait)'] === company.k['Gross billed (lines + wait)'], 'Company only all-months leaves the lease-operator ticket out');
+    ok(co.k['Tickets'] === company.k['Tickets'] && co.k['Billed'] === company.k['Billed'], 'Company only all-months leaves the lease-operator ticket out');
     const cb = await checkAll('all', 'Combined');
     ok(num(cb.k['Tickets']) === num(co.k['Tickets']) + 1, 'Combined all-months adds the lease-operator ticket (' + co.k['Tickets'] + ' -> ' + cb.k['Tickets'] + ')');
     ok(/Combined \(whole company\)/.test(cb.txt), 'Combined all-months says the view is Combined (whole company)');

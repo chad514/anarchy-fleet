@@ -584,6 +584,13 @@
     function kpi(label, val, sub, foot) {
       return '<div class="kpi"><div class="k-lab">' + esc(label) + (foot ? '<sup>' + foot + '</sup>' : '') + '</div><div class="k-val">' + val + '</div>' + (sub ? '<div class="k-sub">' + esc(sub) + '</div>' : '') + '</div>';
     }
+    function kpiFilled(val) {
+      var s = String(val == null ? '' : val).replace(/<[^>]+>/g, '').trim();
+      return !!s && s !== '—' && s !== '-';
+    }
+    function extraKpiHtml(list) {
+      return (list || []).filter(function (x) { return kpiFilled(x.val); }).map(function (x) { return kpi(x.label, x.val, x.sub, x.foot); }).join('');
+    }
     var heat = model.heat || [];
     var months = model.monthCols || [];
     var heatHead = '<th>Customer</th>' + months.map(function (m) { return '<th>' + esc(m) + '</th>'; }).join('') + '<th>Total</th>';
@@ -638,39 +645,35 @@
         (model.fsc ? '<button type="button" class="fsc-btn" id="fsc-toggle" aria-pressed="false" onclick="var on=document.body.classList.toggle(\'fsc-on\');this.setAttribute(\'aria-pressed\',on?\'true\':\'false\');this.textContent=on?\'FSC: on\':\'FSC: off\'">FSC: off</button>' : '') +
         '</div></header>' +
       '<section class="kpis">' +
-        kpi('Gross billed (lines + wait)', money(k.gross), 'Lines + wait. FSC excluded.', k.grossFoot) +
-        (model.fsc ? '<div class="kpi fsc-only" id="fsc-amount-tile"><div class="k-lab">FSC</div><div class="k-val">' + money(model.fsc.amount) + '</div><div class="k-sub">Saved FSC % × (line-haul + wait), once per ticket</div></div>' : '') +
-        '<div class="kpi"><div class="k-lab">Brokerage withheld</div>' +
+        kpi('Billed', money(k.gross), 'Line-haul + wait', k.grossFoot) +
+        (model.fsc ? kpi('FSC', money(model.fsc.amount), 'Once per ticket') : '') +
+        '<div class="kpi"><div class="k-lab">Brokerage 16%</div>' +
           '<div class="k-val fsc-off-only">' + money(k.brokerage) + '</div>' +
           (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.brokerageIncl) + '</div>' : '') +
-          '<div class="k-sub fsc-off-only">' + (k.brokeragePct ? r2(k.brokeragePct * 100) : 16) + '% of lines + wait + other</div>' +
-          (model.fsc ? '<div class="k-sub fsc-only">' + r2((model.fsc.pct || k.brokeragePct || 0.16) * 100) + '% of lines + wait + other + FSC</div>' : '') +
         '</div>' +
-        '<div class="kpi"><div class="k-lab">Chain-ups + GST</div>' +
-          '<div class="k-val fsc-off-only">' + money((+k.chain || 0) + (+k.gst || 0)) + '</div>' +
-          (model.fsc ? '<div class="k-val fsc-only">' + money((+k.chain || 0) + (+model.fsc.gstIncl || 0)) + '</div>' : '') +
-          '<div class="k-sub fsc-off-only">Chain-ups ' + money(k.chain) + ' · GST 5% of (after brokerage + chain-ups)</div>' +
-          (model.fsc ? '<div class="k-sub fsc-only">Chain-ups ' + money(k.chain) + ' · GST 5% of (after brokerage + chain-ups)</div>' : '') +
+        '<div class="kpi"><div class="k-lab">GST</div>' +
+          '<div class="k-val fsc-off-only">' + money(k.gst) + '</div>' +
+          (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.gstIncl) + '</div>' : '') +
+          '<div class="k-sub">5%</div>' +
         '</div>' +
-        '<div class="kpi"><div class="k-lab">Invoice total due</div>' +
+        '<div class="kpi"><div class="k-lab">Total due</div>' +
           '<div class="k-val fsc-off-only">' + money(k.totalDue) + '</div>' +
           (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.dueIncl) + '</div>' : '') +
-          '<div class="k-sub fsc-off-only">After brokerage + chain-ups + GST 5%. FSC off.</div>' +
-          (model.fsc ? '<div class="k-sub fsc-only">After brokerage + chain-ups + GST 5%. FSC on.</div>' : '') +
+          ((+k.chain || 0) ? '<div class="k-sub">Includes chain-ups ' + money(k.chain) + '</div>' : '') +
         '</div>' +
-        kpi('Net paid', k.netPaid == null ? '<span class="pending">Pending</span>' : money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) +
+        (k.netPaid != null ? kpi('Net paid', money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) : '') +
       '</section>' +
       (model.fsc && (model.fsc.byCustomer || []).length ? '<div class="card fsc-only" id="fsc-by-customer" style="margin-bottom:12px"><h2>FSC by client</h2><table><thead><tr><th>Client</th><th>FSC %</th><th class="num">Tickets</th><th class="num">Line-haul + wait</th><th class="num">FSC</th></tr></thead><tbody>' +
           model.fsc.byCustomer.map(function (row) { return '<tr><td>' + esc(row.customer) + '</td><td>' + esc(row.pcts) + '</td><td class="num">' + row.tickets + '</td><td class="num">' + money(row.base) + '</td><td class="num">' + money(row.fsc) + '</td></tr>'; }).join('') +
           '<tr><td><b>Total</b></td><td></td><td class="num"><b>' + (model.fsc.tickets || 0) + '</b></td><td></td><td class="num"><b>' + money(model.fsc.amount) + '</b></td></tr>' +
           '</tbody></table><p class="k-sub">Each ticket\'s saved FSC, or the client card in effect on the ticket date. Counted once.</p></div>'
         : '') +
-      '<div class="kpis" style="grid-template-columns:repeat(' + (4 + (model.extraKpis || []).length) + ',1fr)">' +
+      '<div class="kpis">' +
         kpi('Tickets', nfmt(k.tickets), 'Approved only') +
-        kpi('Volume', nfmt(k.m3, 1) + ' m<sup>3</sup>') +
-        kpi('Hours', nfmt(k.hours, 2) + ' h', 'Worked hours, not wait') +
-        kpi('Nordic deductions', k.deductions == null ? '—' : money(k.deductions), k.deductNote || 'Tracker, fuel +5%, admin 15%') +
-        (model.extraKpis || []).map(function (x) { return kpi(x.label, x.val, x.sub, x.foot); }).join('') +
+        kpi('Hours', nfmt(k.hours, 2) + ' h') +
+        kpi('m³', nfmt(k.m3, 1)) +
+        (k.deductions == null ? '' : kpi('Nordic deductions', money(k.deductions), k.deductNote || 'Tracker, fuel +5%, admin 15%')) +
+        extraKpiHtml(model.extraKpis) +
       '</div>' +
       '<div class="grid"><div class="card"><h2>' + esc(model.customerTitle || 'Revenue by customer (lines, Jul–Oct 2026)') + '</h2>' +
         donut(model.byCustomer || [], pal) + '</div>' +

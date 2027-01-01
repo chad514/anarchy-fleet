@@ -522,9 +522,9 @@
       var A = admin();
       return list.reduce(function (s, t) {
         s.n++; s.m3 += +t.volume_m3 || 0; s.hours += +t.hours || 0; s.wait += +t.wait_hours || 0; s.chain += +t.chain_ups || 0;
-        if (A) { var a = amounts(t); if (hasMainRate(a.rates)) { s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.af += a.fsc; s.ao += a.other; s.amt += a.total; } }
+        if (A) { var a = amounts(t); if (hasMainRate(a.rates)) { s.av += a.vol; s.ah += a.hr; s.aw += a.wait; s.ac += a.chain; s.af += a.fsc; s.ao += a.other; s.ab += r2((a.vol || 0) + (a.hr || 0) + (a.wait || 0)); s.amt += a.total; } }
         return s;
-      }, { n: 0, m3: 0, hours: 0, wait: 0, chain: 0, av: 0, ah: 0, aw: 0, ac: 0, af: 0, ao: 0, amt: 0 });
+      }, { n: 0, m3: 0, hours: 0, wait: 0, chain: 0, av: 0, ah: 0, aw: 0, ac: 0, af: 0, ao: 0, ab: 0, amt: 0 });
     }
     function groupBy(list, key, label) {
       var g = {};
@@ -582,12 +582,24 @@
         '<p class="muted lt-rv-why" id="lt-rv-why">' + why + '</p></div>' +
         '<div class="print-only lt-print-head" id="lt-print-head"><b>' + esc(C.DB.settings.company_name || '') + ' · Load tickets · ' + esc(rvLabel(f.rv)) + '</b> · ' + esc(f.month === 'all' ? ('All months of ' + f.year) : monthLabel(f.month)) + '</div>';
     }
+    function totNote(r) {
+      var bits = [];
+      if (r.ac) bits.push('chain-ups ' + money(r.ac));
+      if (r.ao) bits.push('other ' + money(r.ao));
+      return bits.length ? '<div class="muted lt-tot-note">Includes ' + bits.join(', ') + ' in Total</div>' : '';
+    }
     function totTable(title, rows, id, link, footLabel) {
-      var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
-      var cells = function (r, th) { var c = th ? 'th' : 'td'; return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.wait) + '</' + c + '><' + c + ' class="num">' + r.chain + '</' + c + '>' + (A ? '<' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.ao) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : ''); };
-      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr><th></th><th class="num">Tickets</th><th class="num">m³</th><th class="num">Hours</th><th class="num">Wait h</th><th class="num">Chain-ups</th>' + (A ? '<th class="num">FSC</th><th class="num">Other</th><th class="num">Amount</th>' : '') + '</tr></thead><tbody>' +
-        (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 9 : 6) + '" class="muted">No tickets.</td></tr>') +
-        '</tbody>' + (rows.length > 1 || (footLabel && rows.length) ? '<tfoot><tr><th>' + (footLabel || 'Total') + '</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
+      var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'ac', 'ab', 'amt'].forEach(function (k) { t[k] = r2((t[k] || 0) + (r[k] || 0)); }); });
+      t.n = rows.reduce(function (n, r) { return n + (r.n || 0); }, 0);
+      var cells = function (r, th) {
+        var c = th ? 'th' : 'td';
+        return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '>' +
+          (A ? '<' + c + ' class="num">' + money(r.ab) + '</' + c + '><' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : '');
+      };
+      var heads = '<th>Name</th><th class="num">Tickets</th><th class="num">Hours</th><th class="num">m³</th>' + (A ? '<th class="num">Billed</th><th class="num">FSC</th><th class="num">Total</th>' : '');
+      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr>' + heads + '</tr></thead><tbody>' +
+        (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + (A ? totNote(r) : '') + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 7 : 4) + '" class="muted">No tickets.</td></tr>') +
+        '</tbody>' + (rows.length ? '<tfoot><tr><th>' + (footLabel || 'Total') + (A ? totNote(t) : '') + '</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
     }
 
     // SAMPLE v83 (Chad, Dec 20): a driver's own pay for the whole current calendar year, for the "Earned this year" tile on their Loads page.
@@ -714,7 +726,7 @@
               '<td class="num">' + n2(t.volume_m3) + '</td><td class="num">' + n2(t.hours) + '</td><td class="num hide-sm">' + n2(t.wait_hours) + '</td><td class="num hide-sm">' + (+t.chain_ups ? t.chain_ups : '') + '</td>' +
               (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') + '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
           }, f) +
-          '<p class="muted">Tickets are grouped by month. Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? ' (with dollar amounts by month, unit, driver and customer).' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row so you can estimate pay. Blank rows at the bottom of each month are included. It does not include company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
+          '<p class="muted">Tickets are grouped by month. Export is an Excel workbook — one sheet per month, plus a Summary' + (A ? ' with Date, Ticket #, Unit, Driver, Customer, Hours, m³, Billed, FSC and Total.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row so you can estimate pay. Blank rows at the bottom of each month are included. It does not include company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       } else {
         var aHead = '<tr><th>Date</th><th>Ticket #</th><th>Unit</th>' + (A ? '<th>Driver</th>' : '') + '<th>Customer</th><th class="hide-sm">From → To</th><th class="num hide-sm">Axles</th><th>m³ / hours</th>' + (A ? '<th class="num">Amount</th>' : '') + '<th>Status</th></tr>';
         table = '<h2>All tickets (' + list.length + ')' + (A && waiting.length ? ' <button class="btn sm sec" data-act="lt-approve-all" id="lt-approve-all">' + icon('check') + ' Approve ' + waiting.length + ' shown</button>' : '') + '</h2>' +
@@ -729,7 +741,7 @@
               (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
               '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
           }, f) +
-          '<p class="muted">Every submitted ticket' + (A ? ' (all units)' : " you've entered") + ' in ' + esc(periodLbl) + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
+          '<p class="muted">Every submitted ticket' + (A ? ' (all units)' : " you've entered") + ' in ' + esc(periodLbl) + ', grouped by month (newest first). Export is an Excel workbook — one sheet per month, plus a Summary' + (A ? ' with Date, Ticket #, Unit, Driver, Customer, Hours, m³, Billed, FSC and Total.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
       C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + rvSwitch(f) + filt + sepBanner(f) + stats + historyMonthCard(f.month) + totals + sepCard(f, sp) + table);
     }
@@ -1757,8 +1769,24 @@
     function asDate(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
     function asDT(s) { if (!s) return null; var d = new Date(s); return isNaN(d) ? null : d; }
     var MONEY = '"$"#,##0.00';
+    function billedAmt(t) {
+      if (!hasMainRate(ratesFor(t))) return null;
+      var a = amounts(t);
+      return r2((a.vol || 0) + (a.hr || 0) + (a.wait || 0));
+    }
     function cols() {
-      var A = admin(), rt = function (k) { return function (t) { var r = ratesFor(t); return r && r[k] != null ? +r[k] : null; }; }, am = function (k) { return function (t) { return hasMainRate(ratesFor(t)) ? amounts(t)[k] : null; }; };
+      var A = admin();
+      if (A) {
+        var am = function (k) { return function (t) { return hasMainRate(ratesFor(t)) ? amounts(t)[k] : null; }; };
+        return [
+          ['Date', function (t) { return asDate(t.ticket_date); }, 11], ['Ticket #', function (t) { return t.ticket_number || ''; }, 12],
+          ['Unit', function (t) { return unitLabel(t.unit_id); }, 10], ['Driver', function (t) { return driverLabel(t.driver_id, t.driver_name); }, 18],
+          ['Customer', function (t) { return t.customer || ''; }, 20],
+          ['Hours', function (t) { return t.hours == null ? null : +t.hours; }, 8],
+          ['m³', function (t) { return t.volume_m3 == null ? null : +t.volume_m3; }, 8],
+          ['Billed', billedAmt, 12], ['FSC', am('fsc'), 10], ['Total', am('total'), 12]
+        ];
+      }
       var c = [
         ['Date', function (t) { return asDate(t.ticket_date); }, 11], ['Ticket #', function (t) { return t.ticket_number || ''; }, 12], ['Driver', function (t) { return driverLabel(t.driver_id); }, 18],
         ['Truck', function (t) { return unitLabel(t.unit_id); }, 9], ['Trailer', function (t) { return unitLabel(t.trailer_id); }, 9],
@@ -1768,21 +1796,11 @@
         ['Product', function (t) { return t.product || ''; }, 16], ['Volume (m³)', function (t) { return t.volume_m3 == null ? null : +t.volume_m3; }, 11],
         ['Hours', function (t) { return t.hours == null ? null : +t.hours; }, 7],
         ['Wait hours', function (t) { return t.wait_hours == null ? null : +t.wait_hours; }, 10], ['Chain-ups', function (t) { return +t.chain_ups || 0; }, 10]];
-      if (!A) {
-        var empty = function () { return null; };
-        insertAfter(c, 'Volume (m³)', [['m³ rate', empty, 10]]);
-        insertAfter(c, 'Hours', [['Rate', empty, 10]]);
-        insertAfter(c, 'Wait hours', [['Wait rate', empty, 10]]);
-        insertAfter(c, 'Chain-ups', [['Chain-up rate', empty, 12], ['Total', empty, 12], ['My %', function (t) { return unpaidUnit(t) ? 0 : ''; }, 8], ['My pay', empty, 12]]);
-      }
-      if (A) {
-        c.splice(7, 0, ['Lane', function (t) { return laneCol(t) || '(customer card)'; }, 22]);
-        c = c.concat([
-        ['Billing', function (t) { var r = ratesFor(t); return r ? BASIS_SHORT[r.basis] : ''; }, 12], ['Rate $/m³', rt('rate_m3'), 10], ['Rate $/hour', rt('rate_hour'), 11], ['Rate $/wait hour', rt('rate_wait'), 15], ['Chain-up charge $', rt('chainup_charge'), 17],
-        ['Rate source', function (t) { var r = ratesFor(t); return r ? rateSrcLabel(r) : 'no rate set'; }, 24],
-        ['FSC', function (t) { var r = ratesFor(t); return r ? fscLabel(r) : ''; }, 22],
-        ['Other charges', function (t) { var a = amounts(t); return a.charges.map(function (c) { return c.name + ' ' + money(c.dollars); }).join('; '); }, 28],
-        ['Volume $', am('vol'), 11], ['Hourly $', am('hr'), 11], ['Wait $', am('wait'), 10], ['Chain-up $', am('chain'), 11], ['FSC $', am('fsc'), 10], ['Other $', am('other'), 10], ['Total $', am('total'), 12]]); }
+      var empty = function () { return null; };
+      insertAfter(c, 'Volume (m³)', [['m³ rate', empty, 10]]);
+      insertAfter(c, 'Hours', [['Rate', empty, 10]]);
+      insertAfter(c, 'Wait hours', [['Wait rate', empty, 10]]);
+      insertAfter(c, 'Chain-ups', [['Chain-up rate', empty, 12], ['Total', empty, 12], ['My %', function (t) { return unpaidUnit(t) ? 0 : ''; }, 8], ['My pay', empty, 12]]);
       return c.concat([
         ['Status', function (t) { return t.status === 'approved' ? 'Approved' : 'Submitted'; }, 10], ['Approved by', function (t) { return t.approved_by ? C.driverName(t.approved_by, t.approved_by_name) : ''; }, 16],
         ['Approved at', function (t) { return asDT(t.approved_at); }, 17], ['Notes', function (t) { return t.notes || ''; }, 40], ['Photos', function (t) { return (t.photo_paths || []).length; }, 7],
@@ -1987,9 +2005,9 @@
           var cell = ws[X.utils.encode_cell({ r: r, c: ci })]; if (!cell) return;
           if (cell.t === 'd') cell.z = ci === 0 ? 'yyyy-mm-dd' : 'yyyy-mm-dd hh:mm';
           else if (cell.t === 'n' && /\$/.test(c[0])) cell.z = MONEY;
-          else if (cell.t === 'n' && /^(m³ rate|Rate|Wait rate|Chain-up rate|Total|My pay|Est\. total|Est\. my pay)$/.test(c[0])) cell.z = MONEY;
+          else if (cell.t === 'n' && /^(m³ rate|Rate|Wait rate|Chain-up rate|Total|Billed|FSC|My pay|Est\. total|Est\. my pay)$/.test(c[0])) cell.z = MONEY;
           else if (cell.t === 'n' && c[0] === 'My %') cell.z = PCT;
-          else if (cell.t === 'n' && /^(Volume \(m³\)|Hours|Wait hours)$/.test(c[0])) cell.z = '0.00';
+          else if (cell.t === 'n' && /^(Volume \(m³\)|m³|Hours|Wait hours)$/.test(c[0])) cell.z = '0.00';
         });
       }
       ws['!cols'] = COLS.map(function (c) { return { wch: c[2] }; });
@@ -1998,11 +2016,24 @@
     }
     function sheetAoa(X, COLS, tickets) {
       var aoa = [COLS.map(function (c) { return c[0]; })].concat(tickets.map(function (t) { return COLS.map(function (c) { return c[1](t); }); }));
-      var blanks = COLS.map(function () { return ''; });
-      for (var i = 0; i < EXPORT_BLANK_ROWS; i++) aoa.push(blanks.slice());
+      if (admin()) {
+        var tot = sum(tickets);
+        aoa.push(['Month totals', tot.n, '', '', '', r2(tot.hours), r2(tot.m3), r2(tot.ab), r2(tot.af), r2(tot.amt)]);
+      } else {
+        var blanks = COLS.map(function () { return ''; });
+        for (var i = 0; i < EXPORT_BLANK_ROWS; i++) aoa.push(blanks.slice());
+      }
       var ws = styleTicketSheet(X, X.utils.aoa_to_sheet(aoa, { cellDates: true }), COLS);
       var totalRow = 0;
       if (!admin()) totalRow = applyDriverPayFormulas(X, ws, COLS, tickets.length);
+      else {
+        var last = aoa.length - 1;
+        ['Billed', 'FSC', 'Total'].forEach(function (name) {
+          var ci = colIndex(COLS, name), cell = ws[X.utils.encode_cell({ r: last, c: ci })];
+          if (cell) cell.z = MONEY;
+        });
+        if (ws['!autofilter']) ws['!autofilter'] = { ref: 'A1:' + colLetter(COLS.length - 1) + (tickets.length + 1) };
+      }
       return { ws: ws, totalRow: totalRow };
     }
 
@@ -2034,16 +2065,20 @@
         ];
       } else {
         T = [[(C.DB.settings.company_name || 'Fleet') + ' — load ticket summary'], [desc.join(' · ')], ['Exported ' + C.fmtDT(new Date().toISOString()) + ' by ' + me().name], []];
-        T.push(['This workbook is editable. Use the blank rows at the bottom of each month for your own records.']);
+        T.push(['Billed is line-haul + wait. Total includes wait, chain-ups, other and FSC.']);
         T.push([]);
       }
-      var line = function (label, x) { var l = [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain]; if (A) l = l.concat([r2(x.av), r2(x.ah), r2(x.aw), r2(x.ac), r2(x.af), r2(x.ao), r2(x.amt)]); return l; };
+      var line = function (label, x) {
+        if (A) return [label, x.n, r2(x.hours), r2(x.m3), r2(x.ab), r2(x.af), r2(x.amt)];
+        return [label, x.n, r2(x.m3), r2(x.hours), r2(x.wait), x.chain];
+      };
+      var heads = A ? ['Tickets', 'Hours', 'm³', 'Billed', 'FSC', 'Total'] : ['Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'];
       var block = function (title, rows, tl, totalLabel) {
-        T.push([title, 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : []));
+        T.push([title].concat(heads));
         rows.forEach(function (x) { T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
         T.push(line(totalLabel || 'Total', sum(tl || mainList))); if (A) moneyRows.push(T.length - 1); T.push([]);
       };
-      T.push(['Loads by month', 'Tickets', 'Volume (m³)', 'Hours', 'Wait hours', 'Chain-ups'].concat(A ? ['Volume $', 'Hourly $', 'Wait $', 'Chain-up $', 'FSC $', 'Other $', 'Total $'] : ['Est. total', 'Est. my pay']));
+      T.push(['Loads by month'].concat(A ? heads : heads.concat(['Est. total', 'Est. my pay'])));
       var monthHeader = T.length - 1;
       mGroups.forEach(function (g) { var x = sum(g.tickets); x.label = g.name; T.push(line(x.label, x)); if (A) moneyRows.push(T.length - 1); });
       T.push(line('Total', sum(mainList))); if (A) moneyRows.push(T.length - 1);
@@ -2052,7 +2087,7 @@
       block('By unit (truck)', byUnit(mainList)); if (A) block('By driver', byDriver(mainList)); block('By customer', byCustomer(mainList)); if (A) { block('By lane', byLane(mainList)); block('By axles', byAxles(mainList)); }
       if (A && sp.sep.length) block(sepTitle() + ' (not in the totals above)', bySepUnit(sp.sep), sp.sep, 'Subtotal');
       var ws2 = X.utils.aoa_to_sheet(T);
-      if (A) moneyRows.forEach(function (ri) { for (var ci = 6; ci <= 12; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
+      if (A) moneyRows.forEach(function (ri) { for (var ci = 4; ci <= 6; ci++) { var cell = ws2[X.utils.encode_cell({ r: ri, c: ci })]; if (cell) cell.z = MONEY; } });
       if (!A) {
         ws2['B1'] = { t: 'n', z: MONEY };
         ws2['D1'] = { t: 'n', z: PCT };
@@ -2071,8 +2106,8 @@
         range.e.c = Math.max(range.e.c, 8);
         ws2['!ref'] = X.utils.encode_range(range);
       }
-      ws2['!cols'] = [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }].concat(A ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 13 }] : [{ wch: 16 }, { wch: 14 }]);
-      if (ws2['!ref']) ws2['!autofilter'] = { ref: 'A' + (monthHeader + 1) + ':' + (A ? 'B' : 'H') + (monthHeader + 1 + mGroups.length) };
+      ws2['!cols'] = A ? [{ wch: 34 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 12 }, { wch: 10 }, { wch: 12 }] : [{ wch: 34 }, { wch: 9 }, { wch: 12 }, { wch: 9 }, { wch: 11 }, { wch: 10 }, { wch: 16 }, { wch: 14 }];
+      if (ws2['!ref']) ws2['!autofilter'] = { ref: 'A' + (monthHeader + 1) + ':' + (A ? 'G' : 'H') + (monthHeader + 1 + mGroups.length) };
       X.utils.book_append_sheet(wb, ws2, 'Summary');
       return wb;
     }
@@ -2177,10 +2212,11 @@
       var f = readFilter(C.parseHash().q), list = splitTickets(applyFilter(f), f).main; // Company only: without the units reported separately
       if (!list.length) return C.toast('No tickets in this filter to export.');
       var cols = [['Date', function (t) { return t.ticket_date; }], ['Ticket #', function (t) { return t.ticket_number || ''; }], ['Unit', function (t) { return unitLabel(t.unit_id); }],
-        ['Stream', function (t) { var o = ticketOp(t); return o ? opName(o) + ' (lease op)' : (sepUnitOf(t) ? sepUnitOf(t).unit_number + ' (separate)' : 'Company'); }],
-        ['Driver', function (t) { return driverLabel(t.driver_id, t.driver_name); }], ['Customer', function (t) { return t.customer || ''; }], ['From', function (t) { return t.from_location || ''; }], ['To', function (t) { return t.to_location || ''; }],
-        ['Product', function (t) { return t.product || ''; }], ['m3', function (t) { return t.volume_m3; }], ['Hours', function (t) { return t.hours; }], ['Wait hours', function (t) { return t.wait_hours; }], ['Chain-ups', function (t) { return t.chain_ups; }],
-        ['Status', function (t) { return t.status; }], ['Amount', function (t) { var a = amounts(t); return a.rates ? a.total.toFixed(2) : 'no rate'; }]];
+        ['Driver', function (t) { return driverLabel(t.driver_id, t.driver_name); }], ['Customer', function (t) { return t.customer || ''; }],
+        ['Hours', function (t) { return t.hours; }], ['m³', function (t) { return t.volume_m3; }],
+        ['Billed', function (t) { var b = billedAmt(t); return b == null ? '' : b.toFixed(2); }],
+        ['FSC', function (t) { return hasMainRate(ratesFor(t)) ? amounts(t).fsc.toFixed(2) : ''; }],
+        ['Total', function (t) { return hasMainRate(ratesFor(t)) ? amounts(t).total.toFixed(2) : ''; }]];
       var name = fileName(f).replace(/\.xlsx$/, '.csv');
       C.download(name, C.csv(list, cols), 'text/csv;charset=utf-8');
       C.toast('Exported ' + list.length + ' ticket' + (list.length === 1 ? '' : 's') + ' to CSV (' + rvLabel(f.rv) + ').');

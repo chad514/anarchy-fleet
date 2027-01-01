@@ -379,6 +379,11 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-month{display:flex;gap:.4rem;align-items:flex-end;flex-wrap:wrap}.lt-month label{min-width:120px}.lt-month .btn{margin-bottom:2px}
 .lt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.8rem;margin-bottom:.5rem}.lt-grid .card{margin:0}
 .lt-tot tfoot th{border-top:2px solid var(--line)}
+.lt-tot{overflow-x:hidden}
+.lt-tot table{table-layout:fixed;width:100%}
+.lt-tot th,.lt-tot td{padding:.35rem .22rem;font-size:.78rem}
+.lt-tot th:first-child,.lt-tot td:first-child{width:22%;overflow-wrap:anywhere}
+.lt-tot .lt-tot-note{font-size:.68rem;font-weight:400;margin-top:.15rem;white-space:normal}
 .lt-mine-n{display:flex;gap:1.2rem;flex-wrap:wrap;margin:.2rem 0 .4rem}.lt-mine-n b{font-size:1.5rem;display:block;line-height:1.1}
 .lt-photos{display:flex;gap:.5rem;flex-wrap:wrap;margin:.4rem 0}.lt-photos .thumb{max-width:140px}
 .lt-kv th{text-align:left;width:9rem;color:#4b5563}
@@ -387,6 +392,14 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 .lt-list td:last-child{white-space:nowrap}
 .lt-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr))}
 .lt-tot td,.lt-tot th,.lt-list td,.lt-list th{padding-left:.45rem;padding-right:.45rem}
+@media (max-width:430px){
+  .card.table-wrap.lt-tot{padding:.1rem}
+  .lt-tot th,.lt-tot td{padding:.2rem .04rem;font-size:.6rem}
+  .lt-tot th{letter-spacing:0;font-size:.55rem}
+  .lt-tot .num{white-space:normal}
+  .lt-tot th:first-child,.lt-tot td:first-child{width:18%}
+  .lt-grid{grid-template-columns:1fr}
+}
 @media (max-width:1399px){.hide-md{display:none}}
 .lt-oc{display:flex;flex-direction:column;gap:.4rem;margin:.3rem 0}
 .lt-oc-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
