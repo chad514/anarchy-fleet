@@ -49,6 +49,7 @@ const mainText = p => p.evaluate(() => (document.querySelector('main') || docume
   await A.p.click('form[data-form=user-new] button'); await A.p.waitForSelector('text=Account created for Example Driver'); await synced(A.p);
 
   const truck = (await q("insert into units (unit_number, type, year, make, model, status, odometer, engine_hours) values ('EX-T1','truck',2021,'Kenworth','T880','active',100000,4200) returning id"))[0].id;
+  await go(A.p, '#/units'); await synced(A.p);
   await go(A.p, '#/service-schedules', '#ss-setup-btn');
   await A.p.click('#ss-setup-btn'); await until(A.p, () => document.querySelectorAll('#ss-table .ss-card').length >= 2, null, 20000, 'schedule cards'); await synced(A.p);
   const s1 = (await q("select id from maintenance_schedules where unit_id=$1 and schedule_kind='s1'", [truck]))[0].id;
