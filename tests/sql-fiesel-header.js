@@ -1,4 +1,4 @@
-// SQL / RLS test for fleet_70_lease_wo_header (sample, not applied live).
+// SQL / RLS test for fleet_71_lease_wo_header (sample, not applied live).
 // Reuses lease_company_settings. Adds company_phone (blank by default).
 // Members may read branding; drivers still cannot write it or read work_order_costs.
 // Membership is not a hard-coded unit id. Safe to run twice.
@@ -12,10 +12,10 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const q = (s, p) => db.query(s, p);
   await q("truncate public.work_order_costs, public.work_orders, public.lease_company_settings, public.units, public.invites, public.profiles cascade; delete from storage.objects; delete from auth.users");
 
-  const mig = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_70_lease_wo_header.sql'), 'utf8');
-  ok(/NOT APPLIED/.test(mig) && !/drop table public/i.test(mig) && !/\b(update|insert|delete)\s+storage\.objects\b/i.test(mig), 'fleet_70 is marked not applied live, drops no public table, and does not write storage.objects');
+  const mig = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_71_lease_wo_header.sql'), 'utf8');
+  ok(/NOT APPLIED/.test(mig) && !/drop table public/i.test(mig) && !/\b(update|insert|delete)\s+storage\.objects\b/i.test(mig), 'fleet_71 is marked not applied live, drops no public table, and does not write storage.objects');
   await q(mig); await q(mig);
-  ok(true, 'fleet_70 applies cleanly twice');
+  ok(true, 'fleet_71 applies cleanly twice');
 
   const cols = (await q("select column_name from information_schema.columns where table_schema='public' and table_name='lease_company_settings'")).rows.map(r => r.column_name);
   ok(cols.indexOf('company_phone') >= 0 && cols.indexOf('company_name') >= 0 && cols.indexOf('logo') >= 0 && cols.indexOf('company_address') >= 0 && cols.indexOf('gst_number') >= 0, 'lease_company_settings keeps name, logo, address, GST and gains company_phone');

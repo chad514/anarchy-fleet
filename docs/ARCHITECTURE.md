@@ -98,7 +98,7 @@ Private buckets in `schema.sql`:
 - `safety-files` — JPEG/PNG/PDF, 10 MB. Folders include `docs/`, `binder/`, `loads/`, `logs/` (admin invoices), `inventory/<id>/` (admin shop receipts), `wallet-cards/`, `reimbursements/<driver id>/`, and others listed in `js/sync.js`.
 - `bug-reports` — JPEG/PNG, 5 MB. Paths `bugs/<user id>/…`.
 
-Company logo is stored on `settings.logo` as a data URL (or `none` / empty for the built-in image), not as a Storage object. Lease logos are on `lease_company_settings.logo` the same way. Sample `fleet_70` (not applied live) adds `company_phone` and lets members read lease branding so work order and schedule headers can show it.
+Company logo is stored on `settings.logo` as a data URL (or `none` / empty for the built-in image), not as a Storage object. Lease logos are on `lease_company_settings.logo` the same way. Sample `fleet_71` (not applied live) adds `company_phone` and lets members read lease branding so work order and schedule headers can show it.
 
 ## Edge functions
 
