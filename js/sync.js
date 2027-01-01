@@ -41,7 +41,7 @@
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     maintenance_log_full_text: ['id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_54: admin-only full repair text (with costs); pulled only, written by the server trigger
     office_notes_full_text: ['id', 'source_table', 'row_id', 'unit_id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_55: admin-only full unit / binder notes (with amounts); pulled only
-    lease_company_settings: ['id', 'company_name', 'logo', 'primary_color', 'header_color', 'gst_number', 'company_address', 'deleted', 'created_at', 'updated_at'],
+    lease_company_settings: ['id', 'company_name', 'logo', 'primary_color', 'header_color', 'gst_number', 'company_address', 'company_phone', 'deleted', 'created_at', 'updated_at'],
     settings: ['id', 'company_name', 'primary_color', 'header_color', 'logo', 'logo_mode', 'window_1_days', 'window_2_days', 'km_window_1', 'km_window_2', 'hide_no_pretrip', 'gst_number', 'company_address', 'required_tickets', 'binder_defaults', 'axle_options', 'service_schedules', 'deleted', 'updated_at'],
     inspections: ['id', 'kind', 'unit_id', 'trailer_ids', 'driver_id', 'driver_name', 'inspected_at', 'odometer', 'location', 'latitude', 'longitude', 'items', 'result', 'certified',
       'signature_path', 'photo_paths', 'repair_note', 'deleted', 'created_at', 'updated_at'],

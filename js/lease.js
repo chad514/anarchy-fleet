@@ -9,7 +9,7 @@
     var TABLE_LABEL = { units: 'Unit', maintenance_schedules: 'Maintenance schedule', maintenance_logs: 'Maintenance log', maintenance_log_costs: 'Maintenance cost', defects: 'Defect / repair', defect_repair_costs: 'Repair cost', inspections: 'Inspection', binder_docs: 'Document / binder', load_tickets: 'Load (approval)', load_ticket_rates: 'Load rate', lease_company_settings: 'Company branding' };
     var SKIP = { id: 1, created_at: 1, updated_at: 1, synced_at: 1, created_by: 1 };
     function me() { return C.user; }
-    function brand() { return C.leaseCompany ? C.leaseCompany(me().id) : { company_name: 'My fleet', logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '' }; }
+    function brand() { return C.leaseCompany ? C.leaseCompany(me().id) : { company_name: 'My fleet', logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '', company_phone: '' }; }
     function myUnits() { return C.DB.units.filter(function (u) { return u.owner_id === me().id && u.status !== 'sold'; }).sort(function (a, b) { return a.unit_number.localeCompare(b.unit_number, 'en', { numeric: true }); }); }
     function myDrivers() {
       var uid = me().id, units = myUnits(), seen = {}, out = [];
@@ -58,7 +58,8 @@
         '<label>Primary colour (buttons, links)<input type="color" name="primary_color" value="' + esc(b.primary_color || '#2563eb') + '" style="height:2.6rem;padding:.2rem"></label>' +
         '<label>Header colour<input type="color" name="header_color" value="' + esc(b.header_color || '#1e293b') + '" style="height:2.6rem;padding:.2rem"></label>' +
         C.field('GST / business number', 'gst_number', b.gst_number || '', { placeholder: 'Optional — printed on statements & invoices' }) +
-        '<label>Company address <span class="hint">one line per line</span><textarea name="company_address" rows="3" placeholder="Grande Prairie, AB">' + esc(b.company_address || '') + '</textarea></label>' +
+        C.field('Phone', 'company_phone', b.company_phone || '', { placeholder: 'Optional — printed on work orders and schedules' }) +
+        '<label>Company address <span class="hint">one line per line</span><textarea name="company_address" rows="3" placeholder="">' + esc(b.company_address || '') + '</textarea></label>' +
         '</div><div class="actions"><button id="lease-settings-save">Save branding</button></div></form>' +
         '<div class="card" id="lease-logo-card"><h2 style="margin-top:0">Company logo</h2>' +
         (b.logo ? '<p><img src="' + esc(b.logo) + '" style="max-height:80px;max-width:240px;border-radius:8px;background:#fff;padding:4px" alt="company logo" id="lease-logo-preview"> <span class="muted">Uploaded logo</span></p>' : '<p class="muted">No logo uploaded yet. Upload your logo to show it in the header and on your statements and invoices.</p>') +
@@ -144,6 +145,7 @@
         header_color: C.str(d.header_color) || cur.header_color,
         gst_number: C.str(d.gst_number),
         company_address: C.str(d.company_address),
+        company_phone: C.str(d.company_phone),
         deleted: false
       });
       C.S.save('lease_company_settings', row).then(function () {

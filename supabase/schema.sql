@@ -6950,6 +6950,7 @@ create table if not exists public.lease_company_settings (
   header_color    text not null default '#1e293b',
   gst_number      text not null default '',
   company_address text not null default '',
+  company_phone   text not null default '',
   deleted         boolean not null default false,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
@@ -6965,12 +6966,7 @@ alter table public.lease_company_settings enable row level security;
 
 drop policy if exists lease_company_settings_select on public.lease_company_settings;
 create policy lease_company_settings_select on public.lease_company_settings for select to authenticated using (
-  public.is_admin()
-  or (public.is_lease_admin() and id = (select auth.uid()))
-  or (public.is_member() and exists (
-    select 1 from public.profiles d
-     where d.id = (select auth.uid()) and not d.deleted and d.lease_operator_id = lease_company_settings.id
-  ))
+  public.is_member()
 );
 
 drop policy if exists lease_company_settings_insert on public.lease_company_settings;
@@ -8118,3 +8114,15 @@ grant select, insert, update, delete on public.shop_inventory_costs to authentic
 
 alter table public.work_orders add column if not exists updated_by uuid references public.profiles (id) on delete set null;
 alter table public.maintenance_schedules add column if not exists updated_by uuid references public.profiles (id) on delete set null;
+
+-- ---- fleet_71_lease_wo_header (also in supabase/fleet_71_lease_wo_header.sql) ----
+-- Lease WO / schedule headers use lease_company_settings.
+-- Adds company_phone (blank until entered). Members may read branding.
+
+alter table public.lease_company_settings
+  add column if not exists company_phone text not null default '';
+
+drop policy if exists lease_company_settings_select on public.lease_company_settings;
+create policy lease_company_settings_select on public.lease_company_settings for select to authenticated using (
+  public.is_member()
+);

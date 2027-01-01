@@ -102,6 +102,11 @@ code{background:#eef0f3;padding:.05rem .3rem;border-radius:4px;font-size:.9em}
 .print-page{max-width:900px;margin:0 auto;padding:1rem;background:#fff;color:#000}
 .print-head{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;border-bottom:2px solid #000;padding-bottom:.5rem;margin-bottom:.75rem}
 .print-head img{max-height:60px}
+.wo-brand{align-items:center;border-bottom-color:var(--line);margin:0 0 .85rem}
+.wo-brand img{max-height:52px;max-width:140px;border-radius:6px;background:#fff;padding:2px}
+.wo-brand-name{font-size:1.15rem;font-weight:700;line-height:1.2}
+.wo-brand-contact{font-size:.82rem;margin-top:.15rem}
+html[data-theme=dark] .wo-brand{border-bottom-color:var(--line)}
 .print-kv,.print-items{width:100%;border-collapse:collapse;margin:.5rem 0;font-size:.92rem}
 .print-kv th,.print-kv td,.print-items th,.print-items td{border:1px solid #999;padding:.3rem .45rem;text-align:left;vertical-align:top}
 .print-kv th,.print-items th{background:#f0f0f0;width:16%}

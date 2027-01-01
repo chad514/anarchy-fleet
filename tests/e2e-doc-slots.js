@@ -49,6 +49,7 @@ const todayStr = ymd(new Date());
 const daysTo = s => Math.round((Date.parse(s) - Date.parse(todayStr)) / 864e5);
 // what the badge should say for a slot, worked out independently of the app
 const expect = (file, exp) => { const d = exp ? daysTo(exp) : null; return d != null && d < 0 ? 'expired' : !file ? 'missing' : d != null && d <= 30 ? 'soon' : 'ok'; };
+const noPic = exp => expect(false, exp);
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
 
 (async () => {
