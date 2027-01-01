@@ -124,6 +124,7 @@ UNIT_TESTS=(
   load-export.js
   nordic-xlsx-valid.js
   billing-fsc.js
+  simple-loads.js
   export-filters.js
 )
 

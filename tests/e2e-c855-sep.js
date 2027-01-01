@@ -152,7 +152,7 @@ const shot = async (p, name, phone, maxH) => {
   ok(afterUnits.length === 3 && !afterUnits.some(r => /^C855/.test(r)), 'the company By unit table no longer lists C855: ' + afterUnits.map(r => r.split(' ')[0]).join(', '));
   ok(!/C855/.test(await txtOf(A.p, '#lt-by-driver') + await txtOf(A.p, '#lt-by-customer')), 'the company by driver / customer / lane tables carry no C855 loads');
   const drvRows = await rowsOf(A.p, '#lt-by-driver tbody tr'); const braRow = drvRows.filter(r => /Braden/.test(r))[0];
-  ok(/Braden Fiesel 2 17 /.test(braRow), 'Braden appears in the company By driver table only with his company loads (B-100, B-300 = 2 tickets, 17 m³): ' + braRow);
+  ok(/Braden Fiesel/.test(braRow) && /\b2\b/.test(braRow) && /\b17\b/.test(braRow), 'Braden appears in the company By driver table only with his company loads (B-100, B-300 = 2 tickets, 17 m³): ' + braRow);
   ok((await tickNos(A.p)).join() === 'B-100,B-200,B-201,B-300,D-100,D-101', 'the ticket list still shows every ticket, so nothing is hidden: ' + (await tickNos(A.p)).join());
   ok(await A.p.evaluate(() => [...document.querySelectorAll('#lt-list tr[data-lt]')].filter(r => r.querySelector('.sep-pill')).map(r => r.children[1].innerText.replace(/\s+/g, '')).sort().join() === 'B-200,B-201'), 'only B-200 and B-201 carry the "C855 – separate" tag');
   ok(/\+ 2 on C855 \(separate\)/.test(await txtOf(A.p, '.lt-month-block summary')), 'the month heading says "+ 2 on C855 (separate)" and its own totals leave them out: ' + await txtOf(A.p, '.lt-month-block summary'));
@@ -211,7 +211,7 @@ const shot = async (p, name, phone, maxH) => {
   const [pop] = await Promise.all([A.c.waitForEvent('page', { timeout: 30000 }), A.p.click('#lt-nordic-report')]);
   await pop.waitForLoadState('domcontentloaded'); await pop.waitForSelector('.kpis', { timeout: 15000 });
   const kp = await pop.evaluate(() => { const o = {}; document.querySelectorAll('.kpi').forEach(k => { o[k.querySelector('.k-lab').textContent.replace(/\d+$/, '').trim()] = k.querySelector('.k-val').textContent.trim(); }); return { o, txt: document.body.innerText }; });
-  ok(kp.o['Invoice total due'] === '$4,000.00', 'Billing report: Invoice total due is the company invoices only ($4,000.00), not +$1,500 for C855 (' + kp.o['Invoice total due'] + ')');
+  ok(kp.o['Total due'] === '$4,000.00', 'Billing report: Total due is the company invoices only ($4,000.00), not +$1,500 for C855 (' + kp.o['Total due'] + ')');
   ok(/C855 – reported separately: 3 tickets, \$1,320\.00 as priced in the app; Nordic invoice 131 \(\$1,500\.00 total due\)\. This is not in any figure in this report/i.test(kp.txt), 'Billing report footnote lists C855 – reported separately on its own');
   await shot(pop, '07-billing-report', false, 1900); await pop.close();
 

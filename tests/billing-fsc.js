@@ -78,8 +78,12 @@ ok(near(model.fsc.dueIncl, off.dueOn), 'FSC on invoice total due adds FSC once')
 ok(near(model.kpis.gross + model.fsc.amount, r2(loads - chain)), 'turning FSC on does not add FSC into Gross billed');
 
 const htmlOff = FleetNordic.reportHtml(model);
-ok(/Gross billed \(lines \+ wait\)/.test(htmlOff) && /Lines \+ wait. FSC excluded/.test(htmlOff), 'gross tile labels its base');
-ok(/16% of lines \+ wait \+ other/.test(htmlOff), 'brokerage tile labels the FSC-off base');
+ok(/>Billed</.test(htmlOff) && /Line-haul \+ wait/.test(htmlOff), 'billed tile uses the plain line-haul + wait label');
+ok(/>Brokerage 16%</.test(htmlOff) && />GST</.test(htmlOff) && />Total due</.test(htmlOff), 'report keeps Brokerage 16%, GST and Total due');
+ok(/>FSC</.test(htmlOff) && />Tickets</.test(htmlOff) && />Hours</.test(htmlOff) && />m³</.test(htmlOff), 'report keeps FSC, Tickets, Hours and m³');
+const kpiLabs = [...htmlOff.matchAll(/class="k-lab">([^<]+)/g)].map(m => m[1].replace(/<sup>.*$/, '').trim());
+ok(!kpiLabs.includes('Gross billed (lines + wait)') && !kpiLabs.includes('Chain-ups + GST') && !kpiLabs.includes('Invoice total due') && !kpiLabs.includes('Brokerage withheld'), 'old long tile labels are gone');
+ok(!kpiLabs.includes('Invoices') && !kpiLabs.includes('Payment') && !kpiLabs.includes('FSC as typed') && !kpiLabs.includes('Nordic deductions'), 'empty dash tiles stay off the December sample report');
 ok(/FSC: off/.test(htmlOff), 'report starts with FSC off');
 
 const input = FleetNordic.ticketsToInput(tickets, Object.assign({ invoice_start: 122, idleUnits: ['C850', 'C856'] }, opts));
