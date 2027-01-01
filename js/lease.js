@@ -198,7 +198,8 @@
     function pageInvoice(q) {
       if (!C.isLeaseAdmin()) return C.denied();
       var b = brand(), month = (q && q.month === 'all') ? 'all' : (/^\d{4}-\d{2}$/.test((q && q.month) || '') ? q.month : C.today().slice(0, 7));
-      var rows = (LT && LT.leaseDriverRows ? LT.leaseDriverRows(me().id, month) : []).filter(function (r) { return r.t.status === 'approved' && r.amt != null; });
+      var year = month !== 'all' ? month.slice(0, 4) : (/^\d{4}$/.test((q && q.year) || '') ? q.year : C.today().slice(0, 4));
+      var rows = (LT && LT.leaseDriverRows ? LT.leaseDriverRows(me().id, month, year) : []).filter(function (r) { return r.t.status === 'approved' && r.amt != null; });
       var sub = rows.reduce(function (n, r) { return n + (r.amt || 0); }, 0);
       var gst = Math.round(sub * 5) / 100, grand = Math.round((sub + gst) * 100) / 100;
       var addr = String(b.company_address || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
