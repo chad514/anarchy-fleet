@@ -1,5 +1,6 @@
 // Regression: employee-view My pay includes hourly tickets in Total, Hourly, Wait, pie, Hours, and wait hours.
-// Chad's December numbers: Cube $7,380, Hourly $7,040, Wait $375, Total $14,795.00, Pay $3,698.75, pie 25%/75%, Hours 34, wait 2.5.
+// Same dollar amounts as Chad's December numbers: Cube $7,380, Hourly $7,040, Wait $375, Total $14,795.00, Pay $3,698.75, pie 25%/75%, Hours 34, wait 2.5.
+// Tickets are dated in the current month so the Home pay card (this month) still lists them after December.
 const { chromium } = require('playwright-core');
 const { Client } = require('pg');
 const APP = 'http://localhost:8787/', API = 'http://localhost:8788';
@@ -25,6 +26,10 @@ const synced = async p => {
   await until(p, () => window.__fleet && __fleet.store.state.phase === 'synced' && __fleet.store.pendingCount() === 0 && !__fleet.store.syncing, null, 20000, 'synced');
 };
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel); };
+const pad = n => String(n).padStart(2, '0');
+const now = new Date();
+const ym = now.getFullYear() + '-' + pad(now.getMonth() + 1);
+const day = n => ym + '-' + pad(n);
 
 (async () => {
   const db = new Client({ connectionString: 'postgresql://postgres@localhost:54329/fleet?host=/tmp' }); await db.connect();
@@ -53,14 +58,14 @@ const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.
   const unit = (await q("select id from units where unit_number='03'"))[0].id;
   await db.query("insert into public.lane_rates (customer, from_location, to_location, basis, rate_m3) values ('Kelt Exploration Ltd','11-31-073-08W6','01-14-072-08W6','m3',24)");
   await db.query("insert into public.customer_rates (customer, basis, rate_hour, rate_wait, chainup_charge, effective_date, fsc_type, fsc_value) values ('CNRL','both',185,150,100,'2026-01-01','percent',18.7)");
-  await db.query("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,'2026-12-04','C-DEC',$2,'Kelt Exploration Ltd','11-31-073-08W6','01-14-072-08W6',307.5,2,0,0,'approved','app')", [admin, unit]);
-  const h1 = (await q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,'2026-12-10','H-DEC-1',$2,'CNRL','6-3-78-12w6','14-17-77-9w6',null,20,1.5,0,'approved','app') returning id", [admin, unit]))[0].id;
-  const h2 = (await q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,'2026-12-18','H-DEC-2',$2,'CNRL','6-3-78-12w6','14-17-77-9w6',null,12,1,0,'approved','app') returning id", [admin, unit]))[0].id;
+  await db.query("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,$2,'C-DEC',$3,'Kelt Exploration Ltd','11-31-073-08W6','01-14-072-08W6',307.5,2,0,0,'approved','app')", [admin, day(4), unit]);
+  const h1 = (await q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,$2,'H-DEC-1',$3,'CNRL','6-3-78-12w6','14-17-77-9w6',null,20,1.5,0,'approved','app') returning id", [admin, day(10), unit]))[0].id;
+  const h2 = (await q("insert into public.load_tickets (driver_id, ticket_date, ticket_number, unit_id, customer, from_location, to_location, volume_m3, hours, wait_hours, chain_ups, status, source) values ($1,$2,'H-DEC-2',$3,'CNRL','6-3-78-12w6','14-17-77-9w6',null,12,1,0,'approved','app') returning id", [admin, day(18), unit]))[0].id;
   await db.query("insert into public.load_ticket_rates (id, source, basis, rate_hour, rate_wait, fsc_type, fsc_value) values ($1,'override','hourly',220,150,'percent',18.7), ($2,'override','hourly',220,150,'percent',18.7)", [h1, h2]);
   await synced(p);
 
   await p.evaluate(() => { localStorage.setItem('fleet-colour-mode', 'dark'); localStorage.setItem('fleet-view-as', 'employee'); });
-  await go(p, '#/my-pay?month=2026-12', '#lt-pay-totals');
+  await go(p, '#/my-pay?month=' + ym, '#lt-pay-totals');
   await p.reload();
   await p.waitForSelector('#lt-pay-totals');
   await until(p, () => /\$14,795\.00/.test((document.getElementById('lt-pay-totals') || {}).textContent || ''), null, 15000, 'fixed pay totals');
