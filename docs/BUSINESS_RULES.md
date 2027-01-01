@@ -103,4 +103,4 @@ Users file reports; admins list them. Screenshots in `bug-reports`. App can auto
 ## Other notes
 
 - README role table is older than lease admin / lease op driver.
-- `js/app.js` `APP_VERSION` is `v100`; keep it in step with `sw.js` on any app deploy.
+- `js/app.js` `APP_VERSION` is `v122`; keep it in step with `sw.js` on any app deploy.
