@@ -586,10 +586,14 @@
       var bits = [];
       if (r.ac) bits.push('chain-ups ' + money(r.ac));
       if (r.ao) bits.push('other ' + money(r.ao));
-      return bits.length ? '<div class="muted lt-tot-note">Includes ' + bits.join(', ') + ' in Total</div>' : '';
+      return bits.length ? 'Includes ' + bits.join(', ') + ' in Total' : '';
+    }
+    function totNoteRow(r, cols) {
+      var note = totNote(r);
+      return note ? '<tr class="lt-tot-note-row"><td colspan="' + cols + '"><div class="muted lt-tot-note">' + note + '</div></td></tr>' : '';
     }
     function totTable(title, rows, id, link, footLabel) {
-      var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'ac', 'ab', 'amt'].forEach(function (k) { t[k] = r2((t[k] || 0) + (r[k] || 0)); }); });
+      var A = admin(), t = sum([]), cols = A ? 7 : 4; rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'ac', 'ab', 'amt'].forEach(function (k) { t[k] = r2((t[k] || 0) + (r[k] || 0)); }); });
       t.n = rows.reduce(function (n, r) { return n + (r.n || 0); }, 0);
       var cells = function (r, th) {
         var c = th ? 'th' : 'td';
@@ -597,9 +601,12 @@
           (A ? '<' + c + ' class="num">' + money(r.ab) + '</' + c + '><' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : '');
       };
       var heads = '<th>Name</th><th class="num">Tickets</th><th class="num">Hours</th><th class="num">m³</th>' + (A ? '<th class="num">Billed</th><th class="num">FSC</th><th class="num">Total</th>' : '');
-      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl"><thead><tr>' + heads + '</tr></thead><tbody>' +
-        (rows.length ? rows.map(function (r) { return '<tr><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + (A ? totNote(r) : '') + '</td>' + cells(r) + '</tr>'; }).join('') : '<tr><td colspan="' + (A ? 7 : 4) + '" class="muted">No tickets.</td></tr>') +
-        '</tbody>' + (rows.length ? '<tfoot><tr><th>' + (footLabel || 'Total') + (A ? totNote(t) : '') + '</th>' + cells(t, true) + '</tr></tfoot>' : '') + '</table></div>';
+      var colsHtml = A
+        ? '<colgroup><col class="lt-c-name"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-money"><col class="lt-c-fsc"><col class="lt-c-money"></colgroup>'
+        : '<colgroup><col class="lt-c-name"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-qty"></colgroup>';
+      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl">' + colsHtml + '<thead><tr>' + heads + '</tr></thead><tbody>' +
+        (rows.length ? rows.map(function (r) { return '<tr class="lt-tot-row"><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>' + (A ? totNoteRow(r, cols) : ''); }).join('') : '<tr><td colspan="' + cols + '" class="muted">No tickets.</td></tr>') +
+        '</tbody>' + (rows.length ? '<tfoot><tr class="lt-tot-row"><th>' + (footLabel || 'Total') + '</th>' + cells(t, true) + '</tr>' + (A ? totNoteRow(t, cols) : '') + '</tfoot>' : '') + '</table></div>';
     }
 
     // SAMPLE v83 (Chad, Dec 20): a driver's own pay for the whole current calendar year, for the "Earned this year" tile on their Loads page.
