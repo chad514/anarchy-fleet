@@ -211,15 +211,16 @@
       gst_number: (stored && stored.gst_number) || ''
     };
   }
-  function brandContactLines(b) {
+  function brandContactLines(b, opts) {
     var lines = String((b && b.company_address) || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
     if (b && b.company_phone && String(b.company_phone).trim()) lines.push(String(b.company_phone).trim());
-    if (b && b.gst_number && String(b.gst_number).trim()) lines.push('GST #: ' + String(b.gst_number).trim());
+    if ((!opts || opts.gst !== false) && b && b.gst_number && String(b.gst_number).trim()) lines.push('GST #: ' + String(b.gst_number).trim());
     return lines;
   }
   function brandHeadHtml(b) {
     b = b || unitBrand(null);
-    var lines = brandContactLines(b);
+    // On-screen WO / schedule headers show name, logo, address and phone. GST stays on the printed invoice.
+    var lines = brandContactLines(b, { gst: false });
     return '<div class="wo-brand print-head" id="wo-brand" data-brand="' + (b.lease ? 'lease' : 'anarchy') + '">' +
       (b.logo ? '<img src="' + esc(b.logo) + '" alt="logo">' : '') +
       '<div><div class="wo-brand-name">' + esc(b.company_name) + '</div>' +
