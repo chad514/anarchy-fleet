@@ -126,10 +126,10 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
 
   await go(A.p, '#/unit/' + U['01/C850'], '#doc-slots');
   let s1 = await slotsOf('01/C850');
-  ok(s1.reg === 'missing' && s1.cvip === 'missing' && s1.ins === 'ok', '01/C850: registration number/date known but no picture -> Missing; CVIP -> Missing; insurance On file');
-  ok(/expires 2026-12-31/.test(await text(A.p, '#doc-slots [data-slot=registration]')), '01/C850 registration slot still tells you it expires 2026-12-31');
+  ok(s1.reg === expect(false, '2026-12-31') && s1.cvip === 'missing' && s1.ins === 'ok', '01/C850: registration number/date known but no picture -> ' + expect(false, '2026-12-31') + '; CVIP -> Missing; insurance On file');
+  ok(/(expires|expired) 2026-12-31/.test(await text(A.p, '#doc-slots [data-slot=registration]')), '01/C850 registration slot still tells you it expires 2026-12-31');
   // drivers' wording check on the slot text
-  ok(/Missing/.test(await text(A.p, '#doc-slots [data-slot=registration]')) && /No photo or PDF on file yet/.test(await text(A.p, '#doc-slots [data-slot=registration]')), 'a missing slot says so in plain words');
+  ok(/Missing|Expired/.test(await text(A.p, '#doc-slots [data-slot=registration]')) && /No photo or PDF on file yet/.test(await text(A.p, '#doc-slots [data-slot=registration]')), 'a missing slot says so in plain words');
 
   // light duty: no CVIP slot, registration + insurance stay
   await go(A.p, '#/unit/' + U['79 chev'], '#doc-slots');
@@ -189,7 +189,7 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
   ok(!/cvip:(missing|expired|soon)/.test(byUnit['79 chev'] || '') && !/cvip:(missing|expired|soon)/.test(byUnit['2016 Savana'] || '') && !/cvip:(missing|expired|soon)/.test(byUnit['2024 Silv 3500'] || ''), 'light-duty units are never chased for a CVIP (79 chev, 2016 Savana, 2024 Silv 3500)');
   ok(/cvip:na/.test(byUnit['79 chev']), '…their CVIP cell just says Not needed');
   ok(/registration:missing/.test(byUnit['79 chev']) && /registration:missing/.test(byUnit['2016 Savana']), 'registration is still chased for light duty');
-  ok(/registration:missing/.test(byUnit['04/C866']) && /registration:missing/.test(byUnit['07/C900']), '04 and 07: registration Missing (numbers typed, no picture)');
+  ok(new RegExp('registration:' + expect(false, '2026-12-31')).test(byUnit['04/C866']) && new RegExp('registration:' + expect(false, '2026-12-31')).test(byUnit['07/C900']), '04 and 07: registration ' + expect(false, '2026-12-31') + ' (numbers typed, no picture)');
   ok(new RegExp('registration:' + expect(true, '2026-12-31')).test(byUnit['05/C856']), '05/C856: registration on file but expires Dec 31 -> ' + expect(true, '2026-12-31'));
   ok(/insurance:missing/.test(byUnit['T-04']), 'T-04: insurance Missing');
   ok(!byUnit['03/C852'] || !/registration:ok/.test(byUnit['03/C852']) , '03/C852 still has no registration');
