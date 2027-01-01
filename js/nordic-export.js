@@ -591,6 +591,33 @@
     function extraKpiHtml(list) {
       return (list || []).filter(function (x) { return kpiFilled(x.val); }).map(function (x) { return kpi(x.label, x.val, x.sub, x.foot); }).join('');
     }
+    function brokerageText(rate) { return String(r2((+rate || 0) * 100)) + '%'; }
+    function brokerageLabel(rates, amount, base) {
+      var unique = [];
+      (rates || []).forEach(function (x) { if (x != null && isFinite(+x) && unique.indexOf(+x) < 0) unique.push(+x); });
+      if (unique.length > 1) {
+        var effective = base ? (+amount || 0) / base : 0;
+        return { label: 'Brokerage', sub: brokerageText(effective) + ' effective (' + unique.sort(function (a, b) { return a - b; }).map(brokerageText).join(', ') + ')' };
+      }
+      var rate = unique.length ? unique[0] : (k.brokeragePct != null ? +k.brokeragePct : 0.16);
+      return { label: 'Brokerage ' + brokerageText(rate), sub: '' };
+    }
+    var brOff = brokerageLabel(k.brokerageRates, k.brokerage, (+k.gross || 0) + (+k.other || 0));
+    var brOn = brOff;
+    if (model.fsc) {
+      var onPct = model.fsc.pct != null ? +model.fsc.pct : (k.brokeragePct != null ? +k.brokeragePct : 0.16);
+      var offRates = k.brokerageRates || [];
+      var nominal = offRates.length === 1 ? +offRates[0] : (k.brokeragePct != null ? +k.brokeragePct : 0.16);
+      // Rounded monthly totals can make the derived FSC-on rate differ by a tiny fraction.
+      brOn = brokerageLabel(offRates.length === 1 && Math.abs(onPct - nominal) < 0.00005 ? offRates : (offRates.length > 1 ? offRates : [onPct]),
+        model.fsc.brokerageIncl, (+k.gross || 0) + (+k.other || 0) + (+model.fsc.amount || 0));
+    }
+    var sameBr = !model.fsc || (brOff.label === brOn.label && brOff.sub === brOn.sub);
+    var brokerageHead = sameBr ? '<div class="k-lab">' + esc(brOff.label) + '</div>' :
+      '<div class="k-lab fsc-off-only">' + esc(brOff.label) + '</div><div class="k-lab fsc-only">' + esc(brOn.label) + '</div>';
+    var brokerageSub = sameBr ? (brOff.sub ? '<div class="k-sub">' + esc(brOff.sub) + '</div>' : '') :
+      (brOff.sub ? '<div class="k-sub fsc-off-only">' + esc(brOff.sub) + '</div>' : '') + (brOn.sub ? '<div class="k-sub fsc-only">' + esc(brOn.sub) + '</div>' : '');
+
     var heat = model.heat || [];
     var months = model.monthCols || [];
     var heatHead = '<th>Customer</th>' + months.map(function (m) { return '<th>' + esc(m) + '</th>'; }).join('') + '<th>Total</th>';
@@ -637,7 +664,7 @@
       '.fn{margin:2px 0} .pending{color:' + c.red + ';font-weight:700} .mark{color:' + c.red + '}' +
       '.n-short{display:none}' +
       '@media (max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)!important}.grid,.split{grid-template-columns:1fr!important}.page{padding:8px}.bar-row{grid-template-columns:90px 1fr 74px}table{font-size:9px}.card{overflow-x:auto}.cols{gap:3px;padding:0}.col-stack{width:100%;max-width:30px}.col-lab{font-size:9px}.col-n{font-size:9px}.n-full{display:none}.n-short{display:inline}}' +
-      '.fsc-only{display:none}body.fsc-on .fsc-only{display:grid}body.fsc-on .card.fsc-only,body.fsc-on .kpi.fsc-only{display:block}body.fsc-on .k-val.fsc-only,body.fsc-on .k-sub.fsc-only{display:block}body.fsc-on .fsc-off-only{display:none}.fsc-btn{white-space:nowrap;margin-top:6px;border:1px solid #ac322e;background:' + (dark ? '#2b2b2b' : '#fff') + ';color:#ac322e;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer}body.fsc-on .fsc-btn{background:#ac322e;color:#fff}.brand{text-align:right}' +
+      '.fsc-only{display:none}body.fsc-on .fsc-only{display:grid}body.fsc-on .card.fsc-only,body.fsc-on .kpi.fsc-only{display:block}body.fsc-on .k-lab.fsc-only,body.fsc-on .k-val.fsc-only,body.fsc-on .k-sub.fsc-only{display:block}body.fsc-on .fsc-off-only{display:none}.fsc-btn{white-space:nowrap;margin-top:6px;border:1px solid #ac322e;background:' + (dark ? '#2b2b2b' : '#fff') + ';color:#ac322e;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer}body.fsc-on .fsc-btn{background:#ac322e;color:#fff}.brand{text-align:right}' +
       '@media print{body{background:#fff}.page{padding:0} .kpi,.card{break-inside:avoid} .grid,.split,.kpis{break-inside:auto}}' +
       '</style></head><body><div class="page"><header class="top">' + logo +
       '<div><h1>' + esc(model.title || 'Billing report') + '</h1><div class="sub">' + esc(model.subtitle || '') + '</div></div>' +
@@ -647,9 +674,10 @@
       '<section class="kpis">' +
         kpi('Billed', money(k.gross), 'Line-haul + wait', k.grossFoot) +
         (model.fsc ? kpi('FSC', money(model.fsc.amount), 'Once per ticket') : '') +
-        '<div class="kpi"><div class="k-lab">Brokerage 16%</div>' +
+        '<div class="kpi">' + brokerageHead +
           '<div class="k-val fsc-off-only">' + money(k.brokerage) + '</div>' +
           (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.brokerageIncl) + '</div>' : '') +
+          brokerageSub +
         '</div>' +
         '<div class="kpi"><div class="k-lab">GST</div>' +
           '<div class="k-val fsc-off-only">' + money(k.gst) + '</div>' +
@@ -870,6 +898,8 @@
     var k = {
       gross: liveK ? liveK.gross : histGross,
       brokerage: liveK ? liveK.brokerage : (hf && hf.brokerage != null ? hf.brokerage : r2((histGross || 0) * 0.16)), brokeragePct: pct,
+      brokerageRates: liveK ? [liveK.brokeragePct != null ? +liveK.brokeragePct : +r2(pct * 100) / 100] :
+        (hf && hf.brokerageRates && hf.brokerageRates.length ? hf.brokerageRates.slice() : [hf && hf.brokerageRate != null ? +hf.brokerageRate : +r2(pct * 100) / 100]),
       chain: hf && hf.chain != null ? hf.chain : sum.chain,
       other: sum.other || 0,
       gst: liveK ? liveK.gst : (hf && hf.gst != null ? hf.gst : (hf ? null : r2(((ticketGross || 0) * 0.84 + (sum.chain || 0)) * 0.05))),
@@ -948,6 +978,7 @@
       gross: focus ? r2((focus.lines || 0) + (focus.wait || 0)) : (sum.gross != null ? sum.gross : live.gross),
       brokerage: focus ? focus.brokerage : (sum.brokerage != null ? sum.brokerage : live.brokerage),
       brokeragePct: 0.16,
+      brokerageRates: [!focus && sum.brokerage != null && sum.brokeragePct != null ? +sum.brokeragePct : 0.16],
       chain: focus ? focus.chain : sum.chain,
       other: sum.other || 0,
       gst: focus ? focus.gst : (sum.gst != null ? sum.gst : live.gst),
@@ -1184,6 +1215,12 @@
       if (!hf) liveMonths.push(label);
     });
     k.brokeragePct = k.gross ? k.brokerage / k.gross : 0.16;
+    k.brokerageRates = [];
+    per.forEach(function (p) {
+      var mk = p.model.kpis || {};
+      if (!mk.gross && !mk.other && !mk.brokerage) return;
+      (mk.brokerageRates || []).forEach(function (rate) { if (k.brokerageRates.indexOf(rate) < 0) k.brokerageRates.push(rate); });
+    });
     var span = months.length ? monthTitle(months[0]) + ' – ' + monthTitle(months[months.length - 1]) : '';
     note('sum', 'Every figure is the sum of the single-month billing reports' + (span ? ' for ' + span : '') + ' (' + months.length + ' month' + (months.length === 1 ? '' : 's') + '), in the same Report view.');
     if (missDue.length) note('due', 'Invoice total due leaves out ' + missDue.join(', ') + '.');
@@ -1313,7 +1350,7 @@
     var months = Object.keys(monthSet).sort();
     var per = months.map(function (m) { return { month: m, sum: billingFromTickets(list, Object.assign({}, opts, { month: m })) }; });
     var k = {
-      gross: bill.gross, brokerage: bill.brokerage, brokeragePct: bill.brokeragePct,
+      gross: bill.gross, brokerage: bill.brokerage, brokeragePct: bill.brokeragePct, brokerageRates: [bill.brokeragePct],
       chain: bill.chain, other: bill.other, gst: bill.gst, totalDue: bill.totalDue,
       tickets: bill.tickets, m3: bill.m3, hours: bill.hours, netPaid: null, deductions: null,
       netNote: 'Nordic payments are recorded per month, not per filter', deductNote: 'Recorded per month, not per filter'

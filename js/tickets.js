@@ -597,14 +597,15 @@
       t.n = rows.reduce(function (n, r) { return n + (r.n || 0); }, 0);
       var cells = function (r, th) {
         var c = th ? 'th' : 'td';
-        return '<' + c + ' class="num">' + r.n + '</' + c + '><' + c + ' class="num">' + n2(r.hours) + '</' + c + '><' + c + ' class="num">' + n2(r.m3) + '</' + c + '>' +
-          (A ? '<' + c + ' class="num">' + money(r.ab) + '</' + c + '><' + c + ' class="num">' + money(r.af) + '</' + c + '><' + c + ' class="num">' + money(r.amt) + '</' + c + '>' : '');
+        var cell = function (label, value) { return '<' + c + ' class="num"' + (A ? ' data-label="' + label + '"' : '') + '>' + value + '</' + c + '>'; };
+        return cell('Tickets', r.n) + cell('Hours', n2(r.hours)) + cell('m³', n2(r.m3)) +
+          (A ? cell('Billed', money(r.ab)) + cell('FSC', money(r.af)) + cell('Total', money(r.amt)) : '');
       };
       var heads = '<th>Name</th><th class="num">Tickets</th><th class="num">Hours</th><th class="num">m³</th>' + (A ? '<th class="num">Billed</th><th class="num">FSC</th><th class="num">Total</th>' : '');
       var colsHtml = A
         ? '<colgroup><col class="lt-c-name"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-money"><col class="lt-c-fsc"><col class="lt-c-money"></colgroup>'
         : '<colgroup><col class="lt-c-name"><col class="lt-c-qty"><col class="lt-c-qty"><col class="lt-c-qty"></colgroup>';
-      return '<div class="card table-wrap lt-tot" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl">' + colsHtml + '<thead><tr>' + heads + '</tr></thead><tbody>' +
+      return '<div class="card table-wrap lt-tot' + (A ? ' lt-tot-admin' : '') + '" id="' + id + '"><div class="card-h"><b>' + esc(title) + '</b></div><table class="tbl">' + colsHtml + '<thead><tr>' + heads + '</tr></thead><tbody>' +
         (rows.length ? rows.map(function (r) { return '<tr class="lt-tot-row"><td>' + (link && r.key ? '<a href="' + link(r.key) + '">' + esc(r.label) + '</a>' : esc(r.label)) + '</td>' + cells(r) + '</tr>' + (A ? totNoteRow(r, cols) : ''); }).join('') : '<tr><td colspan="' + cols + '" class="muted">No tickets.</td></tr>') +
         '</tbody>' + (rows.length ? '<tfoot><tr class="lt-tot-row"><th>' + (footLabel || 'Total') + '</th>' + cells(t, true) + '</tr>' + (A ? totNoteRow(t, cols) : '') + '</tfoot>' : '') + '</table></div>';
     }
@@ -3718,6 +3719,7 @@
         return { month: m, label: SHORT_MONTHS[+m.slice(5, 7) - 1], invoices: rows.length, invRange: invoiceRange(rows), invByUnit: invNo, firstInvoice: (rows.filter(function (r) { return +r.invoice_no > 0; })[0] || {}).invoice_no || null,
           invDate: (rows.filter(function (r) { return r.invoice_date; })[0] || {}).invoice_date || null,
           brokerageRate: (rows.filter(function (r) { return r.brokerage_rate != null; })[0] || {}).brokerage_rate,
+          brokerageRates: rows.filter(function (r) { return r.brokerage_rate != null; }).map(function (r) { return +r.brokerage_rate; }).filter(function (r, i, l) { return l.indexOf(r) === i; }),
           lines: sumN(rows, 'gross_lines'), wait: sumN(rows, 'wait_amount'), chain: sumN(rows, 'chain_ups'), subject: sub, brokerage: br, gst: sumN(rows, 'gst'),
           due: sumN(rows, 'total_due_submitted'), approved: sumN(rows, 'nordic_approved_total'), tickets: ims.length, detail: ims.length > 0, fscN: fscN, fscAmount: fscN ? r2(fscSum) : null,
           pay: pay ? { status: pay.payment_status, paidDate: pay.paid_date, eft: nInv(pay.eft_amount), monthEnd: nInv(pay.month_end_invoice_total), note: pay.note || '', check: pay.check_note || '' } : null,
