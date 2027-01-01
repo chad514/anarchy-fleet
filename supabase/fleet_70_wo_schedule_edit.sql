@@ -1,5 +1,5 @@
 -- fleet_70_wo_schedule_edit
--- NOT APPLIED to the live database. Do not run this on live until Chad approves.
+-- Applied to the live database on 2027-01-01 after Chad approved.
 --
 -- Chad: "Can you add an edit button to the completed work orders or service
 -- schedule if they need to go in and change hours or add something."

@@ -1,4 +1,4 @@
-// SQL / RLS for completed work order + schedule edits (fleet_70, sample).
+// SQL / RLS for completed work order + schedule edits (fleet_70).
 // Adds updated_by only. Admin can correct a completed work order; a driver cannot.
 // Usage: PGURL=postgres://postgres@/fleet?host=/tmp&port=54329 node tests/sql-wo-schedule-edit.js
 const { Client } = require('pg');

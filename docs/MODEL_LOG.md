@@ -25,4 +25,4 @@
 | 2026-12-30 | Pay statement adjustments, fuel GST split, admin billing discrepancy (v118) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-30 | Admin-only Shop inventory page (v119) | grok-4.7 | Default Grok model for this project. |
 | 2026-12-31 | Service schedule hours, auto Schedule 1/2 on work orders, checklist on the WO PDF (v120) | grok-4.7 | Default Grok model for this project. |
-| 2027-01-01 | Admin Edit on completed work orders and service schedules (v121 sample) | grok-4.7 | Default Grok model for this project. |
+| 2027-01-01 | Admin Edit on completed work orders and service schedules (v121) | grok-4.7 | Default Grok model for this project. |
