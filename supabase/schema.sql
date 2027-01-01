@@ -8116,7 +8116,7 @@ alter table public.work_orders add column if not exists updated_by uuid referenc
 alter table public.maintenance_schedules add column if not exists updated_by uuid references public.profiles (id) on delete set null;
 
 -- ---- fleet_71_lease_wo_header (also in supabase/fleet_71_lease_wo_header.sql) ----
--- SAMPLE / NOT APPLIED live. Lease WO / schedule headers use lease_company_settings.
+-- Lease WO / schedule headers use lease_company_settings.
 -- Adds company_phone (blank until entered). Members may read branding.
 
 alter table public.lease_company_settings

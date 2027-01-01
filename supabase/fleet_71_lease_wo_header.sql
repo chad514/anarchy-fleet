@@ -1,5 +1,5 @@
 -- fleet_71_lease_wo_header
--- SAMPLE / NOT APPLIED to the live database. Do not run this on live until Chad approves.
+-- Applied to the live database on 2027-01-01 after Chad approved.
 --
 -- Lease-operator work orders and schedules use that operator's branding
 -- (lease_company_settings: name, logo, address, phone, GST). Membership is

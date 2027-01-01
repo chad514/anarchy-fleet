@@ -1,4 +1,4 @@
-// SQL / RLS test for fleet_71_lease_wo_header (sample, not applied live).
+// SQL / RLS test for fleet_71_lease_wo_header (applied live).
 // Reuses lease_company_settings. Adds company_phone (blank by default).
 // Members may read branding; drivers still cannot write it or read work_order_costs.
 // Membership is not a hard-coded unit id. Safe to run twice.
@@ -13,7 +13,7 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   await q("truncate public.work_order_costs, public.work_orders, public.lease_company_settings, public.units, public.invites, public.profiles cascade; delete from storage.objects; delete from auth.users");
 
   const mig = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'fleet_71_lease_wo_header.sql'), 'utf8');
-  ok(/NOT APPLIED/.test(mig) && !/drop table public/i.test(mig) && !/\b(update|insert|delete)\s+storage\.objects\b/i.test(mig), 'fleet_71 is marked not applied live, drops no public table, and does not write storage.objects');
+  ok(/Applied to the live database/.test(mig) && !/drop table public/i.test(mig) && !/\b(update|insert|delete)\s+storage\.objects\b/i.test(mig), 'fleet_71 notes it is applied live, drops no public table, and does not write storage.objects');
   await q(mig); await q(mig);
   ok(true, 'fleet_71 applies cleanly twice');
 

@@ -521,7 +521,7 @@
         thumbs(); calc(document.getElementById('wo-form')); return;
       }
       if (w.status === 'completed' && canEditDone(w) && q && q.edit) {
-        C.layout(woNo(w), '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
+        C.layout(woNo(w), woBrandHead(u) + '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
           formHtml(u, w));
         thumbs(); calc(document.getElementById('wo-form')); return;
       }
