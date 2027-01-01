@@ -116,8 +116,11 @@
 
     // ---------- printable / downloadable checklist PDF ----------
     function pdfText(x) { return String(x == null ? '' : x).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, ''); }
-    async function logoImage(doc) {
-      var src = C.logoSrc ? C.logoSrc() : ''; if (!src) return null;
+    function ssBrand(u) { return C.unitBrand ? C.unitBrand(u) : { lease: false, company_name: (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd', logo: C.logoSrc ? C.logoSrc() : '', company_address: '', company_phone: '', gst_number: '' }; }
+    function ssBrandHead(u) { return C.unitBrandHead ? C.unitBrandHead(u) : ''; }
+    async function logoImage(doc, src) {
+      if (src == null) src = C.logoSrc ? C.logoSrc() : '';
+      if (!src) return null;
       try {
         var b = new Uint8Array(await (await fetch(src)).arrayBuffer());
         if (b[0] === 0x89 && b[1] === 0x50) return await doc.embedPng(b);
@@ -131,10 +134,12 @@
     // sheets: [{kind, items:[{text, done}], defects:[labels]}] ; head: {unit, date, odo, tech, wo}
     async function checklistPdf(sheets, head) {
       var L = window.PDFLib; if (!L) throw new Error('pdf-lib did not load');
-      var co = (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
+      var brandU = head.unit_id ? S().get('units', head.unit_id) : null;
+      var brand = ssBrand(brandU);
+      var co = brand.company_name || (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
       var doc = await L.PDFDocument.create();
       doc.setTitle(pdfText(sheets.map(function (s) { return KINDS[s.kind].title; }).join(' + ') + ' checklist' + (head.unit ? ' - ' + head.unit : ''))); doc.setAuthor(pdfText(co)); doc.setCreator('Anarchy Fleet');
-      var F = await doc.embedFont(L.StandardFonts.Helvetica), B = await doc.embedFont(L.StandardFonts.HelveticaBold), logo = await logoImage(doc);
+      var F = await doc.embedFont(L.StandardFonts.Helvetica), B = await doc.embedFont(L.StandardFonts.HelveticaBold), logo = await logoImage(doc, brand.logo);
       var ink = L.rgb(0.07, 0.09, 0.13), mute = L.rgb(0.40, 0.44, 0.50), rule = L.rgb(0.6, 0.63, 0.68), acc = L.rgb(0.67, 0.2, 0.18);
       var W = 612, H = 792, M = 46;
       for (var si = 0; si < sheets.length; si++) {
@@ -143,6 +148,8 @@
         var lx = M;
         if (logo) { var sca = Math.min(50 / logo.height, 120 / logo.width); page.drawImage(logo, { x: M, y: y - logo.height * sca, width: logo.width * sca, height: logo.height * sca }); lx = M + logo.width * sca + 12; }
         T(co, lx, y - 18, { bold: 1, size: 14 });
+        var contact = C.brandContactLines ? C.brandContactLines(brand) : [];
+        if (contact.length) { contact.slice(0, 3).forEach(function (ln, k) { T(ln, lx, y - 32 - k * 11, { size: 8.5, color: mute }); }); y -= 11 * Math.min(3, contact.length); }
         T('Service checklist' + (head.wo ? '  ·  ' + head.wo : ''), lx, y - 34, { size: 9.5, color: mute });
         y -= 64;
         T(KINDS[sh.kind].title, M, y, { bold: 1, size: 17, color: acc }); y -= 14;
@@ -203,11 +210,11 @@
       if (el.dataset.wo) {
         var w = S().get('work_orders', el.dataset.wo); if (!w) return;
         var u = S().get('units', w.unit_id) || {};
-        sheets = woSheets(w); head = { unit: u.unit_number, date: w.status === 'completed' ? w.completed_on : w.opened_on, odo: w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') : '', hours: w.hours != null ? Number(w.hours).toLocaleString('en-CA') : '', tech: w.created_by_name || '', wo: woNo(w) };
+        sheets = woSheets(w); head = { unit: u.unit_number, unit_id: u.id, date: w.status === 'completed' ? w.completed_on : w.opened_on, odo: w.odometer != null ? Number(w.odometer).toLocaleString('en-CA') : '', hours: w.hours != null ? Number(w.hours).toLocaleString('en-CA') : '', tech: w.created_by_name || '', wo: woNo(w) };
         name = woNo(w) + '-checklist.pdf';
       } else {
         var un = uid && S().get('units', uid);
-        sheets = blankSheets(kind); head = { unit: un ? un.unit_number : '' };
+        sheets = blankSheets(kind); head = { unit: un ? un.unit_number : '', unit_id: un ? un.id : '' };
         name = fileSafe(KINDS[kind].title) + '-checklist' + (un ? '-' + fileSafe(un.unit_number) : '-blank') + '.pdf';
       }
       if (!sheets.length) { C.toast('No service checklist on this work order.'); return; }
@@ -246,7 +253,10 @@
             (canManage(r.u) ? '<details class="ss-edit"><summary class="btn sm sec">Edit</summary>' + unitIntervalForm(r.sc, r.u) + '</details>' : '') + '</div></div>';
         }).join('') + '</div>';
       var filter = '<form class="card ss-filter" onsubmit="return false"><label>Unit<select id="ss-unit-filter" data-ss-filter><option value="">All units</option>' + us.map(function (u) { return '<option value="' + u.id + '"' + (u.id === unitF ? ' selected' : '') + '>' + esc(u.unit_number) + '</option>'; }).join('') + '</select></label></form>';
-      C.layout('Service schedules', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc((C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Service schedules</h1></div></div>' + (C.maintScopeBar ? C.maintScopeBar('#/service-schedules', q) : '') +
+      var filterU = unitF ? S().get('units', unitF) : null;
+      var scopeBrandU = filterU || ((q && q.mv && q.mv !== 'all') ? { owner_id: q.mv, report_separately: true } : null);
+      C.layout('Service schedules', (scopeBrandU && C.isLeaseBrandUnit && C.isLeaseBrandUnit(scopeBrandU) ? ssBrandHead(scopeBrandU) : '') + '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc(scopeBrandU && C.unitBrand ? C.unitBrand(scopeBrandU).company_name : (C.activeBrand ? C.activeBrand().company_name : C.DB.settings.company_name)) + '</div><h1>Service schedules</h1></div>' +
+        (scopeBrandU ? '<div class="actions no-print"><button type="button" class="btn sm sec" data-act="print-page" id="ss-print">Print schedules</button></div>' : '') + '</div>' + (C.maintScopeBar ? C.maintScopeBar('#/service-schedules', q) : '') +
         '<p class="muted">Schedule 1 is the oil change &amp; grease service (trucks and pickups). Schedule 2 is the grease-only service (trucks, pickups and trailers). Due is whichever of km, date or engine hours comes first. Completing a Schedule 1 work order resets Schedule 1 and Schedule 2. Completing a grease-only work order resets Schedule 2. Due status is shown here only; it does not send reminders.</p>' +
         setup + filter + table + checklistCards() + (office() ? defaultsCard() : defaultsView()));
     }
@@ -350,7 +360,7 @@
       if (!C.user || !u) return '';
       var rows = KIND_ORDER.map(function (k) { return { k: k, sc: rowFor(u.id, k) }; }).filter(function (r) { return r.sc; });
       if (!rows.length && !KIND_ORDER.some(function (k) { return applies(k, u); })) return '';
-      return '<h2 id="unit-services">Service schedules</h2><div class="card" id="unit-ss-card">' + (rows.length ? '<div class="ss-unit-list">' + rows.map(function (r) { var st = status(r.sc, u); return '<div class="ss-unit-row" data-ss-kind="' + r.k + '"><div class="ss-card-head"><b>' + esc(KINDS[r.k].title) + '</b>' + statusBadge(st) + '</div>' +
+      return '<h2 id="unit-services">Service schedules</h2>' + (C.isLeaseBrandUnit && C.isLeaseBrandUnit(u) ? ssBrandHead(u) : '') + '<div class="card" id="unit-ss-card">' + (rows.length ? '<div class="ss-unit-list">' + rows.map(function (r) { var st = status(r.sc, u); return '<div class="ss-unit-row" data-ss-kind="' + r.k + '"><div class="ss-card-head"><b>' + esc(KINDS[r.k].title) + '</b>' + statusBadge(st) + '</div>' +
           '<div class="muted">' + esc(intervalText(r.sc)) + ' · last done ' + esc(r.sc.last_done_date || 'never') + (r.sc.last_done_km != null ? ' at ' + kmf(r.sc.last_done_km) : '') + (r.sc.last_done_hours != null ? ' / ' + hrf(r.sc.last_done_hours) : '') + (dueText(st) ? ' · ' + esc(dueText(st)) : '') + '</div>' +
           '<div class="actions" style="margin-top:.3rem"><a class="btn sm" href="' + startHref(u.id, r.k) + '">Start service</a> <button type="button" class="btn sm sec" data-act="ss-pdf" data-mode="download" data-kind="' + r.k + '" data-unit="' + u.id + '">Checklist PDF</button></div></div>'; }).join('') + '</div>' : '<p class="muted" style="margin-top:0">Schedule 1 / 2 not set up for this unit yet.' + (canManage(u) ? ' <a href="#/service-schedules">Set them up on Service schedules</a>.' : '') + '</p>') +
         '<div class="actions" style="margin-top:.5rem"><a class="btn sm sec" href="#/service-schedules?unit=' + u.id + '">All service schedules</a></div></div>';

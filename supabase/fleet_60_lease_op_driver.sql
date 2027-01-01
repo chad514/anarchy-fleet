@@ -93,12 +93,7 @@ alter table public.lease_company_settings enable row level security;
 
 drop policy if exists lease_company_settings_select on public.lease_company_settings;
 create policy lease_company_settings_select on public.lease_company_settings for select to authenticated using (
-  public.is_admin()
-  or (public.is_lease_admin() and id = (select auth.uid()))
-  or (public.is_member() and exists (
-    select 1 from public.profiles d
-     where d.id = (select auth.uid()) and not d.deleted and d.lease_operator_id = lease_company_settings.id
-  ))
+  public.is_member()
 );
 
 drop policy if exists lease_company_settings_insert on public.lease_company_settings;

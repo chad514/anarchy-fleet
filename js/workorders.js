@@ -46,6 +46,8 @@
     function openedBy(w) { return C.driverName(w.created_by, w.created_by_name) || ''; }
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
     function isFieselUnit(u) { return !!(u && (u.owner_id || u.report_separately)); }
+    function woBrand(u) { return C.unitBrand ? C.unitBrand(u) : { lease: isFieselUnit(u), company_name: isFieselUnit(u) ? 'Fiesel Group' : ((C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd'), logo: isFieselUnit(u) ? '' : (C.logoSrc ? C.logoSrc() : ''), company_address: '', company_phone: '', gst_number: '' }; }
+    function woBrandHead(u) { return C.unitBrandHead ? C.unitBrandHead(u) : ''; }
     function woPrefix(w) {
       if (w && w.wo_prefix) return w.wo_prefix;
       var u = w && S().get('units', w.unit_id);
@@ -162,8 +164,9 @@
     function pdfText(x) {   // the built-in PDF fonts only know Latin-1
       return String(x == null ? '' : x).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u00d7/g, 'x').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '');
     }
-    async function logoImage(doc) {
-      var src = C.logoSrc ? C.logoSrc() : ''; if (!src) return null;
+    async function logoImage(doc, src) {
+      if (src == null) src = C.logoSrc ? C.logoSrc() : '';
+      if (!src) return null;
       try {
         var b = new Uint8Array(await (await fetch(src)).arrayBuffer());
         if (b[0] === 0x89 && b[1] === 0x50) return await doc.embedPng(b);
@@ -177,7 +180,8 @@
     async function invoicePdf(w, attached) {
       var L = window.PDFLib; if (!L) throw new Error('pdf-lib did not load');
       var u = S().get('units', w.unit_id) || {}, c = costOf(w) || {}, lm = lineMap(w), items = itemsOf(w), rate = c.shop_rate != null ? Number(c.shop_rate) : null;
-      var co = (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
+      var brand = woBrand(u);
+      var co = brand.company_name || (C.DB.settings && C.DB.settings.company_name) || 'Anarchy Logistics Ltd';
       var lines = items.map(function (it) { var l = lm[it.key] || {}; return { label: it.label, kind: it.kind, part: l.part, qty: nz(l.qty), price: nz(l.price), hours: nz(l.hours) }; })
         .concat(partLinesOf(w).map(function (l) { return { label: l.part || l.label || 'Part', kind: 'Part', part: null, qty: nz(l.qty), price: nz(l.price), hours: null }; }));
       var t = sums(lines, rate, c.gst_rate == null ? GST : c.gst_rate);
@@ -187,7 +191,7 @@
       var shopFiles = attachedShopFiles(w, attached);
       var doc = await L.PDFDocument.create();
       doc.setTitle(pdfText(woNo(w) + ' ' + docName + ' - ' + (u.unit_number || ''))); doc.setAuthor(pdfText(co)); doc.setCreator('Anarchy Fleet'); doc.setProducer('Anarchy Fleet (pdf-lib)');
-      var F = await doc.embedFont(L.StandardFonts.Helvetica), B = await doc.embedFont(L.StandardFonts.HelveticaBold), logo = await logoImage(doc);
+      var F = await doc.embedFont(L.StandardFonts.Helvetica), B = await doc.embedFont(L.StandardFonts.HelveticaBold), logo = await logoImage(doc, brand.logo);
       var ink = L.rgb(0.07, 0.09, 0.13), mute = L.rgb(0.40, 0.44, 0.50), rule = L.rgb(0.82, 0.85, 0.89), acc = L.rgb(0.10, 0.27, 0.55), band = L.rgb(0.94, 0.95, 0.97);
       var W = 612, H = 792, M = 46, page, y;
       function T(x, xx, yy, o) { o = o || {}; page.drawText(pdfText(x), { x: xx, y: yy, size: o.size || 9.5, font: o.bold ? B : F, color: o.color || ink }); }
@@ -205,9 +209,12 @@
       if (logo) { var sc = Math.min(62 / logo.height, 150 / logo.width); page.drawImage(logo, { x: M, y: y - logo.height * sc, width: logo.width * sc, height: logo.height * sc }); lx = M + logo.width * sc + 14; }
       T(co, lx, y - 22, { bold: 1, size: 15 });
       // GST / business number and company address from Settings (only printed when filled in)
-      var st = C.DB.settings || {}, info = [];
-      String(st.company_address || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (x) { info.push(x); });
-      if (st.gst_number && String(st.gst_number).trim()) info.push('GST #: ' + String(st.gst_number).trim());
+      var info = C.brandContactLines ? C.brandContactLines(brand) : [];
+      if (!info.length) {
+        String(brand.company_address || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).forEach(function (x) { info.push(x); });
+        if (brand.company_phone && String(brand.company_phone).trim()) info.push(String(brand.company_phone).trim());
+        if (brand.gst_number && String(brand.gst_number).trim()) info.push('GST #: ' + String(brand.gst_number).trim());
+      }
       if (!info.length) T('Repairs & maintenance', lx, y - 37, { color: mute });
       else { info.forEach(function (x, k) { T(x, lx, y - 36 - k * 11, { size: 8.5, color: mute }); }); y -= 11 * (info.length - 1); }
       TR('WORK ORDER', W - M, y - 20, { bold: 1, size: 20, color: acc }); TR(woNo(w), W - M, y - 38, { bold: 1, size: 12 });
@@ -465,7 +472,7 @@
       if (u && q.defects) PRE = { defects: String(q.defects).split(',').filter(function (i) { var d = S().get('defects', i); return d && d.unit_id === u.id; }), done: q.done };
       else if (q.done) PRE = { defects: [], done: q.done };
       if (!u) PH['new'] = [];
-      C.layout('Start work order', '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc(C.DB.settings.company_name) + '</div><h1>Start work order</h1></div></div>' +
+      C.layout('Start work order', (u ? woBrandHead(u) : '') + '<div class="page-head"><div><div class="eyebrow">Maintenance · ' + esc(u ? woBrand(u).company_name : C.DB.settings.company_name) + '</div><h1>Start work order</h1></div></div>' +
         '<div class="card"><label>Unit being repaired / serviced *<select id="wo-unit" data-wo-unit>' + unitSelect(us, u) + '</select></label>' +
         (u ? '' : '<p class="muted" style="margin-bottom:0">Pick the unit first. Its open defects and due maintenance items then show up to tick.</p>') + '</div>' +
         (u && PRE && PRE.defects.length ? '<div class="flash ok" id="wo-pre-note">' + PRE.defects.length + (PRE.defects.length === 1 ? ' repair' : ' repairs') + ' from Repairs needed ' + (PRE.defects.length === 1 ? 'is' : 'are') + ' ticked below.</div>' : '') +
@@ -492,7 +499,7 @@
         '<div class="wo-list">' + itemsOf(w).map(function (it, i) { return '<div class="wo-line wo-priced"><div class="wo-p-label"><b>' + (i + 1) + '. ' + esc((it.kind ? it.kind + ': ' : '') + it.label) + '</b></div>' + costRow('x' + i, lm[it.key]) + '</div>'; }).join('') + '</div>' +
         partsBlock(w) + '<div class="grid" style="margin-top:.6rem">' + rateField(rate) + '</div>' + totalsHtml(rate) +
         '<div class="actions"><button class="sm" id="wo-cost-save">' + (log ? 'Save &amp; ' + (inv ? 'update' : 'make') + ' work order PDF' : 'Save costs') + '</button><span class="muted">' + (log ? 'Re-makes the Anarchy work order PDF and puts the total incl. GST on the history entry.' : 'No history entry is linked to this work order.') + '</span></div></form>' : '';
-      return '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + '</h1></div></div>' +
+      return woBrandHead(u) + '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + '</h1></div></div>' +
         (w.status === 'completed' ? '<div class="flash ok" id="wo-done-msg">Work order completed ' + esc(w.completed_on || '') + '. ' + (itemCount(w)) + (itemCount(w) === 1 ? ' item' : ' items') + ' done, filed in ' + esc(u.unit_number) + '’s repairs &amp; maintenance history' + (total(w) != null ? ' (' + money(total(w)) + ' incl. GST)' : '') + '.</div>'
           : w.status === 'cancelled' ? '<div class="flash warn">This work order was cancelled. Nothing was changed on the unit.</div>'
           : '<div class="flash warn" id="wo-others-note">This work order was started by ' + esc(openedBy(w) || 'someone else') + '. Only they or the office can change or complete it.</div>') +
@@ -509,7 +516,7 @@
       var w = S().get('work_orders', id); if (!w) return C.go('#/workorders');
       var u = S().get('units', w.unit_id); if (!u) return C.go('#/workorders');
       if (w.status === 'open' && canEdit(w)) {
-        C.layout(woNo(w), '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
+        C.layout(woNo(w), woBrandHead(u) + '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
           (C.doNotDrive(u.id) ? '<div class="dnd-msg">⛔ ' + esc(u.unit_number) + ' has an open major defect — do not drive until it is repaired.</div>' : '') + formHtml(u, w));
         thumbs(); calc(document.getElementById('wo-form')); return;
       }

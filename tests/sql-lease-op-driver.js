@@ -90,11 +90,12 @@ let passed = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pa
   const danPay = await rows(dan, "select ticket_id, driver_pay from public.my_ticket_pay($1)", [ym]);
   ok(danPay.length === 1 && danPay[0].ticket_id === tDan && Number(danPay[0].driver_pay) === 60, 'normal company driver pay unchanged ($60)');
 
-  // 4. Lease company settings RLS: Braden (lease admin) saves Fiesel Group, Sam (his lease op driver) can read it, Dan cannot, Chad (admin) can read & edit it
+  // 4. Lease company settings RLS: Braden (lease admin) saves Fiesel Group. Members can read branding (WO / schedule headers). Writes stay lease admin / Anarchy admin.
   ok(await tryAs(braden, "insert into public.lease_company_settings (id, company_name, primary_color) values ($1, 'Fiesel Group', '#2563eb')", [braden]) === false, 'lease admin can create his own company branding row');
   ok((await rows(sam, "select company_name from public.lease_company_settings")).map(r => r.company_name).join() === 'Fiesel Group', 'lease op driver can read his owning lease op company branding');
-  ok((await rows(dan, "select company_name from public.lease_company_settings")).length === 0, 'unrelated company driver cannot read Fiesel Group branding');
+  ok((await rows(dan, "select company_name from public.lease_company_settings")).map(r => r.company_name).join() === 'Fiesel Group', 'a company driver can read lease branding for work order headers');
   ok(await tryAs(sam, "update public.lease_company_settings set company_name = 'Hacked' where id = $1", [braden]) === 'nochange', 'lease op driver cannot edit company branding');
+  ok(await tryAs(dan, "update public.lease_company_settings set company_name = 'Hacked' where id = $1", [braden]) === 'nochange', 'a company driver cannot edit lease branding');
   ok((await rows(admin, "select company_name from public.lease_company_settings where id = $1", [braden]))[0].company_name === 'Fiesel Group', 'Anarchy admin can see Fiesel Group branding');
 
   console.log('ALL ' + passed + ' CHECKS PASSED');

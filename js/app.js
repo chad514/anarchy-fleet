@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v121'; // keep in step with sw.js cache VERSION fleet-sync-v121
+  var APP_VERSION = 'v122'; // keep in step with sw.js cache VERSION fleet-sync-v122
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -183,8 +183,50 @@
     var row = (S && oid) ? S.get('lease_company_settings', oid) : null;
     var p = (S && oid) ? S.get('profiles', oid) : null;
     var fallbackName = (p && p.full_name) ? (p.full_name.trim().split(/\s+/).slice(-1)[0] + ' Group') : (user && user.name ? user.name.trim().split(/\s+/).slice(-1)[0] + ' Group' : 'My company');
-    return Object.assign({ id: oid, company_name: fallbackName, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '' }, row && !row.deleted ? row : {}, row && !row.deleted && !row.company_name ? { company_name: fallbackName } : {});
+    return Object.assign({ id: oid, company_name: fallbackName, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '', company_phone: '' }, row && !row.deleted ? row : {}, row && !row.deleted && !row.company_name ? { company_name: fallbackName } : {});
   }
+  // Lease / report-separately units use that owner's branding on WO and schedule headers.
+  // Membership is owner_id or report_separately, not a hard-coded unit or profile id.
+  function isLeaseBrandUnit(u) { return !!(u && (u.owner_id || u.report_separately)); }
+  function lastNameGroup(full) {
+    var s = String(full || '').trim(); if (!s) return '';
+    return s.split(/\s+/).slice(-1)[0] + ' Group';
+  }
+  function unitBrand(u) {
+    if (!isLeaseBrandUnit(u)) {
+      var s = DB.settings || {};
+      return { lease: false, company_name: s.company_name || 'Anarchy Logistics Ltd', logo: logoSrc(), company_address: s.company_address || '', company_phone: '', gst_number: s.gst_number || '' };
+    }
+    var oid = (u && u.owner_id) || '';
+    var row = (S && oid) ? S.get('lease_company_settings', oid) : null;
+    var p = (S && oid) ? S.get('profiles', oid) : null;
+    var stored = row && !row.deleted ? row : null;
+    var name = (stored && String(stored.company_name || '').trim()) || lastNameGroup(p && p.full_name) || 'Fiesel Group';
+    return {
+      lease: true,
+      company_name: name,
+      logo: (stored && stored.logo) || '',
+      company_address: (stored && stored.company_address) || '',
+      company_phone: (stored && stored.company_phone) || '',
+      gst_number: (stored && stored.gst_number) || ''
+    };
+  }
+  function brandContactLines(b) {
+    var lines = String((b && b.company_address) || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (b && b.company_phone && String(b.company_phone).trim()) lines.push(String(b.company_phone).trim());
+    if (b && b.gst_number && String(b.gst_number).trim()) lines.push('GST #: ' + String(b.gst_number).trim());
+    return lines;
+  }
+  function brandHeadHtml(b) {
+    b = b || unitBrand(null);
+    var lines = brandContactLines(b);
+    return '<div class="wo-brand print-head" id="wo-brand" data-brand="' + (b.lease ? 'lease' : 'anarchy') + '">' +
+      (b.logo ? '<img src="' + esc(b.logo) + '" alt="logo">' : '') +
+      '<div><div class="wo-brand-name">' + esc(b.company_name) + '</div>' +
+      (lines.length ? '<div class="muted wo-brand-contact">' + lines.map(esc).join('<br>') + '</div>' : '') +
+      '</div></div>';
+  }
+  function unitBrandHead(u) { return brandHeadHtml(unitBrand(u)); }
   function companyMode() {
     try { return (isLeaseAdmin() && localStorage.getItem(COMPANY_KEY) === 'lease') ? 'lease' : 'anarchy'; }
     catch (e) { return 'anarchy'; }
@@ -196,7 +238,7 @@
   function activeBrand() {
     if (inLeaseMode()) {
       var lc = leaseCompany(user.id);
-      return Object.assign({}, DB.settings, { company_name: lc.company_name, logo: lc.logo || '', primary_color: lc.primary_color || '#2563eb', header_color: lc.header_color || '#1e293b', gst_number: lc.gst_number || '', company_address: lc.company_address || '', logo_mode: 'header' });
+      return Object.assign({}, DB.settings, { company_name: lc.company_name, logo: lc.logo || '', primary_color: lc.primary_color || '#2563eb', header_color: lc.header_color || '#1e293b', gst_number: lc.gst_number || '', company_address: lc.company_address || '', company_phone: lc.company_phone || '', logo_mode: 'header' });
     }
     return DB.settings;
   }
@@ -1119,7 +1161,7 @@
     var hotWhy = hotItems.length ? tileWhy('<b>Needs attention:</b> ' + hotItems.map(function (i) { return esc(i.kind) + ' — ' + esc(levelLabel(i.level, w).toLowerCase()) + (i.due_date ? ' (' + esc(i.due_date) + ')' : ''); }).join('; ') + '.') : '';
     if (hotItems.length) requestAnimationFrame(function () { requestAnimationFrame(function () { var el = document.querySelector('tr.tile-hot'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' }); }); });
     if (q && q.log === '1') setTimeout(function () { var el = document.querySelector('form[data-form=log]'); if (el) { el.scrollIntoView(); var t = el.querySelector('[name=work_done]'); if (t) t.focus(); } }, 50);
-    layout('Unit ' + u.unit_number, '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
+    layout('Unit ' + u.unit_number, (isLeaseBrandUnit(u) ? unitBrandHead(u) : '') + '<h1>' + esc(u.unit_number) + ' <span class="muted">' + esc(typeLabel(u.type)) + ' · ' + esc(STATUS[u.status]) + '</span>' + pending('units', u.id) + ' ' + dndBadge(u.id) + (showPay && u.report_separately ? ' <span class="badge b-sep" id="unit-sep-badge" title="Left out of the company revenue and totals">Reported separately</span>' : '') + '</h1>' +
       hotWhy + (doNotDrive(u.id) ? '<div class="dnd-msg big">⛔ Do not drive — open major defect. ' + (admin ? 'Mark it repaired below once fixed.' : 'Wait until it is repaired.') + '</div>' : '') +
       (udefs.length ? '<h2>Open defects</h2><div class="card">' + defectList(udefs) + '</div>' : '') +
       '<div class="actions">' + '<a class="btn" href="#/pretrip?kind=pre_trip&unit=' + u.id + '">Pre-trip</a>' + (WO ? '<a class="btn" id="unit-start-wo" href="' + WO.startHref(u.id) + '">+ Start work order</a>' : '') + (BD && BD.canSee(u) ? BD.button(u, false) : '') + leaveBtn(u) + '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (admin ? '<a class="btn sec" href="#/unit/' + u.id + '/edit">Edit unit</a>' : '') + '<button class="btn sec" data-act="scroll-log">+ Log maintenance / note</button><a class="btn sec" href="#/inspections?unit=' + u.id + '">Inspections</a><a class="btn sec" href="#/units">All units</a></div></details></div>' + leaveConfirm(u) +
@@ -1129,7 +1171,7 @@
       '<dt>Last CVIP</dt><dd>' + esc(u.cvip_inspection_date || '—') + '</dd><dt>Notes</dt><dd>' + esc(unitNotes(u) || '—') + '</dd></dl></div>' +
       '<div class="card"><h2 style="margin-top:0">Due dates</h2>' + reminderTable(items, w, false, hot) + '</div></div>' +
       (DS ? DS.unitCard(u) : '') + (WO ? WO.unitCard(u) : '') + (SS ? SS.unitCard(u) : '') +
-      '<h2>Maintenance schedules</h2><div class="card table-wrap"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      '<h2>Maintenance schedules</h2>' + (isLeaseBrandUnit(u) ? '<div class="actions no-print" style="margin:.2rem 0 .5rem"><button type="button" class="btn sm sec" data-act="print-page" id="unit-sched-print">Print schedules</button></div>' : '') + '<div class="card table-wrap" id="unit-schedules"><table><thead><tr><th>Service</th><th>Interval</th><th>Last done</th><th>Next due</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
       (scheds.map(function (s) {
         var n = nextDue(s, u.odometer, u.engine_hours), it = items.filter(function (i) { return i.schedule && i.schedule.id === s.id; })[0];
         return '<tr class="r-' + (it ? it.level : '') + (it && hot.indexOf(remKey(it)) >= 0 ? ' tile-hot' : '') + '"><td><b>' + esc(s.name) + '</b>' + pending('maintenance_schedules', s.id) + (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + '</td><td>' + [s.interval_km ? km(s.interval_km) : '', s.interval_days ? s.interval_days + ' days' : '', s.interval_hours ? s.interval_hours + ' h' : ''].filter(Boolean).join(' or ') + '</td>' +
@@ -1269,8 +1311,16 @@
       '<label class="switch"><input type="checkbox" name="lease_operator" value="1" id="user-lease-operator"' + (p.lease_operator ? ' checked' : '') + '><span>Lease operator<small>Owns their own equipment. Pick them as the owner on Edit unit. Loads on their own units are reported separately, get no Anarchy % pay and are never on the Nordic invoice. Loads they haul in Anarchy\'s units still get normal driver pay, a pay statement and Nordic billing.</small></span></label>' +
       '<label class="switch"><input type="checkbox" name="lease_admin" value="1" id="user-lease-admin"' + (p.lease_admin ? ' checked' : '') + '><span>Lease admin access<small>Their own branded company side (with switcher between Anarchy and their own company, e.g. Fiesel Group) for the units they own only: units, maintenance, repairs, documents, drivers, branding, loads and revenue. They can still drive and work on Anarchy\'s units as a normal driver. Every change they make is logged under <a href="#/lease-log">Lease admin changes</a>, where you can undo it. Switch off any time.</small></span></label>' +
       '<div data-lease-op-for="1"' + (p.lease_operator ? '' : ' style="display:none"') + '>' +
-      field('Lease company name (optional)', 'lease_company_name', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_name) || '', { placeholder: 'e.g. Fiesel Group', extra: 'id="user-lease-company-name"', hint: 'Shown on their company switcher, branding, statements and invoices. They can also edit this and upload their logo.' }) +
+      field('Lease company name (optional)', 'lease_company_name', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_name) || '', { placeholder: 'e.g. Fiesel Group', extra: 'id="user-lease-company-name"', hint: 'Shown on their company switcher, branding, work orders, schedules, statements and invoices. They can also edit this and upload their logo.' }) +
+      field('Lease company address (optional)', 'lease_company_address', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_address) || '', { type: 'textarea', extra: 'id="user-lease-company-address"', hint: 'Printed on their work orders and schedules. Leave blank until you have it.' }) +
+      field('Lease company phone (optional)', 'lease_company_phone', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).company_phone) || '', { extra: 'id="user-lease-company-phone"', hint: 'Leave blank until you have it.' }) +
+      field('Lease GST / business number (optional)', 'lease_gst_number', (S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).gst_number) || '', { extra: 'id="user-lease-gst"', hint: 'Leave blank until you have it.' }) +
       '</div>' +
+      '<div data-lease-op-for="1"' + (p.lease_operator ? '' : ' style="display:none"') + ' class="card" id="user-lease-logo-card"><h2 style="margin-top:0">Lease company logo</h2>' +
+      ((S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).logo) ? '<p><img src="' + esc(S.get('lease_company_settings', u.id).logo) + '" style="max-height:80px;max-width:240px;border-radius:8px;background:#fff;padding:4px" alt="lease logo" id="user-lease-logo-preview"> <span class="muted">Uploaded logo</span></p>' : '<p class="muted">No logo uploaded yet. Work orders and schedules show the company name until a logo is added.</p>') +
+      '<div class="actions"><input type="file" id="user-lease-logo-file" data-owner="' + esc(u.id) + '" accept="image/*" style="max-width:320px">' +
+      ((S.get('lease_company_settings', u.id) && S.get('lease_company_settings', u.id).logo) ? '<button type="button" class="btn sm sec" data-act="user-lease-logo-clear" data-id="' + esc(u.id) + '" id="user-lease-logo-clear">Remove logo</button>' : '') +
+      '</div></div>' +
       '<label class="switch"><input type="checkbox" name="lease_op_driver" value="1" id="user-lease-op-driver"' + (isLod ? ' checked' : '') + '><span>Lease op driver<small>Hired by a lease operator to drive their units. Gets no Anarchy % pay, their loads count under that lease operator and are never on the Nordic invoice, and the lease operator\'s admin side can see their loads on those units.</small></span></label>' +
       '<div data-lease-driver-for="1"' + (isLod ? '' : ' style="display:none"') + '>' +
       select('Owning lease operator', 'lease_operator_id', [['', '— choose lease operator —']].concat(ops), p.lease_operator_id || '').replace('<select', '<select id="user-lease-operator-id"') +
@@ -2454,10 +2504,18 @@
         var next = pct === '' || d.pay_type === 'hourly' ? Promise.resolve() : (LT && LT.savePayPercent ? LT.savePayPercent(id, pct) : Promise.resolve());
         next = next.then(function () { return LT && LT.savePayAccess ? LT.savePayAccess(id, { pay_type: d.pay_type, hourly_wage: String(d.hourly_wage == null ? '' : d.hourly_wage).trim(), can_see_rates: !!d.can_see_rates }) : null; });
         var lcName = String(d.lease_company_name || '').trim();
-        if (!!d.lease_operator && lcName) {
+        if (!!d.lease_operator) {
           next = next.then(function () {
-            var cur = S.get('lease_company_settings', id) || { id: id, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '' };
-            return S.save('lease_company_settings', Object.assign({}, cur, { id: id, company_name: lcName, deleted: false }));
+            var cur = S.get('lease_company_settings', id) || { id: id, logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '', company_phone: '' };
+            var row = Object.assign({}, cur, {
+              id: id,
+              company_name: lcName || cur.company_name || '',
+              company_address: String(d.lease_company_address || '').replace(/\r/g, '').trim(),
+              company_phone: String(d.lease_company_phone || '').trim(),
+              gst_number: String(d.lease_gst_number || '').trim(),
+              deleted: false
+            });
+            return S.save('lease_company_settings', row);
           });
         }
         return next.then(function () { refreshIdentity(); flash('ok', 'User saved.'); go('#/users'); }, function (e) { flash('err', errText(e)); render(); });
@@ -2523,6 +2581,30 @@
 
   // ---------- actions ----------
   var acts = {};
+  acts['print-page'] = function () { window.print(); };
+  acts['user-lease-logo-clear'] = function (el) {
+    if (!isAdmin()) return;
+    var id = el.dataset.id, cur = S.get('lease_company_settings', id) || { id: id, company_name: '', logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '', company_phone: '' };
+    S.save('lease_company_settings', Object.assign({}, cur, { id: id, logo: '', deleted: false })).then(function () { flash('ok', 'Logo removed.'); render(); });
+  };
+  function handleLeaseLogo(file, ownerId) {
+    if (!isAdmin() || !ownerId) return;
+    if (!file || !/^image\//.test(file.type)) { flash('err', 'Please choose an image file.'); return render(); }
+    var r = new FileReader();
+    r.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var max = 300, sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * sc)); c.height = Math.max(1, Math.round(img.height * sc));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        var cur = S.get('lease_company_settings', ownerId) || { id: ownerId, company_name: '', logo: '', primary_color: '#2563eb', header_color: '#1e293b', gst_number: '', company_address: '', company_phone: '' };
+        S.save('lease_company_settings', Object.assign({}, cur, { id: ownerId, logo: c.toDataURL('image/png'), deleted: false })).then(function () { flash('ok', 'Lease company logo updated.'); render(); });
+      };
+      img.onerror = function () { flash('err', 'Could not read that image.'); render(); };
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  }
   acts['leave-ask'] = function (el) { LEAVE_ASK = el.dataset.id; render(); var c = document.getElementById('leave-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); };
   acts['leave-no'] = function () { LEAVE_ASK = null; render(); };
   acts['rp-wo-selected'] = function (el) {
@@ -3053,6 +3135,7 @@
     var t = e.target;
     if (t.id === 'logo-file') handleLogo(t.files[0]);
     else if (t.id === 'bg-logo-file') handleBgLogo(t.files[0]);
+    else if (t.id === 'user-lease-logo-file') handleLeaseLogo(t.files[0], t.dataset.owner);
     else if (t.hasAttribute('data-colour-mode')) { setColourMode(t.value); render(); }
     else if (t.hasAttribute('data-bug-photo')) { bugAddPhoto(t.files[0]); t.value = ''; }
     else if (t.hasAttribute('data-cvip-date') && isDate(t.value)) {
@@ -3162,7 +3245,7 @@
     pages: pages, forms: forms, acts: acts, DB: DB,
     get S() { return S; }, get user() { return user; }, get sb() { return sb; },
     esc: esc, pad: pad, today: today, isDate: isDate, addDays: addDays, daysBetween: daysBetween, int: int, num: num, str: str, dt: dt, byId: byId, isAdmin: isAdmin, adminView: adminView,
-    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); }, historyWoPdf: function (l) { return historyWoPdf(l); },
+    isLeaseAdmin: isLeaseAdmin, leaseOwns: leaseOwns, isLeaseUnit: isLeaseUnit, isLeaseBrandUnit: isLeaseBrandUnit, unitBrand: unitBrand, unitBrandHead: unitBrandHead, brandHeadHtml: brandHeadHtml, brandContactLines: brandContactLines, maintUnitInScope: maintUnitInScope, maintScopeBar: maintScopeBar, leaseCompany: leaseCompany, inLeaseMode: inLeaseMode, activeBrand: activeBrand, activeLogoSrc: activeLogoSrc, applyTheme: applyTheme, reminders: function (id) { return reminders(id); }, openDefects: function (id) { return openDefects(id); }, logCost: function (id) { return logCost(id); }, logWork: function (l) { return logWork(l); }, binderNotes: function (r) { return binderNotes(r); }, historyWoPdf: function (l) { return historyWoPdf(l); },
     hhmm: hhmm, online: online, toast: toast, flash: flash, go: go, render: render, download: download, csv: csv, pending: pending, needOnline: needOnline, errText: errText,
     windows: windows, badge: badge, levelLabel: levelLabel, RANK: RANK, ago: ago, field: field, select: select, layout: layout, denied: denied, driverName: driverName, hrs: hrs,
     localDay: localDay, fmtDT: fmtDT, unitNo: unitNo, photoTag: photoTag, compressImage: compressImage, myEquipToday: myEquipToday, doNotDrive: doNotDrive,
