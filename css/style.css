@@ -376,7 +376,7 @@ body.has-nav .refresh-chip,body.has-nav .update-banner{bottom:calc(4.6rem + env(
 /* load tickets */
 .s-loads{--c:#0369a1;background:#fff}
 .tbl .num,th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.lt-month{display:flex;gap:.4rem;align-items:flex-end;flex-wrap:wrap}.lt-month label{min-width:150px}.lt-month .btn{margin-bottom:2px}
+.lt-month{display:flex;gap:.4rem;align-items:flex-end;flex-wrap:wrap}.lt-month label{min-width:120px}.lt-month .btn{margin-bottom:2px}
 .lt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.8rem;margin-bottom:.5rem}.lt-grid .card{margin:0}
 .lt-tot tfoot th{border-top:2px solid var(--line)}
 .lt-mine-n{display:flex;gap:1.2rem;flex-wrap:wrap;margin:.2rem 0 .4rem}.lt-mine-n b{font-size:1.5rem;display:block;line-height:1.1}

@@ -9,7 +9,7 @@
   var DEFAULT_BG_LOGO_DARK = 'img/logo-bg-dark.png'; // SAMPLE dark mode: the same cut-out with the black strokes turned light
   var DEFAULT_BG_LOGO = 'img/logo-bg.png'; // SAMPLE: built-in logo with the grey background made transparent, for the page background
   var DEFAULT_LOGO = 'img/logo.jpg'; // settings.logo '' = built-in logo, 'none' = no logo, data:/https: URL = uploaded
-  var APP_VERSION = 'v122'; // keep in step with sw.js cache VERSION fleet-sync-v122
+  var APP_VERSION = 'v123'; // keep in step with sw.js cache VERSION fleet-sync-v123
   var BUG = null; // photo picked on the Report a bug form: { file:{blob,url} }
   var PROVINCES = ['AB', 'BC', 'SK', 'MB', 'ON', 'QC', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT', 'NU'];
   var STATUS = { active: 'Active', out_of_service: 'Out of service', sold: 'Sold' };
@@ -1007,8 +1007,10 @@
       '<div class="card">' + reminderTable(list, w, true) + '</div><p class="muted">Maintenance is flagged by date (' + w.w1 + '/' + w.w2 + ' days) or distance (' + km(w.k1) + ' / ' + km(w.k2) + ' remaining), whichever comes first. Sold units are excluded.</p>');
   }
 
-  function dashTiles() {
+  function dashTiles(q) {
+    q = q || {};
     var w = windows(), items = reminders().filter(function (i) { return !isLeaseUnit(i.unit); }), t = today(), units = DB.units.filter(function (u) { return !isLeaseUnit(u); });
+    var dashYear = /^\d{4}$/.test(q.year || '') ? q.year : t.slice(0, 4);
     var of = function (l) { return items.filter(function (i) { return i.level === l; }); };
     var ofCat = function (c) { return items.filter(function (i) { return i.cat === c && i.level !== 'ok'; }); };
     var expired = of('expired'), w1 = of('window1'), w2 = of('window2'), missing = of('unknown');
@@ -1027,6 +1029,8 @@
     var gapUnits = BD ? inService.filter(function (u) { return BD.gaps(u).length; }) : [];
     var todayEq = equipRows().filter(function (e) { return isToday(e.selected_at) && equipUnits(e).length; });
     var loads = LT ? LT.monthSum() : { n: 0, m3: 0, amt: 0 };
+    var yearLoads = LT && LT.yearSum ? LT.yearSum(null, dashYear) : { n: 0, m3: 0, amt: 0 };
+    var yearChoices = LT && LT.yearsWithTickets ? LT.yearsWithTickets() : [+t.slice(0, 4), +t.slice(0, 4) - 1];
     var st = SF && SF.dashStats ? SF.dashStats() : null;
     var dueSoon = w1.concat(w2);
     var fleetMain = [
@@ -1064,20 +1068,22 @@
       { id: 'tile-driver-pay', ic: 'fileText', cls: 's-loads', val: 'Open', valCls: 'lbl', title: 'Driver pay', sub: 'Statements for each driver', href: '#/driver-pay' }
     ];
     var billMore = [
+      { id: 'tile-loads-year', ic: 'fileText', cls: 's-loads', val: yearLoads.n, title: 'Load tickets in ' + dashYear, sub: n2short(yearLoads.m3) + ' m³' + (yearLoads.amt ? ' · ' + moneyShort(yearLoads.amt) + ' billed' : ''), href: '#/loads?year=' + dashYear + '&month=all' },
       { id: 'tile-rates', ic: 'settings', cls: '', val: 'Open', valCls: 'lbl', title: 'Rates', sub: 'Customer cards, lanes and FSC', href: '#/load-rates' }
     ];
+    var yearPick = '<form data-form="dash-year" class="filters" id="dash-year-filter"><label>Year<select name="year">' + yearChoices.map(function (y) { return '<option value="' + y + '"' + (String(y) === String(dashYear) ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></label> <button class="btn sm">Show</button></form>';
     layout('Dashboard', '<h1>' + icon('dashboard') + ' Dashboard</h1><p class="page-lead">Reminders as of ' + prettyDay(t) + '</p>' +
       (units.length === 0 ? '<div class="flash warn">No units yet. <a href="#/units/new">Add your first unit</a> or load EXAMPLE data in <a href="#/settings">Settings</a>.</div>' : '') +
       adminBlock() +
       dashSection('Fleet', fleetMain, fleetMore, { moreId: 'more-fleet', extra: '<button type="button" class="h-action btn sm sec" data-act="csv-expiries">Export CSV</button>' }) +
       (peopleMain.length ? dashSection('Drivers &amp; Safety', peopleMain, peopleMore, { moreId: 'more-people' }) : '') +
-      dashSection('Billing &amp; Pay', billMain, billMore, { moreId: 'more-billing' }) +
+      dashSection('Billing &amp; Pay', billMain, billMore, { moreId: 'more-billing', extra: yearPick }) +
       dashLinks());
   }
 
   pages.dashboard = function (q) {
     var filtered = q && (q.level || q.cat || q.upcoming === '1');
-    if (adminView() && !filtered) return dashTiles();
+    if (adminView() && !filtered) return dashTiles(q);
     return dashReminders(q || {});
   };
 
@@ -2908,6 +2914,7 @@
       })
       .catch(function (e) { btn.disabled = false; btn.textContent = 'Submit inspection'; ptErrors(['Could not save: ' + errText(e)]); });
   };
+  forms['dash-year'] = function (f, d) { go('#/?year=' + encodeURIComponent(/^\d{4}$/.test(d.year || '') ? d.year : today().slice(0, 4))); };
   forms['bug-filter'] = function (f, d) { go('#/bugs' + (d.status && d.status !== 'open' ? '?status=' + encodeURIComponent(d.status) : '')); };
   forms['bug-report'] = function (f, d) {
     var what = str(d.what_went_wrong);

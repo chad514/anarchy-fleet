@@ -117,33 +117,38 @@ const r2 = n => Math.round(n * 100) / 100;
       per[m] = { k: await kpiMap(pop), title: await pop.title() }; await pop.close();
     }
     const oct = per[invMonths.includes('2026-10') ? '2026-10' : invMonths[invMonths.length - 1]];
-    // Overview, All months (month picker blank), like Chad did on his phone
+    // Overview, All months of the chosen year (history is 2026; live tickets may fall in the next year)
     const P = await mk(PHONE);
     await login(P.p, 'chad@anarchy.test', 'OwnerPass1!', '#tile-expired'); await syncNow(P.p);
-    await go(P.p, '#/loads' + (rv ? '?rv=' + rv : ''), '#lt-nordic-report');
-    if (await P.p.$('#lt-allmonths')) { await P.p.click('#lt-allmonths'); await openLoadsMore(P.p); await P.p.waitForSelector('#lt-nordic-report'); }
-    ok(await P.p.evaluate(() => { const i = document.querySelector('#lt-filter [name=month]'); return !i || !i.value; }), label + ': Overview is on All months (month picker blank)');
-    const pop = await (async () => { const [pp] = await Promise.all([P.c.waitForEvent('page', { timeout: 30000 }), P.p.click('#lt-nordic-report')]); await pp.waitForLoadState('domcontentloaded'); await pp.waitForSelector('.kpis', { timeout: 15000 }); return pp; })();
-    const k = await kpiMap(pop), title = await pop.title(), txt = await pop.evaluate(() => document.body.innerText);
-    ok(/All months billing report/.test(title) && /All months billing report/.test(txt), label + ': All months opens the "All months billing report" (' + title + ')');
-    ok(!/October 2026 billing report/.test(title), label + ': it is not the October report');
-    const keys = Object.keys(oct.k);
-    ok(keys.every(x => x in k) && keys.length >= 10, label + ': same cards as the month report (' + Object.keys(k).join(', ') + ')');
-    for (const m of months) console.log(label + ' month ' + m + ':', per[m].title, JSON.stringify(per[m].k));
-    console.log(label + ' ALL:', JSON.stringify(k));
-    for (const key of ['Gross billed (lines + wait)', 'Brokerage withheld', 'Chain-ups + GST', 'Invoice total due', 'Net paid', 'Tickets', 'Volume', 'Hours', 'Nordic deductions']) {
-      const vals = months.map(m => num(per[m].k[key])).filter(v => v != null);
-      const want = vals.length ? r2(vals.reduce((a, b) => a + b, 0)) : null;
-      const got = num(k[key]);
-      ok(want == null ? got == null : got != null && Math.abs(got - want) < 0.02 * months.length, label + ': ' + key + ' ' + k[key] + ' = sum of the ' + months.length + ' month reports (' + want + ')');
+    const years = [...new Set(months.map(m => m.slice(0, 4)))];
+    let k = null, title = '', txt = '';
+    for (const y of years) {
+      const yearMonths = months.filter(m => m.slice(0, 4) === y);
+      await go(P.p, '#/loads?year=' + y + '&month=all' + (rv ? '&rv=' + rv : ''), '#lt-nordic-report');
+      await openLoadsMore(P.p); await P.p.waitForSelector('#lt-nordic-report');
+      ok(await P.p.evaluate(() => { const i = document.querySelector('#lt-filter [name=month]'); return !i || !i.value || i.value === 'all'; }), label + ': Overview is on All months of ' + y);
+      const pop = await (async () => { const [pp] = await Promise.all([P.c.waitForEvent('page', { timeout: 30000 }), P.p.click('#lt-nordic-report')]); await pp.waitForLoadState('domcontentloaded'); await pp.waitForSelector('.kpis', { timeout: 15000 }); return pp; })();
+      k = await kpiMap(pop); title = await pop.title(); txt = await pop.evaluate(() => document.body.innerText);
+      ok(/All months billing report/.test(title) && /All months billing report/.test(txt), label + ': All months of ' + y + ' opens the "All months billing report" (' + title + ')');
+      ok(!/October 2026 billing report/.test(title), label + ': it is not the October report');
+      const keys = Object.keys(oct.k);
+      ok(keys.every(x => x in k) && keys.length >= 10, label + ': same cards as the month report (' + Object.keys(k).join(', ') + ')');
+      for (const m of yearMonths) console.log(label + ' month ' + m + ':', per[m].title, JSON.stringify(per[m].k));
+      console.log(label + ' ALL ' + y + ':', JSON.stringify(k));
+      for (const key of ['Gross billed (lines + wait)', 'Brokerage withheld', 'Chain-ups + GST', 'Invoice total due', 'Net paid', 'Tickets', 'Volume', 'Hours', 'Nordic deductions']) {
+        const vals = yearMonths.map(m => num(per[m].k[key])).filter(v => v != null);
+        const want = vals.length ? r2(vals.reduce((a, b) => a + b, 0)) : null;
+        const got = num(k[key]);
+        ok(want == null ? got == null : got != null && Math.abs(got - want) < 0.02 * yearMonths.length, label + ': ' + y + ' ' + key + ' ' + k[key] + ' = sum of the ' + yearMonths.length + ' month reports (' + want + ')');
+      }
+      if (yearMonths.length > 1) ok(k['Gross billed (lines + wait)'] !== oct.k['Gross billed (lines + wait)'] || y !== '2026', label + ': ' + y + ' gross is not just one month (' + k['Gross billed (lines + wait)'] + ' vs October ' + oct.k['Gross billed (lines + wait)'] + ')');
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await pop.screenshot({ path: path.join(SHOTS, 'all-months-report-' + (rv || 'company') + '-' + y + '-phone.png'), fullPage: true });
+      console.log(label + ' ALL MONTHS ' + y + ':', JSON.stringify(k));
+      await pop.close();
     }
-    ok(k['Gross billed (lines + wait)'] !== oct.k['Gross billed (lines + wait)'], label + ': gross is not just one month (' + k['Gross billed (lines + wait)'] + ' vs October ' + oct.k['Gross billed (lines + wait)'] + ')');
-    fs.mkdirSync(SHOTS, { recursive: true });
-    await pop.screenshot({ path: path.join(SHOTS, 'all-months-report-' + (rv || 'company') + '-phone.png'), fullPage: true });
-    console.log(label + ' ALL MONTHS:', JSON.stringify(k));
-    for (const m of months) console.log(label + ' ' + m + ':', per[m].title, JSON.stringify(per[m].k));
     const res = { k, txt };
-    await pop.close(); await P.c.close();
+    await P.c.close();
     return res;
   }
   const company = await checkAll('', 'Company only');

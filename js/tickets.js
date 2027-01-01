@@ -15,8 +15,23 @@
     function me() { return C.user; }
     function admin() { return C.adminView ? C.adminView() : C.isAdmin(); }
     function month0() { return C.today().slice(0, 7); }
+    function year0() { return C.today().slice(0, 4); }
     function shiftMonth(m, n) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + n; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + C.pad(mo + 1); }
     function monthLabel(m) { if (m === 'all') return 'All months'; var d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1); return d.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' }); }
+    var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    function yearsWithTickets() {
+      var cur = +year0(), ys = {};
+      ys[cur] = 1; ys[cur - 1] = 1; // previous year stays listed after New Year, even before tickets sync
+      all().forEach(function (t) { var y = +String(t.ticket_date || '').slice(0, 4); if (y > 2000) ys[y] = 1; });
+      return Object.keys(ys).map(Number).sort(function (a, b) { return b - a; });
+    }
+    function yearOpts() { return yearsWithTickets().map(function (y) { return [String(y), String(y)]; }); }
+    function monthOptsInYear(year, withAll) {
+      var y = String(year), out = withAll ? [['all', 'All months']] : [];
+      for (var i = 1; i <= 12; i++) out.push([y + '-' + C.pad(i), MONTH_NAMES[i - 1]]);
+      return out;
+    }
+    function ticketInYear(t, year) { return String(t && t.ticket_date || '').slice(0, 4) === String(year); }
     function monthSheetName(ym) { var names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return /^\d{4}-\d{2}$/.test(ym || '') ? names[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4) : 'No date'; }
     function n2(v) { return v == null || v === '' ? '' : (Math.round(+v * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
     function r2(v) { return Math.round((+v || 0) * 100) / 100; }
@@ -467,11 +482,15 @@
 
     // ---------- filtering + totals ----------
     function readFilter(q) {
+      q = q || {};
       var view = q.view === 'month' ? 'month' : 'all';
+      var year = /^\d{4}$/.test(q.year || '') ? String(q.year) : year0();
       var m;
-      if (view === 'month') m = q.month === 'all' || /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0();
-      else m = (q.month === 'all' || !q.month) ? 'all' : (/^\d{4}-\d{2}$/.test(q.month) ? q.month : 'all');
-      return { view: view, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim(),
+      if (/^\d{4}-\d{2}$/.test(q.month || '')) { m = q.month; year = m.slice(0, 4); }
+      else if (view === 'month') m = q.month === 'all' ? 'all' : month0();
+      else m = (q.month === 'all' || !q.month) ? 'all' : 'all';
+      if (m !== 'all' && m.slice(0, 4) !== year) m = year + m.slice(4);
+      return { view: view, year: year, month: m, unit: q.unit || '', driver: admin() ? q.driver || '' : '', customer: q.customer || '', status: q.status === 'submitted' || q.status === 'approved' ? q.status : '', q: String(q.q || '').trim(),
         rv: admin() ? (q.rv === 'all' ? 'all' : (q.rv && leaseOp(q.rv) ? q.rv : '')) : '' };
     }
     // a ticket's driver: its driver_id, or (imported history with no account, e.g. "Derek") name:<driver_name>
@@ -479,6 +498,7 @@
     function applyFilter(f) {
       return sortT(all().filter(function (t) {
         if (f.month !== 'all' && String(t.ticket_date).slice(0, 7) !== f.month) return false;
+        if (f.month === 'all' && f.year && !ticketInYear(t, f.year)) return false;
         if (f.unit && t.unit_id !== f.unit && t.trailer_id !== f.unit && !(!t.unit_id && sepUnitOf(t) && sepUnitOf(t).id === f.unit)) return false;
         if (f.driver && driverKey(t) !== f.driver) return false;
         if (f.rv && !inRv(t, f.rv)) return false;
@@ -519,8 +539,10 @@
     function datalist(id, values) { return '<datalist id="' + id + '">' + values.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>'; }
     function qs(f, over) {
       var o = Object.assign({}, f, over || {});
-      var s = ['month', 'unit', 'driver', 'customer', 'status', 'q', 'view', 'rv'].filter(function (k) {
+      var s = ['year', 'month', 'unit', 'driver', 'customer', 'status', 'q', 'view', 'rv'].filter(function (k) {
         if (k === 'view' && (!o.view || o.view === 'all')) return false;
+        if (k === 'year' && o.month && o.month !== 'all' && String(o.month).slice(0, 4) === String(o.year || '')) return false;
+        if (k === 'year' && (!o.year || String(o.year) === year0()) && (!o.month || o.month === 'all') && String(o.year || year0()) === year0()) return false;
         return !!o[k];
       }).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
       return '#/loads' + (s ? '?' + s : '');
@@ -536,7 +558,7 @@
       return bits.join(' · ') || '—';
     }
     function viewTabs(f) {
-      var allH = qs(Object.assign({}, f, { view: 'all' })), monH = qs(Object.assign({}, f, { view: 'month', month: f.month === 'all' ? month0() : f.month }));
+      var allH = qs(Object.assign({}, f, { view: 'all' })), monH = qs(Object.assign({}, f, { view: 'month', month: f.month === 'all' ? (String(f.year) === year0() ? month0() : f.year + '-12') : f.month }));
       return '<div class="lt-views" id="lt-views" role="tablist"><a class="btn sm' + (f.view === 'all' ? '' : ' sec') + '" href="' + allH + '" id="lt-view-all" role="tab" aria-selected="' + (f.view === 'all' ? 'true' : 'false') + '">Overview</a>' +
         '<a class="btn sm' + (f.view === 'month' ? '' : ' sec') + '" href="' + monH + '" id="lt-view-month" role="tab" aria-selected="' + (f.view === 'month' ? 'true' : 'false') + '">By month / unit</a></div>';
     }
@@ -551,7 +573,7 @@
       return '<div class="card lt-rv" id="lt-rv"><div class="lt-views" role="tablist"><span class="muted lt-rv-lab">Report:</span>' + b('', 'Company only', 'lt-rv-company') +
         ops.map(function (p) { return b(p.id, (p.full_name || p.email) + ' (lease op)', 'lt-rv-' + p.id); }).join('') + b('all', 'Combined (whole company)', 'lt-rv-all') + '</div>' +
         '<p class="muted lt-rv-why" id="lt-rv-why">' + why + '</p></div>' +
-        '<div class="print-only lt-print-head" id="lt-print-head"><b>' + esc(C.DB.settings.company_name || '') + ' · Load tickets · ' + esc(rvLabel(f.rv)) + '</b> · ' + esc(f.month === 'all' ? 'All months' : monthLabel(f.month)) + '</div>';
+        '<div class="print-only lt-print-head" id="lt-print-head"><b>' + esc(C.DB.settings.company_name || '') + ' · Load tickets · ' + esc(rvLabel(f.rv)) + '</b> · ' + esc(f.month === 'all' ? ('All months of ' + f.year) : monthLabel(f.month)) + '</div>';
     }
     function totTable(title, rows, id, link, footLabel) {
       var A = admin(), t = sum([]); rows.forEach(function (r) { ['n', 'm3', 'hours', 'wait', 'chain', 'af', 'ao', 'amt'].forEach(function (k) { t[k] += r[k] || 0; }); });
@@ -571,10 +593,12 @@
       var row = t && t.id ? (S().list('driver_ticket_pay') || []).filter(function (r) { return r && r.id === t.id; })[0] : null;
       return row && row.matched && row.driver_pay != null && row.driver_pay !== '' ? +row.driver_pay : null;
     }
-    function earnedYear(uid) {
-      var year = String(C.today()).slice(0, 4), pay = 0, counted = 0, history = 0, norate = 0, unpaid = 0, pending = 0;
+    function earnedYear(uid, year, month) {
+      year = String(year || year0()); month = month || 'all';
+      var pay = 0, counted = 0, history = 0, norate = 0, unpaid = 0, pending = 0;
       S().list('load_tickets').forEach(function (t) {
         if (t.deleted || t.driver_id !== uid || String(t.ticket_date).slice(0, 4) !== year) return;
+        if (month !== 'all' && String(t.ticket_date).slice(0, 7) !== month) return;
         var info = payFor(t, uid);
         if (info.history) {
           if (isSepTicket(t)) { unpaid++; return; }
@@ -587,12 +611,14 @@
         if (info.pay == null) { norate++; return; }
         counted++; pay += +info.pay || 0;
       });
-      return { year: year, pay: r2(pay), counted: counted, history: history, norate: norate, unpaid: unpaid, pending: pending };
+      return { year: year, month: month, pay: r2(pay), counted: counted, history: history, norate: norate, unpaid: unpaid, pending: pending };
     }
-    function earnedTileHtml() {
-      var e = earnedYear(me().id), notes = ['All of ' + e.year + ', any month'];
+    function earnedTileHtml(f) {
+      f = f || { year: year0(), month: 'all' };
+      var e = earnedYear(me().id, f.year, f.month), notes = [f.month === 'all' ? ('All of ' + e.year) : monthLabel(f.month)];
       if (e.norate) notes.push(e.norate + ' ticket' + (e.norate === 1 ? '' : 's') + ' not priced yet');
-      return '<div class="stat s-loads lt-earned" id="lt-stat-earned">' + icon('chart', 'stat-ic') + '<b>' + money(e.pay) + '</b>Earned this year' +
+      var label = f.month === 'all' ? ('Earned in ' + e.year) : ('Earned in ' + monthLabel(f.month));
+      return '<div class="stat s-loads lt-earned" id="lt-stat-earned">' + icon('chart', 'stat-ic') + '<b>' + money(e.pay) + '</b>' + esc(label) +
         '<small class="muted lt-earned-note" style="display:block;font-size:.72rem;font-weight:400">' + esc(notes.join(' · ')) + '</small></div>';
     }
     // ---------- list page ----------
@@ -629,7 +655,8 @@
       if (!A) driverOpts = [[me().id, driverLabel(me().id) || me().name || 'Me']];
       var custOpts = [['', 'All customers']].concat(distinct('customer').map(function (c) { return [c, c]; }));
       var waiting = list.filter(function (t) { return t.status !== 'approved'; });
-      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets' + (monthView ? ' <span class="muted">' + esc(monthLabel(f.month)) + '</span>' : '') + '</h1></div>' +
+      var periodLbl = f.month === 'all' ? ('All months of ' + f.year) : monthLabel(f.month);
+      var head = '<div class="page-head"><div><div class="eyebrow">' + (A ? (f.rv ? esc(rvLabel(f.rv)) : 'All units and drivers') : 'My loads') + '</div><h1>Load tickets <span class="muted">' + esc(periodLbl) + '</span></h1></div>' +
         '<div class="actions"><a class="btn" href="#/load/new' + (f.unit ? '?unit=' + f.unit : '') + '" id="lt-new">' + icon('plus') + ' New ticket</a>' +
         '<details class="more-menu"><summary class="btn sec">More</summary><div class="more-panel">' + (A ? '<a class="btn sec" href="#/load-rates" id="lt-rates-link">' + icon('settings') + ' Rates</a>' : '') +
         '<button class="btn sec" data-act="lt-export" id="lt-export">' + icon('download') + ' Export to Excel</button>' +
@@ -637,18 +664,21 @@
           '<button class="btn sec" data-act="lt-nordic-report" id="lt-nordic-report">' + icon('fileText') + ' Billing report</button>' +
           (rvSwitch(f) ? '<button class="btn sec" data-act="lt-csv" id="lt-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lt-print">' + icon('fileText') + ' Print</button>' : '') : '') +
         '</div></details></div></div>';
+      var prevM = shiftMonth(f.month === 'all' ? (f.year + '-01') : f.month, -1), nextM = shiftMonth(f.month === 'all' ? (f.year + '-12') : f.month, 1);
+      var monthSel = f.month === 'all' ? 'all' : f.month;
       var filt = '<form data-form="lt-filter" class="filters card" id="lt-filter"><input type="hidden" name="view" value="' + (monthView ? 'month' : 'all') + '">' +
-        '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, -1) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
-        C.field('Month', 'month', f.month === 'all' ? '' : f.month, { type: 'month', extra: 'data-lt-auto' }) +
-        '<a class="btn sm sec" href="' + qs(f, { month: shiftMonth(f.month === 'all' ? month0() : f.month, 1) }) + '" id="lt-next" aria-label="Next month">›</a>' +
-        '<a class="btn sm ' + (f.month === 'all' ? '' : 'sec') + '" href="' + qs(f, { month: 'all' }) + '" id="lt-allmonths">All months</a></div>' +
+        '<div class="lt-month"><a class="btn sm sec" href="' + qs(f, { month: prevM, year: prevM.slice(0, 4) }) + '" id="lt-prev" aria-label="Previous month">‹</a>' +
+        C.select('Year', 'year', yearOpts(), f.year).replace('<select', '<select data-lt-auto id="lt-year"') +
+        C.select('Month', 'month', monthOptsInYear(f.year, true), monthSel).replace('<select', '<select data-lt-auto id="lt-month"') +
+        '<a class="btn sm sec" href="' + qs(f, { month: nextM, year: nextM.slice(0, 4) }) + '" id="lt-next" aria-label="Next month">›</a>' +
+        '<a class="btn sm ' + (f.month === 'all' ? '' : 'sec') + '" href="' + qs(f, { month: 'all', year: f.year }) + '" id="lt-allmonths">All months</a></div>' +
         C.select('Unit', 'unit', unitOpts, f.unit).replace('<select', '<select data-lt-auto') +
         C.select('Driver', 'driver', driverOpts, A ? f.driver : me().id).replace('<select', '<select data-lt-auto') +
         (monthView ? C.select('Customer', 'customer', custOpts, f.customer).replace('<select', '<select data-lt-auto') : '') +
         C.select('Status', 'status', [['', 'Any status'], ['submitted', 'Submitted'], ['approved', 'Approved']], f.status).replace('<select', '<select data-lt-auto') +
         C.field('Search', 'q', f.q, { placeholder: 'Customer or ticket #', extra: 'id="lt-search"' }) +
-        '<button class="btn sm" id="lt-filter-go">Filter</button>' + ((f.unit || f.driver || f.customer || f.status || f.q || (f.month !== 'all' && !monthView)) ? '<a class="btn sm sec" href="' + qs({ view: f.view, month: monthView ? f.month : 'all' }) + '">Clear filters</a>' : '') + '</form>';
-      var ovFromTiles = monthView ? qs({ view: 'all', month: f.month === 'all' ? '' : f.month, unit: f.unit || '' }) : '';
+        '<button class="btn sm" id="lt-filter-go">Filter</button>' + ((f.unit || f.driver || f.customer || f.status || f.q || (f.month !== 'all' && !monthView)) ? '<a class="btn sm sec" href="' + qs({ view: f.view, year: f.year, month: monthView ? f.month : 'all' }) + '">Clear filters</a>' : '') + '</form>';
+      var ovFromTiles = monthView ? qs({ view: 'all', year: f.year, month: f.month === 'all' ? 'all' : f.month, unit: f.unit || '' }) : '';
       var statTile = function (id, cls, ic, value, label, href) {
         var inner = icon(ic, 'stat-ic') + '<b>' + value + '</b>' + label;
         if (!href) return '<div class="stat ' + cls + '" id="' + id + '">' + inner + '</div>';
@@ -659,7 +689,7 @@
         statTile('lt-stat-m3', 's-comp', 'flask', n2(tot.m3), 'm³ hauled', ovFromTiles) +
         statTile('lt-stat-hours', 's-mine', 'clock', n2(tot.hours), 'Hours', ovFromTiles) +
         (monthView ? statTile('lt-stat-wait', 's-window2', 'stop', n2(tot.wait), 'Wait hours', ovFromTiles) + statTile('lt-stat-chain', 's-ca', 'wrench', tot.chain, 'Chain-ups', ovFromTiles) : '') +
-        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : earnedTileHtml()) + '</div>';
+        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) : earnedTileHtml(f)) + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
       var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(sp.main), 'lt-by-unit', unitLink) +
         (A ? totTable('By driver', byDriver(sp.main), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(sp.main), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(sp.main), 'lt-by-lane') + totTable('By axles', byAxles(sp.main), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(sp.main), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';
@@ -692,7 +722,7 @@
               (A ? '<td class="num">' + (hasMainRate(ratesFor(t)) ? money(amounts(t).total) : '<span class="muted">no rate</span>') + '</td>' : '') +
               '<td>' + statusPill(t) + ' ' + syncTag(t) + '</td></tr>';
           }, f) +
-          '<p class="muted">Every submitted ticket' + (A ? ' (all units and months)' : " you've entered") + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
+          '<p class="muted">Every submitted ticket' + (A ? ' (all units)' : " you've entered") + ' in ' + esc(periodLbl) + ', grouped by month (newest first). Export is an editable Excel workbook — one sheet per month, plus a Summary' + (A ? '.' : ', with editable rates after m³, Hours, Wait hours and Chain-ups, plus a Total, My % and My pay at the end of each row, and no company rates or dollar amounts.') + ' Export uses the filters on this screen.</p>';
       }
       C.layout('Load tickets', (skippedBanner() || '') + head + viewTabs(f) + rvSwitch(f) + filt + sepBanner(f) + stats + historyMonthCard(f.month) + totals + sepCard(f, sp) + table);
     }
@@ -1065,10 +1095,29 @@
       else { C.flash('ok', 'Changes discarded.'); C.render(); }
     };
 
-    C.forms['lt-filter'] = function (f, d) { var view = d.view === 'month' ? 'month' : 'all'; C.go(qs({ view: view, month: d.month || (view === 'month' ? month0() : 'all'), unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q })); };
+    C.forms['lt-filter'] = function (f, d) {
+      var view = d.view === 'month' ? 'month' : 'all';
+      var year = /^\d{4}$/.test(d.year || '') ? d.year : year0();
+      var month = d.month || (view === 'month' ? month0() : 'all');
+      if (month !== 'all' && /^\d{2}$/.test(month)) month = year + '-' + month;
+      if (month !== 'all' && /^\d{4}-\d{2}$/.test(month) && month.slice(0, 4) !== year) month = year + month.slice(4);
+      C.go(qs({ view: view, year: year, month: month, unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q }));
+    };
+    C.forms['lt-pay-list-month'] = function (f, d) {
+      var year = /^\d{4}$/.test(d.year || '') ? d.year : year0();
+      var ym = d.month || month0();
+      if (/^\d{2}$/.test(ym)) ym = year + '-' + ym;
+      if (/^\d{4}-\d{2}$/.test(ym) && ym.slice(0, 4) !== year) ym = year + ym.slice(4);
+      if (!/^\d{4}-\d{2}$/.test(ym)) ym = year + '-01';
+      C.go('#/driver-pay?month=' + ym);
+    };
     C.forms['lt-pay-month'] = function (f, d) {
       var base = f.getAttribute('data-base') || '#/my-pay';
+      var year = /^\d{4}$/.test(d.year || '') ? d.year : year0();
       var ym = d.month || month0();
+      if (/^\d{2}$/.test(ym)) ym = year + '-' + ym;
+      if (/^\d{4}-\d{2}$/.test(ym) && ym.slice(0, 4) !== year) ym = year + ym.slice(4);
+      if (!/^\d{4}-\d{2}$/.test(ym)) ym = month0();
       C.go(payPageHash(base, ym, f.getAttribute('data-part')));
     };
     C.forms['lt-income-year'] = function (f, d) { C.go('#/my-income' + (/^\d{4}$/.test(d.year || '') ? '?year=' + d.year : '')); };
@@ -1087,6 +1136,7 @@
         if (hint) hint.textContent = RMB_FILE ? ('Receipt: ' + (RMB_FILE.name || 'photo')) : 'Photo or PDF of the receipt.';
         return;
       }
+      if (t.id === 'lease-year' || t.getAttribute('data-lease-year') != null) { C.go('#/lease/loads?month=all&year=' + encodeURIComponent(t.value)); return; }
       if (t.name !== 'part') return;
       var f = t.closest('#lt-pay-stmt-pick');
       if (!f) return;
@@ -1958,7 +2008,7 @@
         totalRows[g.name] = built.totalRow;
         X.utils.book_append_sheet(wb, built.ws, g.name.slice(0, 31));
       });
-      var desc = ['Month: ' + monthLabel(f.month)];
+      var desc = ['Month: ' + (f.month === 'all' ? ('All months of ' + (f.year || year0())) : monthLabel(f.month))];
       if (f.unit) desc.push('Unit: ' + unitLabel(f.unit)); if (f.driver) desc.push('Driver: ' + driverLabel(f.driver));
       if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status); if (f.q) desc.push('Search: ' + f.q);
       if (!A) desc.push('Driver: ' + me().name);
@@ -2023,7 +2073,7 @@
       return freezeXlsxHeaders(X.write(wb, { bookType: 'xlsx', type: 'array', compression: false }));
     }
     function fileName(f) {
-      var bits = ['load-tickets', f.month === 'all' ? 'all-months' : f.month];
+      var bits = ['load-tickets', f.month === 'all' ? ('all-months-' + (f.year || year0())) : f.month];
       if (f.unit) bits.push(unitLabel(f.unit)); if (f.driver) bits.push(driverLabel(f.driver)); if (!admin()) bits.push(me().name);
       if (f.customer) bits.push(f.customer);
       if (f.rv) bits.push(f.rv === 'all' ? 'combined' : opName(f.rv) + '-lease-op');
@@ -2048,7 +2098,8 @@
     }
     // what the Billing report leaves out because the unit is reported separately (admin only): tickets of that month and any Nordic invoice on that unit
     function separateForReport(month) {
-      var sepT = splitTickets(all()).sep.filter(function (t) { return month === 'all' || workMonth(t) === month; }), sepI = month === 'all' ? (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && sepInvoice(r); }) : sepInvoiceRows(month); // v88: all months lists every separate invoice
+      var yr = month === 'all' ? String((readFilter(C.parseHash().q) || {}).year || year0()) : '';
+      var sepT = splitTickets(all()).sep.filter(function (t) { return month === 'all' ? (!yr || String(workMonth(t)).slice(0, 4) === yr) : workMonth(t) === month; }), sepI = month === 'all' ? (S().list('nordic_invoices') || []).filter(function (r) { return !r.deleted && sepInvoice(r) && (!yr || String(r.work_month || '').slice(0, 4) === yr); }) : sepInvoiceRows(month); // all months of the chosen year
       if (!sepT.length && !sepI.length) return null;
       var x = sum(sepT), bits = [];
       if (sepT.length) bits.push(sepT.length + ' ticket' + (sepT.length === 1 ? '' : 's') + (x.amt ? ', ' + money(x.amt) + ' as priced in the app' : ''));
@@ -2061,7 +2112,8 @@
       if (!admin()) return null;
       var f = readFilter(C.parseHash().q);
       var list = (f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main).filter(function (t) {
-        return !t.deleted && t.status === 'approved' && (month === 'all' || workMonth(t) === month);
+        var yr = month === 'all' ? String((f && f.year) || year0()) : '';
+        return !t.deleted && t.status === 'approved' && (month === 'all' ? (!yr || String(workMonth(t)).slice(0, 4) === yr) : workMonth(t) === month);
       });
       var by = {}, total = 0, n = 0, noRate = {};
       list.forEach(function (t) {
@@ -2083,10 +2135,12 @@
     }
     function nordicCtx() {
       var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
+      var inPick = function (t) { return f.month === 'all' ? ticketInYear(t, f.year) : true; };
+      if (hist && f.month === 'all') hist = Object.assign({}, hist, { months: hist.months.filter(function (m) { return String(m.month).slice(0, 4) === String(f.year); }), detailMonths: (hist.detailMonths || []).filter(function (m) { return String(m).slice(0, 4) === String(f.year); }) });
       return {
         month: f.month,
-        tickets: splitTickets(all()).main, // the Nordic invoice workbook never has a unit reported separately (C855) or a lease operator's unit
-        reportTickets: f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main, // the Billing report follows the Report view
+        tickets: splitTickets(all()).main.filter(inPick), // the Nordic invoice workbook never has a unit reported separately (C855) or a lease operator's unit
+        reportTickets: (f.rv ? all().filter(function (t) { return inRv(t, f.rv); }) : splitTickets(all()).main).filter(inPick), // the Billing report follows the Report view and the chosen year
         separate: f.rv ? { n: 0, note: 'Report view: ' + rvLabel(f.rv) + (f.rv === 'all' ? ' – the company and every lease operator together (analytics only; the Nordic invoice is the company only).' : ' – only the loads on units this lease operator owns (' + opUnits(f.rv).map(function (u) { return u.unit_number; }).join(', ') + ').') } : separateForReport(f.month),
         customerOf: sheetCustomer,
         fscCalc: clientFscForReport, // SAMPLE FSC toggle (admin only)
@@ -2140,8 +2194,10 @@
     }
     // revenue counts a load once it is approved; a load with a rate that is not approved yet shows what it would be
     function leaseAmt(t) { var r = leaseRates(t); return r ? amounts(t, r).total : null; }
-    function leaseRows(uid, month) {
-      return sortT(S().list('load_tickets').filter(function (t) { return leaseTicket(t, uid) && (month === 'all' || String(t.ticket_date).slice(0, 7) === month); })).map(function (t) {
+    function leaseYearOf(q) { q = q || {}; return /^\d{4}-\d{2}$/.test(q.month || '') ? q.month.slice(0, 4) : (/^\d{4}$/.test(q.year || '') ? q.year : year0()); }
+    function leaseRows(uid, month, year) {
+      year = year || year0();
+      return sortT(S().list('load_tickets').filter(function (t) { return leaseTicket(t, uid) && (month === 'all' ? ticketInYear(t, year) : String(t.ticket_date).slice(0, 7) === month); })).map(function (t) {
         var r = leaseRates(t), a = r ? amounts(t, r) : null, ap = t.status === 'approved'; return { t: t, amt: a && ap ? a.total : null, pending: a && !ap ? a.total : null, fsc: a ? a.fsc : null };
       });
     }
@@ -2159,14 +2215,19 @@
     }
     function pageLease(q) {
       var uid = leaseMe(); if (!uid) return C.denied();
+      var year = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month.slice(0, 4) : (/^\d{4}$/.test(q.year || '') ? q.year : year0());
       var month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0());
-      var rows = leaseRows(uid, month), units = opUnits(uid), tot = { n: rows.length, m3: 0, hours: 0, amt: 0 };
+      if (month !== 'all' && month.slice(0, 4) !== year) month = year + month.slice(4);
+      var rows = leaseRows(uid, month, year), units = opUnits(uid), tot = { n: rows.length, m3: 0, hours: 0, amt: 0 };
       rows.forEach(function (r) { tot.m3 += +r.t.volume_m3 || 0; tot.hours += +r.t.hours || 0; tot.amt += r.amt || 0; });
-      var mq = function (m) { return '#/lease/loads?month=' + m; };
-      C.layout('My fleet loads', '<div class="page-head"><div><div class="eyebrow">Lease admin · ' + esc(units.map(function (u) { return u.unit_number; }).join(', ') || 'no units yet') + '</div><h1>Loads &amp; revenue <span class="muted">' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</span></h1></div>' +
-        '<div class="actions"><a class="btn" href="#/lease/invoice?month=' + encodeURIComponent(month) + '" id="lease-invoice">' + icon('fileText') + ' Invoice</a><button class="btn sec" data-act="lease-export" id="lease-export">' + icon('download') + ' Export to Excel</button><button class="btn sec" data-act="lease-csv" id="lease-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lease-print">' + icon('fileText') + ' Print</button></div></div>' +
-        '<div class="print-only lt-print-head"><b>' + esc((C.leaseCompany ? C.leaseCompany(uid).company_name : opName(uid))) + ' · Loads &amp; revenue</b> · ' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</div>' +
-        '<div class="card lt-month no-print"><a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, -1)) + '" id="lease-prev">‹</a> <b>' + esc(month === 'all' ? 'All months' : monthLabel(month)) + '</b> <a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? month0() : month, 1)) + '" id="lease-next">›</a> <a class="btn sm sec" href="' + mq('all') + '">All months</a></div>' +
+      var mq = function (m) { return '#/lease/loads?month=' + m + (m === 'all' ? '&year=' + year : ''); };
+      var leasePeriod = month === 'all' ? ('All months of ' + year) : monthLabel(month);
+      C.layout('My fleet loads', '<div class="page-head"><div><div class="eyebrow">Lease admin · ' + esc(units.map(function (u) { return u.unit_number; }).join(', ') || 'no units yet') + '</div><h1>Loads &amp; revenue <span class="muted">' + esc(leasePeriod) + '</span></h1></div>' +
+        '<div class="actions"><a class="btn" href="#/lease/invoice?month=' + encodeURIComponent(month) + (month === 'all' ? '&year=' + encodeURIComponent(year) : '') + '" id="lease-invoice">' + icon('fileText') + ' Invoice</a><button class="btn sec" data-act="lease-export" id="lease-export">' + icon('download') + ' Export to Excel</button><button class="btn sec" data-act="lease-csv" id="lease-csv">' + icon('download') + ' CSV</button><button class="btn sec" data-act="lt-print" id="lease-print">' + icon('fileText') + ' Print</button></div></div>' +
+        '<div class="print-only lt-print-head"><b>' + esc((C.leaseCompany ? C.leaseCompany(uid).company_name : opName(uid))) + ' · Loads &amp; revenue</b> · ' + esc(leasePeriod) + '</div>' +
+        '<div class="card lt-month no-print"><a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? (year + '-01') : month, -1)) + '" id="lease-prev">‹</a> ' +
+        '<label>Year<select id="lease-year" data-lease-year>' + yearOpts().map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === year ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label> ' +
+        '<b>' + esc(leasePeriod) + '</b> <a class="btn sm sec" href="' + mq(shiftMonth(month === 'all' ? (year + '-12') : month, 1)) + '" id="lease-next">›</a> <a class="btn sm sec" href="' + mq('all') + '">All months</a></div>' +
         '<div class="stats lt-stats" id="lease-stats"><div class="stat s-units" id="lease-stat-tickets">' + icon('fileText', 'stat-ic') + '<b>' + tot.n + '</b>Tickets</div><div class="stat s-comp" id="lease-stat-m3">' + icon('flask', 'stat-ic') + '<b>' + n2(tot.m3) + '</b>m³ hauled</div>' +
         '<div class="stat s-mine">' + icon('clock', 'stat-ic') + '<b>' + n2(tot.hours) + '</b>Hours</div><div class="stat s-loads" id="lease-stat-rev">' + icon('chart', 'stat-ic') + '<b>' + money(tot.amt) + '</b>Revenue (approved)</div></div>' +
         '<div class="card table-wrap" id="lease-list"><table class="tbl"><thead><tr><th>Date</th><th>Ticket #</th><th>Unit</th><th>Driver</th><th class="hide-sm">Customer</th><th class="hide-sm">From → To</th><th class="num">m³</th><th class="num">Hours</th><th>Status</th><th class="num">Revenue</th><th class="no-print"></th></tr></thead><tbody>' +
@@ -2226,7 +2287,7 @@
     };
     C.acts['lease-export'] = function () {
       var uid = leaseMe(); if (!uid) return;
-      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month);
+      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month, leaseYearOf(q));
       if (!rows.length) return C.toast('No loads to export.');
       loadXLSX().then(function (X) {
         var cols = leaseCols(), aoa = [cols.map(function (c) { return c[0]; })].concat(rows.map(function (r) { return cols.map(function (c) { return c[1](r); }); }));
@@ -2238,7 +2299,7 @@
     };
     C.acts['lease-csv'] = function () {
       var uid = leaseMe(); if (!uid) return;
-      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month);
+      var q = C.parseHash().q, month = q.month === 'all' ? 'all' : (/^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0()), rows = leaseRows(uid, month, leaseYearOf(q));
       if (!rows.length) return C.toast('No loads to export.');
       C.download(('lease-loads-' + opName(uid) + '-' + month).replace(/[^\w.-]+/g, '-') + '.csv', C.csv(rows, leaseCols()), 'text/csv;charset=utf-8');
       C.toast('Exported ' + rows.length + ' load' + (rows.length === 1 ? '' : 's') + ' to CSV.');
@@ -2908,9 +2969,10 @@
       return +p.slice(8, 10) === 1 ? mn + ' 1–15, ' + y : mn + ' 16–' + last + ', ' + y;
     }
     function periodChoices(extra) {
-      var cur = periodStartOf(C.today()), p = cur, out = [], i;
-      for (i = 0; i < 6; i++) p = prevPeriodStart(p);
-      for (i = 0; i < 12; i++) { out.push(p); p = nextPeriodStart(p); }
+      var cur = periodStartOf(C.today()), p = (+year0() - 1) + '-01-01', out = [];
+      while (p < cur) { out.push(p); p = nextPeriodStart(p); }
+      out.push(cur);
+      p = nextPeriodStart(cur); out.push(p); out.push(nextPeriodStart(p));
       if (extra && out.indexOf(extra) < 0) { out.push(extra); out.sort(); }
       return out.map(function (x) { return [x, periodLabelOf(x) + (x === cur ? ' (current)' : '')]; });
     }
@@ -3234,7 +3296,10 @@
         reimbursementsOf(uid).forEach(function (r) { var m = dedDay(r.pay_period_start).slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) months[m] = 1; });
       }
       months[month0()] = 1; months[ym] = 1;
-      var monthOpts = Object.keys(months).sort().reverse().map(function (m) { return [m, monthLabel(m)]; });
+      var payYear = ym.slice(0, 4), years = {}; years[+year0()] = 1; years[+year0() - 1] = 1; years[+payYear] = 1;
+      Object.keys(months).forEach(function (m) { years[+m.slice(0, 4)] = 1; });
+      var payYearOpts = Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).map(function (y) { return [String(y), String(y)]; });
+      var monthOpts = monthOptsInYear(payYear, false);
       var title = isOwn ? 'My pay' : ('Pay — ' + ((u && (u.name || u.email)) || 'driver'));
       var base = isOwn ? '#/my-pay' : ('#/driver-pay/' + uid);
       var rows = s.rows.slice().sort(function (a, b) { return String(a.t.ticket_date).localeCompare(String(b.t.ticket_date)) || String(a.t.ticket_number || '').localeCompare(String(b.t.ticket_number || '')); });
@@ -3279,7 +3344,7 @@
           : 'Monthly statement. The current month resets on the 1st (America/Edmonton). Pay is your % of cube (lane rate × m³) plus hourly, wait and chain-ups that are on the ticket.';
       C.layout(title, '<h1>' + esc(title) + '</h1>' +
         '<p class="page-lead">' + lead + '</p>' +
-        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" data-part="' + esc(part) + '" class="filters card">' + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
+        '<form data-form="lt-pay-month" data-base="' + esc(base) + '" data-part="' + esc(part) + '" class="filters card">' + C.select('Year', 'year', payYearOpts, payYear) + C.select('Month', 'month', monthOpts, ym) + '<button>Show</button></form>' +
         (seePay ? payStatementPicker(uid, ym, base, part) : '') +
         (seePay ? payPageSummaryCard(uid, ym, part) : '') +
         (seePay ? deductionsCard(uid, ym, part, !(C.isAdmin && C.isAdmin())) : '') +
@@ -3301,27 +3366,34 @@
       var a = tr.querySelector('a.pay-driver-link');
       if (a) a.click();
     });
-    function pagePayList() {
+    function pagePayList(q) {
       if (!(C.isAdmin && C.isAdmin())) return C.denied();
-      var ym = month0();
+      q = q || {};
+      var ym = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : month0();
+      var payYear = ym.slice(0, 4), years = {}; years[+year0()] = 1; years[+year0() - 1] = 1; years[+payYear] = 1;
+      all().forEach(function (t) { var y = +String(t.ticket_date).slice(0, 4); if (y > 2000) years[y] = 1; });
+      var payYearOpts = Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).map(function (y) { return [String(y), String(y)]; });
       var users = (C.DB.users || []).slice().sort(function (a, b) { return String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')); });
       var rows = users.map(function (u) {
         var s = monthPay(u.id, ym), hourly = s.type === 'hourly';
         var pct = payLabel(u.id);
         // The whole driver row opens that driver's pay page (#/driver-pay/<id>, default month).
         // data-drill: the pay page counts as one level deeper, so Back returns to this list.
-        var href = '#/driver-pay/' + u.id, nm = u.name || u.email || '';
-        return '<tr class="pay-driver-row" data-href="' + href + '"><td><a class="pay-driver-link" href="' + href + '" data-drill="1" aria-label="' + esc(nm) + ' — open pay page">' + esc(nm) + ' <span class="pay-driver-chev" aria-hidden="true">›</span></a></td><td>' + esc(u.role) + '</td><td>' + esc(payTypeName(u.id)) + '</td><td>' + pct + '</td><td>' + (ratesOnFor(u.id) ? 'On' : '<b>Off</b>') + '</td><td>' + s.n + '</td><td>' + (!hourly && s.line ? money(s.line) : '—') + '</td><td>' + (hourly ? (s.wage == null ? '—' : money(s.pay)) : ((s.line && s.percent != null) ? money(s.pay) : '—')) + '</td><td><a class="btn sm sec" href="#/driver-pay/' + u.id + '" data-drill="1">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
+        var href = '#/driver-pay/' + u.id + (ym === month0() ? '' : ('?month=' + ym)), nm = u.name || u.email || '';
+        return '<tr class="pay-driver-row" data-href="' + href + '"><td><a class="pay-driver-link" href="' + href + '" data-drill="1" aria-label="' + esc(nm) + ' — open pay page">' + esc(nm) + ' <span class="pay-driver-chev" aria-hidden="true">›</span></a></td><td>' + esc(u.role) + '</td><td>' + esc(payTypeName(u.id)) + '</td><td>' + pct + '</td><td>' + (ratesOnFor(u.id) ? 'On' : '<b>Off</b>') + '</td><td>' + s.n + '</td><td>' + (!hourly && s.line ? money(s.line) : '—') + '</td><td>' + (hourly ? (s.wage == null ? '—' : money(s.pay)) : ((s.line && s.percent != null) ? money(s.pay) : '—')) + '</td><td><a class="btn sm sec" href="' + href + '" data-drill="1">Statement</a> <a class="btn sm sec" href="#/user/' + u.id + '">Edit</a></td></tr>';
       }).join('');
       C.layout('Driver pay', '<h1>Driver pay</h1><p class="page-lead">Pay is each driver\'s saved % of cube + hourly + wait + chain-ups on their tickets for ' + esc(monthLabel(ym)) + ', or hours × wage for hourly employees. Pay type, hourly wage and whether an employee can see rates are set under Users → Edit. % contract drivers can also set their own %.</p>' +
+        '<form data-form="lt-pay-list-month" class="filters card" id="lt-pay-list-filter">' + C.select('Year', 'year', payYearOpts, payYear) + C.select('Month', 'month', monthOptsInYear(payYear, false), ym) + '<button>Show</button></form>' +
         '<div class="card table-wrap" id="lt-pay-admin-list"><table><thead><tr><th>Driver</th><th>Role</th><th>Pay type</th><th>Pay rate</th><th>Rates</th><th>Tickets</th><th>Line-haul</th><th>Pay</th><th></th></tr></thead><tbody>' +
         (rows || '<tr><td colspan="9" class="muted">No users.</td></tr>') + '</tbody></table></div>');
     }
 
     // ---------- tiles for home / dashboard ----------
     function monthTickets(uid) { var m = month0(); return all().filter(function (t) { return String(t.ticket_date).slice(0, 7) === m && (!uid || t.driver_id === uid); }); }
+    function yearTickets(uid, year) { year = String(year || year0()); return all().filter(function (t) { return ticketInYear(t, year) && (!uid || t.driver_id === uid); }); }
     // the admin tile (no driver) leaves units reported separately out; a driver's own totals are never split
     function monthSum(uid) { var l = monthTickets(uid); return sum(uid ? l : splitTickets(l).main); }
+    function yearSum(uid, year) { var l = yearTickets(uid, year); return sum(uid ? l : splitTickets(l).main); }
     function sepMonthSum() { return sum(splitTickets(monthTickets()).sep); }
     function adminTile() { var s = monthSum(); return '<a class="stat s-loads" href="#/loads?month=' + month0() + '" id="tile-loads">' + icon('fileText', 'stat-ic') + '<b>' + s.n + '</b>Load tickets this month · ' + n2(s.m3) + ' m³' + (s.amt ? ' · ' + money(s.amt) : '') + '</a>'; }
     // short text for the admin dashboard tile: what was left out of it because the unit is reported separately
@@ -3346,7 +3418,7 @@
     var MON_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     function ownTickets(uid) { return S().list('load_tickets').filter(function (t) { return t.driver_id === uid && !t.deleted; }); }
     function incomeYears(uid) {
-      var cur = +C.today().slice(0, 4), ys = {}; ys[cur] = 1;
+      var cur = +C.today().slice(0, 4), ys = {}; ys[cur] = 1; ys[cur - 1] = 1;
       ownTickets(uid).forEach(function (t) { var y = +String(t.ticket_date).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
       deductionsOf(uid).forEach(function (r) { var y = +dedDay(r.pay_period_start).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
       reimbursementsOf(uid).forEach(function (r) { var y = +dedDay(r.pay_period_start).slice(0, 4); if (y > 2000 && y <= cur) ys[y] = 1; });
@@ -3412,7 +3484,7 @@
       var taxedTxt = totalTxt === '—' ? '—' : money(t.taxed);
       var gstTxt = totalTxt === '—' ? '—' : money(t.gst);
       var basis = hourly ? (s.wage == null ? 'Hourly (wage not set)' : 'Hourly · ' + money(s.wage) + '/h × hours + wait hours') : ('% contract' + (s.percent == null ? ' · pay % not set' : ' · ' + r2(s.percent) + '%'));
-      var picker = s.years.length > 1 ? '<form data-form="lt-income-year" class="filters card" id="lt-income-years">' + C.select('Year', 'year', s.years.map(function (v) { return [v, String(v)]; }), y) + '<button>Show</button></form>' : '';
+      var picker = '<form data-form="lt-income-year" class="filters card" id="lt-income-years">' + C.select('Year', 'year', s.years.map(function (v) { return [v, String(v)]; }), y) + '<button>Show</button></form>';
       var tiles = '<div class="lt-pay-totals lt-income-totals" id="lt-income-totals">' +
         '<div class="lt-income-big"><span>Pay · ' + y + (isCur ? ' so far' : '') + '</span><b id="lt-income-total">' + totalTxt + '</b><small class="muted" id="lt-income-basis">' + esc(basis) + '</small></div>' +
         '<div><span>GST (5%)</span><b id="lt-income-gst">' + gstTxt + '</b></div>' +
@@ -3588,11 +3660,11 @@
       if (p === '/my-income') { pageIncome(q); return true; }
       if (p === '/lease/loads') { pageLease(q); return true; }
       if ((m = p.match(/^\/lease\/load\/([0-9a-fA-F-]{36})$/))) { pageLeaseTicket(m[1]); return true; }
-      if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(); else C.go('#/my-pay'); return true; }
+      if (p === '/driver-pay') { if (C.isAdmin && C.isAdmin()) pagePayList(q); else C.go('#/my-pay'); return true; }
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})\/statement$/))) { pagePayStatement(q, m[1]); return true; } // SAMPLE v84
       if ((m = p.match(/^\/driver-pay\/([0-9a-fA-F-]{36})$/))) { pagePay(q, m[1]); return true; }
       return false;
     }
-    return { leaseSummary: leaseSummary, leaseDriverRows: leaseRows, leaseOps: leaseOps, payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
+    return { leaseSummary: leaseSummary, leaseDriverRows: leaseRows, leaseOps: leaseOps, payType: payType, payLabel: payLabel, payTypeName: payTypeName, ratesOnFor: ratesOnFor, hourlyWage: hourlyWage, savePayAccess: savePayAccess, payHomeCardHtml: payHomeCardHtml, route: route, adminTile: adminTile, driverCard: driverCard, sum: sum, monthSum: monthSum, yearSum: yearSum, yearsWithTickets: yearsWithTickets, sepTileText: sepTileText, applyFilter: applyFilter, readFilter: readFilter, buildWorkbook: buildWorkbook, writeWorkbook: writeWorkbook, monthSheetName: monthSheetName, ticketsByMonth: ticketsByMonth, loadXLSX: loadXLSX, buildImport: buildImport, buildLaneImport: buildLaneImport, amounts: amounts, canApprove: canApprove, matchLane: matchLane, mergeLane: mergeLane, EXPORT_BLANK_ROWS: EXPORT_BLANK_ROWS, freezeXlsxHeaders: freezeXlsxHeaders, lineHaulFor: lineHaulFor, payBaseFor: payBaseFor, payFor: payFor, payPercent: payPercent, paySetting: paySetting, monthPay: monthPay, payMonthBreakdown: payMonthBreakdown, payPie: payPie, payOverviewTiles: payOverviewTiles, payPctEditor: payPctEditor, savePayPercent: savePayPercent };
   };
 })();

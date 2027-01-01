@@ -85,7 +85,7 @@ const noFsc = t => !/FSC|fuel surcharge/i.test(String(t || '').replace(/pre-FSC/
   let hh = await hashOf(A.p);
   ok(hh === '#/driver-pay/' + dana, 'tapping the row (Role cell) opens Dana Driver\'s pay page (' + hh + ')');
   ok(await A.p.evaluate(() => !document.querySelector('#pay-stmt') && !!document.querySelector('#lt-pay-statement')), 'the opened page is the pay page, not the printable statement');
-  ok(await A.p.evaluate(() => { const s = document.querySelector('form[data-form=lt-pay-month] select'); return s ? s.value : ''; }) === ym, 'the pay page opens on its usual default month');
+  ok(await A.p.evaluate(() => { const s = document.querySelector('form[data-form=lt-pay-month] select[name=month]'); return s ? s.value : ''; }) === ym, 'the pay page opens on its usual default month');
   ok(/RB-01/.test(await A.p.evaluate(() => document.body.innerText)) && !/SH-01/.test(await A.p.evaluate(() => document.body.innerText)), 'Dana pay page shows Dana tickets only');
 
   await A.p.click('#app-back');
