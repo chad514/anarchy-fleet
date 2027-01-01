@@ -125,6 +125,7 @@ UNIT_TESTS=(
   nordic-xlsx-valid.js
   billing-fsc.js
   simple-loads.js
+  export-filters.js
 )
 
 # Known flakes: skipped with a note. Do not "fix" these in this harness PR.

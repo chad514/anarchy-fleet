@@ -1127,7 +1127,7 @@
       var month = d.month || (view === 'month' ? month0() : 'all');
       if (month !== 'all' && /^\d{2}$/.test(month)) month = year + '-' + month;
       if (month !== 'all' && /^\d{4}-\d{2}$/.test(month) && month.slice(0, 4) !== year) month = year + month.slice(4);
-      C.go(qs({ view: view, year: year, month: month, unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q }));
+      C.go(qs({ view: view, year: year, month: month, unit: d.unit, driver: d.driver, customer: d.customer, status: d.status, q: d.q, rv: curRv() }));
     };
     C.forms['lt-pay-list-month'] = function (f, d) {
       var year = /^\d{4}$/.test(d.year || '') ? d.year : year0();
@@ -2055,6 +2055,7 @@
       });
       var desc = ['Month: ' + (f.month === 'all' ? ('All months of ' + (f.year || year0())) : monthLabel(f.month))];
       if (f.unit) desc.push('Unit: ' + unitLabel(f.unit)); if (f.driver) desc.push('Driver: ' + driverLabel(f.driver));
+      if (A && f.rv) desc.push('Report: ' + rvLabel(f.rv));
       if (f.customer) desc.push('Customer: ' + f.customer); if (f.status) desc.push('Status: ' + f.status); if (f.q) desc.push('Search: ' + f.q);
       if (!A) desc.push('Driver: ' + me().name);
       var T, moneyRows = [];
@@ -2177,6 +2178,19 @@
         .sort(function (a, b) { return b.fsc - a.fsc; });
       return { amount: total, tickets: n, byCustomer: rows, noRate: Object.keys(noRate).sort() };
     }
+    function loadFilterLabels(f) {
+      var out = [];
+      if (f.unit) out.push('Unit ' + (nordicTab(unitLabel(f.unit)) || unitLabel(f.unit) || f.unit));
+      if (f.driver) {
+        var named = f.driver.indexOf('name:') === 0 ? f.driver.slice(5) : '';
+        out.push('Driver ' + (named || driverLabel(f.driver)));
+      }
+      if (f.customer) out.push(f.customer);
+      if (f.status) out.push('Status ' + (f.status === 'approved' ? 'Approved' : 'Submitted'));
+      if (f.q) out.push('Search "' + f.q + '"');
+      if (f.rv) out.push(rvLabel(f.rv));
+      return out;
+    }
     function nordicCtx() {
       var f = readFilter(C.parseHash().q), hist = historyForReport(), hm = hist && hist.months.filter(function (m) { return m.month === f.month; })[0];
       if (hist && f.month === 'all') hist = Object.assign({}, hist, { months: hist.months.filter(function (m) { return String(m.month).slice(0, 4) === String(f.year); }), detailMonths: (hist.detailMonths || []).filter(function (m) { return String(m).slice(0, 4) === String(f.year); }) });
@@ -2184,7 +2198,7 @@
         if (f.month === 'all') return ticketInYear(t, f.year) || String(workMonth(t)).slice(0, 4) === String(f.year);
         return workMonth(t) === f.month || String(t.ticket_date || '').slice(0, 7) === f.month;
       };
-      return {
+      var ctx = {
         month: f.month,
         year: f.year,
         tickets: splitTickets(all()).main.filter(monthPick), // the Nordic invoice workbook never has a unit reported separately (C855) or a lease operator's unit
@@ -2207,6 +2221,25 @@
         toast: function (m) { C.toast(m); },
         download: function (n, b, t) { C.download(n, b, t); }
       };
+      // With only a period selected, imported months keep their original Nordic invoice month.
+      var labels = loadFilterLabels(f);
+      if (!labels.length) return ctx;
+      var shown = applyFilter(f), parts = splitTickets(shown, f);
+      var company = splitTickets(all()).main, companySet = new Set(company);
+      ctx.tickets = shown.filter(function (t) { return companySet.has(t); }); // Nordic invoice never includes lease / separate units
+      ctx.reportTickets = parts.main;
+      ctx.monthOf = function (t) { return String(t.ticket_date || '').slice(0, 7); }; // same date filter as the Loads page
+      ctx.fscCalc = null;
+      ctx.idleUnits = [];
+      ctx.filters = { label: labels.join(' · '), status: f.status };
+      if (f.rv) {
+        ctx.separate = { n: 0, note: 'Report view: ' + rvLabel(f.rv) + (f.rv === 'all' ? ' – the company and every lease operator together (analytics only; the Nordic invoice is the company only).' : ' – only the loads on units this lease operator owns. The Nordic invoice never includes lease-operator units.') };
+      } else if (parts.sep.length) {
+        ctx.separate = { n: parts.sep.length, note: 'Not in any figure in this report: ' + parts.sep.length + ' filtered ticket' + (parts.sep.length === 1 ? '' : 's') + ' on ' + sepNames(parts.sep) + ' (reported separately).' };
+      } else {
+        ctx.separate = viewingSep(f) ? { n: 0, note: 'This unit is reported separately and is not part of the Nordic invoice.' } : { n: 0, note: '' };
+      }
+      return ctx;
     }
     C.acts['lt-nordic-export'] = function () {
       if (!admin()) return;
