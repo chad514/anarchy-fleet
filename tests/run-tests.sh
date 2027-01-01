@@ -123,6 +123,7 @@ UNIT_TESTS=(
   waybill-ocr.js
   load-export.js
   nordic-xlsx-valid.js
+  billing-fsc.js
 )
 
 # Known flakes: skipped with a note. Do not "fix" these in this harness PR.

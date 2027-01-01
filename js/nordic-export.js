@@ -61,9 +61,69 @@
     var parts = s.split(/\s+/);
     return parts.length > 1 && parts[1].length === 1 ? parts[0] + ' ' + parts[1] : parts[0];
   }
+  function chargeAmt(c, t) {
+    if (!c) return 0;
+    if (c.unit === 'm3') return r2((+t.volume_m3 || 0) * c.amount);
+    if (c.unit === 'hour') return r2((+t.hours || 0) * c.amount);
+    return r2(c.amount);
+  }
+  function fscAmt(r, t, base) {
+    if (!r || r.fsc_type === 'none' || r.fsc_type == null || r.fsc_value == null) return 0;
+    if (r.fsc_type === 'percent') return r2(base * r.fsc_value / 100); // line-haul + wait; never chain-ups
+    if (r.fsc_type === 'hour') return r2((+t.hours || 0) * r.fsc_value);
+    if (r.fsc_type === 'm3') return r2((+t.volume_m3 || 0) * r.fsc_value);
+    return 0;
+  }
+  function hasMainRate(r) {
+    if (!r) return false;
+    if (r.basis === 'm3') return r.rate_m3 != null;
+    if (r.basis === 'hourly') return r.rate_hour != null;
+    return r.rate_m3 != null || r.rate_hour != null;
+  }
+  // Same per-ticket pricing as Loads totals in js/tickets.js: saved rate × m³ or hours, wait, chain-ups, other,
+  // and FSC from the ticket's saved / dated client FSC on line-haul + wait, once.
+  function priceTicket(t, given) {
+    var z = { vol: 0, hr: 0, wait: 0, chain: 0, fsc: 0, other: 0, total: 0, rates: null, charges: [] };
+    var r = given !== undefined ? given : t;
+    if (!r) return z;
+    z.rates = r;
+    if (r.basis !== 'hourly' && r.rate_m3 != null) z.vol = r2((+t.volume_m3 || 0) * r.rate_m3);
+    if (r.basis !== 'm3' && r.rate_hour != null) z.hr = r2((+t.hours || 0) * r.rate_hour);
+    if (r.rate_wait != null) z.wait = r2((+t.wait_hours || 0) * r.rate_wait);
+    if (r.chainup_charge != null) z.chain = r2((+(t.chain_ups != null ? t.chain_ups : t.chainups) || 0) * r.chainup_charge);
+    z.charges = (r.other_charges || []).map(function (c) { return Object.assign({}, c, { dollars: chargeAmt(c, t) }); });
+    z.other = r2(z.charges.reduce(function (n, c) { return n + c.dollars; }, 0));
+    z.fsc = fscAmt(r, t, z.vol + z.hr + z.wait);
+    if (r.src === 'imported') {
+      var typed = r2(z.charges.reduce(function (n, c) { return n + (/^FSC as submitted/.test(c.name) ? c.dollars : 0); }, 0));
+      z.fsc = r2(z.fsc + typed); z.other = r2(z.other - typed);
+    }
+    z.total = r2(z.vol + z.hr + z.wait + z.chain + z.other + z.fsc);
+    return z;
+  }
+  function ratesOnTicket(t) {
+    if (!t) return null;
+    if (t.rate_m3 != null || t.rate_hour != null || t.rate_wait != null || t.fsc_type || t.basis) {
+      return {
+        src: t.src, basis: t.basis, rate_m3: t.rate_m3, rate_hour: t.rate_hour, rate_wait: t.rate_wait,
+        chainup_charge: t.chainup_charge, fsc_type: t.fsc_type, fsc_value: t.fsc_value,
+        other_charges: t.other_charges
+      };
+    }
+    return null;
+  }
+  function pricedFor(t, opts) {
+    opts = opts || {};
+    if (typeof opts.amountsFor === 'function') {
+      var a = opts.amountsFor(t);
+      if (a) return a;
+    }
+    var r = (opts.ratesFor && opts.ratesFor(t)) || ratesOnTicket(t);
+    return priceTicket(t, r);
+  }
 
   function linesFromTicket(t) {
-    var rows = [], base = 0, common = {
+    var rows = [], common = {
       date: t.date || t.ticket_date,
       ticket: t.ticket != null ? t.ticket : t.ticket_number,
       driver: t.driver
@@ -73,29 +133,36 @@
       units = +units; rate = +rate;
       if (isNaN(units) || isNaN(rate)) return;
       rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: customer, units: units, rate: rate });
-      // FSC base is line-haul + wait, the way Nordic billed it. Chain-ups are not included (they are paid after brokerage).
-      if (customer !== 'Chain Up') base += units * rate;
     }
-    var hasM3 = t.rate_m3 != null && t.volume_m3 != null && t.volume_m3 !== '';
-    var hasHr = t.rate_hour != null && t.hours != null && t.hours !== '';
-    var basis = t.basis || (hasM3 && hasHr ? 'both' : hasM3 ? 'm3' : hasHr ? 'hourly' : null);
+    var priced = t._priced || priceTicket(t, t._rates || ratesOnTicket(t) || t);
+    var r = priced.rates || t;
+    var hasM3 = r.rate_m3 != null && t.volume_m3 != null && t.volume_m3 !== '';
+    var hasHr = r.rate_hour != null && t.hours != null && t.hours !== '';
+    var basis = r.basis || t.basis || (hasM3 && hasHr ? 'both' : hasM3 ? 'm3' : hasHr ? 'hourly' : null);
     if (basis === 'both') {
-      if (hasM3) add(t.customer, t.volume_m3, t.rate_m3);
-      if (hasHr) add(t.customer, t.hours, t.rate_hour);
+      if (hasM3) add(t.customer, t.volume_m3, r.rate_m3);
+      if (hasHr) add(t.customer, t.hours, r.rate_hour);
     } else if (basis === 'm3') {
-      add(t.customer, t.volume_m3, t.rate_m3);
+      add(t.customer, t.volume_m3, r.rate_m3);
     } else if (basis === 'hourly') {
-      add(t.customer, t.hours, t.rate_hour);
+      add(t.customer, t.hours, r.rate_hour);
     } else {
-      var qty = t.rate_m3 != null ? t.volume_m3 : t.hours;
-      var rate = t.rate_m3 != null ? t.rate_m3 : t.rate_hour;
+      var qty = r.rate_m3 != null ? t.volume_m3 : t.hours;
+      var rate = r.rate_m3 != null ? r.rate_m3 : r.rate_hour;
       add(t.customer, qty, rate);
     }
-    if (t.wait_hours) add('Wait Time', t.wait_hours, t.rate_wait != null ? t.rate_wait : 150);
+    if (t.wait_hours && (r.rate_wait != null || t.rate_wait != null)) add('Wait Time', t.wait_hours, r.rate_wait != null ? r.rate_wait : t.rate_wait);
     var chain = t.chainups != null ? t.chainups : t.chain_ups;
-    if (chain) add('Chain Up', chain, t.chainup_charge);
-    var fsc = fscFraction(t);
-    rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: 'Fuel Surcharge', units: r2(base), rate: fsc });
+    var chainRate = r.chainup_charge != null ? r.chainup_charge : t.chainup_charge;
+    if (chain) add('Chain Up', chain, chainRate);
+    (priced.charges || []).forEach(function (c) {
+      if (!c || !c.dollars) return;
+      if (/^FSC as submitted/.test(c.name || '')) return;
+      rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: c.name || 'Other', units: 1, rate: c.dollars, other: true });
+    });
+    var fscBase = r2((priced.vol || 0) + (priced.hr || 0) + (priced.wait || 0));
+    var fsc = fscFraction(r) != null ? fscFraction(r) : fscFraction(t);
+    rows.push({ date: common.date, ticket: common.ticket, driver: common.driver, customer: 'Fuel Surcharge', units: fscBase, rate: fsc });
     return rows;
   }
 
@@ -107,9 +174,12 @@
     var monthOf = opts.monthOf || function (t) { return String(t.ticket_date || '').slice(0, 7); }; // imported history is billed by its Nordic work month
     var driverNm = opts.driverName || function (id, snap) { return snap || ''; };
     var ratesFor = opts.ratesFor || function () { return null; };
+    var year = opts.year;
     var list = (tickets || []).filter(function (t) {
       if (t.status && t.status !== 'approved') return false;
-      if (month && monthOf(t) !== month) return false;
+      var ym = monthOf(t);
+      if (month && month !== 'all' && ym !== month) return false;
+      if ((!month || month === 'all') && year && String(ym || '').slice(0, 4) !== String(year)) return false;
       return true;
     });
     var groups = {}, order = [];
@@ -130,10 +200,10 @@
       var ts = groups[name].slice().sort(function (a, b) { return sortKey(a).localeCompare(sortKey(b)); });
       var rows = [];
       ts.forEach(function (t) {
-        var r = ratesFor(t) || {};
+        var priced = pricedFor(t, opts);
+        var r = (priced && priced.rates) || ratesFor(t) || {};
         var ticket = t.ticket_number;
         if (ticket != null && /^\d+$/.test(String(ticket))) ticket = +ticket;
-        var fscR = hasPercentFsc(r) ? r : ((opts.fscFor && opts.fscFor(t)) || r);
         var custName = (opts.customerOf && opts.customerOf(t)) || nordicCustomer(t.customer);
         rows = rows.concat(linesFromTicket({
           date: t.ticket_date, customer: custName, ticket_number: ticket,
@@ -141,7 +211,8 @@
           volume_m3: t.volume_m3, hours: t.hours, wait_hours: t.wait_hours, chain_ups: t.chain_ups,
           basis: r.basis, rate_m3: r.rate_m3, rate_hour: r.rate_hour,
           rate_wait: r.rate_wait, chainup_charge: r.chainup_charge,
-          fsc_type: fscR.fsc_type, fsc_value: fscR.fsc_value
+          fsc_type: r.fsc_type, fsc_value: r.fsc_value, other_charges: r.other_charges, src: r.src,
+          _priced: priced, _rates: r
         }));
       });
       var empty = !ts.length;
@@ -523,6 +594,8 @@
     var pays = (model.payments || []).map(function (p) {
       return '<tr><td>' + esc(p.month) + '</td>' + (hasInv ? '<td>' + esc(p.invNos || '—') + '</td>' : '') + '<td>' + esc(p.invoiceDate || '—') + '</td><td>' + esc(p.paidDate || '—') + '</td><td class="num">' + money(p.invoiced) + '</td><td class="num">' + money(p.deductions) + '</td><td class="num">' + (p.paid == null ? '<span class="pending">' + esc(p.status && p.status !== 'Paid' ? p.status : 'Pending') + '</span>' : money(p.paid)) + '</td></tr>';
     }).join('');
+    var dark = !!model.dark;
+    if (dark) c = { red: '#e07a76', dark: '#f2f2f2', grey: '#b7b1ad', bg: '#1b1b1b', mid: '#c47a4a' };
     var trucks = hbar(model.byTruck || [], null, c.dark);
     var drivers = hbar(model.byDriver || [], null, c.red);
     return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(model.title || 'Billing report') + '</title>' +
@@ -532,14 +605,14 @@
       '.page{padding:10px 16px 8px;max-width:1400px;margin:0 auto}' +
       'header.top{display:flex;align-items:center;gap:16px;border-bottom:4px solid ' + c.red + ';padding-bottom:12px;margin-bottom:14px}' +
       '.logo{width:64px;height:64px;object-fit:contain;background:#2b2b2b;border-radius:6px;padding:4px}' +
-      '.logo-ph{width:64px;height:64px;background:' + c.dark + ';color:#fff;border-radius:6px;display:flex;align-items:center;justify-content:center;font:700 28px/1 Aptos,sans-serif}' +
+      '.logo-ph{width:64px;height:64px;background:#2b2b2b;color:#fff;border-radius:6px;display:flex;align-items:center;justify-content:center;font:700 28px/1 Aptos,sans-serif}' +
       'h1{margin:0;font-size:22px;color:' + c.dark + '} .sub{color:' + c.grey + ';margin-top:2px}' +
       '.brand{margin-left:auto;text-align:right;font-weight:700;color:' + c.red + ';letter-spacing:.04em}' +
       '.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:8px 0 10px}' +
-      '.kpi{background:#fff;border:1px solid #e2ddd9;border-top:3px solid ' + c.red + ';padding:8px 10px}' +
+      '.kpi{background:' + (dark ? '#2b2b2b' : '#fff') + ';border:1px solid ' + (dark ? '#3d3d3d' : '#e2ddd9') + ';border-top:3px solid ' + c.red + ';padding:8px 10px}' +
       '.k-lab{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:' + c.grey + '} .k-val{font-size:16px;font-weight:700;margin-top:2px} .k-sub{font-size:10px;color:' + c.grey + '}' +
       '.grid{display:grid;grid-template-columns:1.2fr .8fr;gap:10px;margin-bottom:8px}' +
-      '.card{background:#fff;border:1px solid #e2ddd9;padding:12px 14px} h2{margin:0 0 10px;font-size:13px;color:' + c.red + ';text-transform:uppercase;letter-spacing:.05em}' +
+      '.card{background:' + (dark ? '#2b2b2b' : '#fff') + ';border:1px solid ' + (dark ? '#3d3d3d' : '#e2ddd9') + ';padding:12px 14px} h2{margin:0 0 10px;font-size:13px;color:' + c.red + ';text-transform:uppercase;letter-spacing:.05em}' +
       '.bars{display:flex;flex-direction:column;gap:5px}' +
       '.bar-row{display:grid;grid-template-columns:120px 1fr 90px;gap:8px;align-items:center}' +
       '.bar-lab{text-align:right;font-size:10px} .bar-track{height:10px;background:#eee;position:relative}' +
@@ -557,7 +630,7 @@
       '.fn{margin:2px 0} .pending{color:' + c.red + ';font-weight:700} .mark{color:' + c.red + '}' +
       '.n-short{display:none}' +
       '@media (max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)!important}.grid,.split{grid-template-columns:1fr!important}.page{padding:8px}.bar-row{grid-template-columns:90px 1fr 74px}table{font-size:9px}.card{overflow-x:auto}.cols{gap:3px;padding:0}.col-stack{width:100%;max-width:30px}.col-lab{font-size:9px}.col-n{font-size:9px}.n-full{display:none}.n-short{display:inline}}' +
-      '.fsc-only{display:none}body.fsc-on .fsc-only{display:grid}body.fsc-on .card.fsc-only{display:block}.fsc-btn{white-space:nowrap;margin-top:6px;border:1px solid #ac322e;background:#fff;color:#ac322e;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer}body.fsc-on .fsc-btn{background:#ac322e;color:#fff}.brand{text-align:right}' +
+      '.fsc-only{display:none}body.fsc-on .fsc-only{display:grid}body.fsc-on .card.fsc-only,body.fsc-on .kpi.fsc-only{display:block}body.fsc-on .k-val.fsc-only,body.fsc-on .k-sub.fsc-only{display:block}body.fsc-on .fsc-off-only{display:none}.fsc-btn{white-space:nowrap;margin-top:6px;border:1px solid #ac322e;background:' + (dark ? '#2b2b2b' : '#fff') + ';color:#ac322e;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer}body.fsc-on .fsc-btn{background:#ac322e;color:#fff}.brand{text-align:right}' +
       '@media print{body{background:#fff}.page{padding:0} .kpi,.card{break-inside:avoid} .grid,.split,.kpis{break-inside:auto}}' +
       '</style></head><body><div class="page"><header class="top">' + logo +
       '<div><h1>' + esc(model.title || 'Billing report') + '</h1><div class="sub">' + esc(model.subtitle || '') + '</div></div>' +
@@ -565,20 +638,32 @@
         (model.fsc ? '<button type="button" class="fsc-btn" id="fsc-toggle" aria-pressed="false" onclick="var on=document.body.classList.toggle(\'fsc-on\');this.setAttribute(\'aria-pressed\',on?\'true\':\'false\');this.textContent=on?\'FSC: on\':\'FSC: off\'">FSC: off</button>' : '') +
         '</div></header>' +
       '<section class="kpis">' +
-        kpi('Gross billed (lines + wait)', money(k.gross), 'FSC excluded on submission', k.grossFoot) +
-        kpi('Brokerage withheld', money(k.brokerage), (k.brokeragePct ? r2(k.brokeragePct * 100) + '%' : '16%')) +
-        kpi('Chain-ups + GST', money((+k.chain || 0) + (+k.gst || 0)), 'Chain-ups ' + money(k.chain) + ' · GST ' + money(k.gst)) +
-        kpi('Invoice total due', money(k.totalDue), 'As submitted, no FSC') +
+        kpi('Gross billed (lines + wait)', money(k.gross), 'Lines + wait. FSC excluded.', k.grossFoot) +
+        (model.fsc ? '<div class="kpi fsc-only" id="fsc-amount-tile"><div class="k-lab">FSC</div><div class="k-val">' + money(model.fsc.amount) + '</div><div class="k-sub">Saved FSC % × (line-haul + wait), once per ticket</div></div>' : '') +
+        '<div class="kpi"><div class="k-lab">Brokerage withheld</div>' +
+          '<div class="k-val fsc-off-only">' + money(k.brokerage) + '</div>' +
+          (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.brokerageIncl) + '</div>' : '') +
+          '<div class="k-sub fsc-off-only">' + (k.brokeragePct ? r2(k.brokeragePct * 100) : 16) + '% of lines + wait + other</div>' +
+          (model.fsc ? '<div class="k-sub fsc-only">' + r2((model.fsc.pct || k.brokeragePct || 0.16) * 100) + '% of lines + wait + other + FSC</div>' : '') +
+        '</div>' +
+        '<div class="kpi"><div class="k-lab">Chain-ups + GST</div>' +
+          '<div class="k-val fsc-off-only">' + money((+k.chain || 0) + (+k.gst || 0)) + '</div>' +
+          (model.fsc ? '<div class="k-val fsc-only">' + money((+k.chain || 0) + (+model.fsc.gstIncl || 0)) + '</div>' : '') +
+          '<div class="k-sub fsc-off-only">Chain-ups ' + money(k.chain) + ' · GST 5% of (after brokerage + chain-ups)</div>' +
+          (model.fsc ? '<div class="k-sub fsc-only">Chain-ups ' + money(k.chain) + ' · GST 5% of (after brokerage + chain-ups)</div>' : '') +
+        '</div>' +
+        '<div class="kpi"><div class="k-lab">Invoice total due</div>' +
+          '<div class="k-val fsc-off-only">' + money(k.totalDue) + '</div>' +
+          (model.fsc ? '<div class="k-val fsc-only">' + money(model.fsc.dueIncl) + '</div>' : '') +
+          '<div class="k-sub fsc-off-only">After brokerage + chain-ups + GST 5%. FSC off.</div>' +
+          (model.fsc ? '<div class="k-sub fsc-only">After brokerage + chain-ups + GST 5%. FSC on.</div>' : '') +
+        '</div>' +
         kpi('Net paid', k.netPaid == null ? '<span class="pending">Pending</span>' : money(k.netPaid), k.netNote || 'After Nordic deductions', k.netFoot) +
       '</section>' +
-      (model.fsc ? '<section class="kpis fsc-only" id="fsc-cards">' +
-        kpi('FSC (computed)', money(model.fsc.amount), 'Each client\'s dated FSC rate × (line-haul + wait), ' + (model.fsc.tickets || 0) + ' ticket' + (model.fsc.tickets === 1 ? '' : 's')) +
-        kpi('Gross billed incl. FSC', money(model.fsc.grossIncl), 'As submitted ' + money(k.gross) + ' + FSC ' + money(model.fsc.amount)) +
-        kpi('Invoice total incl. FSC', money(model.fsc.dueIncl), 'After ' + r2(model.fsc.pct * 100) + '% brokerage on FSC, + GST 5%' + (k.totalDue != null ? ' · as submitted ' + money(k.totalDue) : ' · as submitted not on file')) +
-        '</section>' +
-        ((model.fsc.byCustomer || []).length ? '<div class="card fsc-only" id="fsc-by-customer" style="margin-bottom:12px"><h2>FSC by client (computed)</h2><table><thead><tr><th>Client</th><th>FSC %</th><th class="num">Tickets</th><th class="num">Line-haul + wait</th><th class="num">FSC</th></tr></thead><tbody>' +
-          model.fsc.byCustomer.map(function (c) { return '<tr><td>' + esc(c.customer) + '</td><td>' + esc(c.pcts) + '</td><td class="num">' + c.tickets + '</td><td class="num">' + money(c.base) + '</td><td class="num">' + money(c.fsc) + '</td></tr>'; }).join('') +
-          '</tbody></table><p class="k-sub">Computed from each client\'s dated FSC rate on the rate card for the ticket date. Not what Nordic submitted or approved.</p></div>' : '')
+      (model.fsc && (model.fsc.byCustomer || []).length ? '<div class="card fsc-only" id="fsc-by-customer" style="margin-bottom:12px"><h2>FSC by client</h2><table><thead><tr><th>Client</th><th>FSC %</th><th class="num">Tickets</th><th class="num">Line-haul + wait</th><th class="num">FSC</th></tr></thead><tbody>' +
+          model.fsc.byCustomer.map(function (row) { return '<tr><td>' + esc(row.customer) + '</td><td>' + esc(row.pcts) + '</td><td class="num">' + row.tickets + '</td><td class="num">' + money(row.base) + '</td><td class="num">' + money(row.fsc) + '</td></tr>'; }).join('') +
+          '<tr><td><b>Total</b></td><td></td><td class="num"><b>' + (model.fsc.tickets || 0) + '</b></td><td></td><td class="num"><b>' + money(model.fsc.amount) + '</b></td></tr>' +
+          '</tbody></table><p class="k-sub">Each ticket\'s saved FSC, or the client card in effect on the ticket date. Counted once.</p></div>'
         : '') +
       '<div class="kpis" style="grid-template-columns:repeat(' + (4 + (model.extraKpis || []).length) + ',1fr)">' +
         kpi('Tickets', nfmt(k.tickets), 'Approved only') +
@@ -638,7 +723,7 @@
 
   function summarizeSheets(data) {
     var byTruck = [], byDriver = {}, byCust = {}, tickets = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
-    var lines = 0, wait = 0, chain = 0, fsc = 0;
+    var lines = 0, wait = 0, chain = 0, fsc = 0, other = 0;
     (data.sheets || []).forEach(function (sh) {
       var tLine = 0, tWait = 0, tChain = 0, seen = {};
       (sh.rows || []).forEach(function (row) {
@@ -647,7 +732,8 @@
         var c = row.customer, d = row.driver;
         if (c === 'Wait Time') { wait += amt; tWait += amt; waitH += u; if (d) byDriver[d] = (byDriver[d] || 0) + amt; }
         else if (c === 'Chain Up') { chain += amt; tChain += amt; chainN += u; }
-        else if (c === 'Fuel Surcharge') { /* amount is 0 until a % is on file; when filled it is part of subject-to-brokerage */ fsc += amt; }
+        else if (c === 'Fuel Surcharge') { /* FSC is kept apart from Gross billed (lines + wait) */ fsc += amt; }
+        else if (row.other) { other += amt; }
         else {
           lines += amt; tLine += amt; byCust[c] = (byCust[c] || 0) + amt;
           if (d) byDriver[d] = (byDriver[d] || 0) + amt;
@@ -661,8 +747,86 @@
       .sort(function (a, b) { return b.value - a.value; });
     byTruck.sort(function (a, b) { return b.value - a.value; });
     return { tickets: tickets, m3: r2(m3), hours: r2(hours), waitHours: r2(waitH), chainCount: chainN,
-      lines: r2(lines), wait: r2(wait), chain: r2(chain), fsc: r2(fsc), subject: r2(lines + wait + fsc), byTruck: byTruck, byDriver: drivers,
+      lines: r2(lines), wait: r2(wait), chain: r2(chain), other: r2(other), fsc: r2(fsc),
+      gross: r2(lines + wait), subject: r2(lines + wait + fsc), byTruck: byTruck, byDriver: drivers,
       byCustomer: Object.keys(byCust).map(function (k) { return { customer: k, value: r2(byCust[k]) }; }) };
+  }
+
+  function ticketInPick(t, opts) {
+    opts = opts || {};
+    if (!t || t.deleted) return false;
+    if (t.status && t.status !== 'approved') return false;
+    var monthOf = opts.monthOf || function (x) { return String(x.ticket_date || '').slice(0, 7); };
+    var ym = monthOf(t);
+    if (opts.month && opts.month !== 'all' && ym !== opts.month) return false;
+    if ((!opts.month || opts.month === 'all') && opts.year && String(ym || '').slice(0, 4) !== String(opts.year)) return false;
+    return true;
+  }
+
+  function billingKpis(sum, pct) {
+    pct = pct == null ? 0.16 : +pct;
+    var gross = r2((sum && sum.lines || 0) + (sum && sum.wait || 0));
+    var other = r2(sum && sum.other || 0);
+    var chain = r2(sum && sum.chain || 0);
+    var fsc = r2(sum && sum.fsc || 0);
+    var brokerage = r2((gross + other) * pct);
+    var after = r2(gross + other - brokerage);
+    var gst = r2((after + chain) * 0.05);
+    var totalDue = r2(after + chain + gst);
+    var brokerageOn = r2((gross + other + fsc) * pct);
+    var afterOn = r2(gross + other + fsc - brokerageOn);
+    var gstOn = r2((afterOn + chain) * 0.05);
+    var dueOn = r2(afterOn + chain + gstOn);
+    return {
+      gross: gross, other: other, chain: chain, fsc: fsc, brokeragePct: pct,
+      brokerage: brokerage, gst: gst, totalDue: totalDue,
+      brokerageOn: brokerageOn, gstOn: gstOn, dueOn: dueOn,
+      loadsAmount: r2(gross + chain + other + fsc)
+    };
+  }
+
+  function billingFromTickets(tickets, opts) {
+    opts = opts || {};
+    var byTruck = {}, byDriver = {}, byCust = {}, fscBy = {};
+    var ticketsN = 0, m3 = 0, hours = 0, waitH = 0, chainN = 0;
+    var lines = 0, wait = 0, chain = 0, other = 0, fsc = 0, loads = 0;
+    var unitNo = opts.unitNumber || function (id) { return id; };
+    var driverNm = opts.driverName || function (id, snap) { return snap || ''; };
+    (tickets || []).forEach(function (t) {
+      if (!ticketInPick(t, opts)) return;
+      var a = pricedFor(t, opts);
+      if (!hasMainRate(a && a.rates)) return;
+      ticketsN += 1;
+      m3 += +t.volume_m3 || 0; hours += +t.hours || 0; waitH += +t.wait_hours || 0; chainN += +t.chain_ups || 0;
+      var line = r2((a.vol || 0) + (a.hr || 0));
+      lines = r2(lines + line); wait = r2(wait + (a.wait || 0)); chain = r2(chain + (a.chain || 0));
+      other = r2(other + (a.other || 0)); fsc = r2(fsc + (a.fsc || 0)); loads = r2(loads + (a.total || 0));
+      var truck = unitNo(t.unit_id) || '(no truck)';
+      byTruck[truck] = r2((byTruck[truck] || 0) + line + (a.wait || 0));
+      var drv = firstName(driverNm(t.driver_id, t.driver_name));
+      if (drv) byDriver[drv] = r2((byDriver[drv] || 0) + line + (a.wait || 0));
+      var cust = (opts.customerOf && opts.customerOf(t)) || nordicCustomer(t.customer) || '(no customer)';
+      byCust[cust] = r2((byCust[cust] || 0) + line);
+      var pct = a.rates && a.rates.fsc_type === 'percent' && a.rates.fsc_value != null ? +a.rates.fsc_value : null;
+      var row = fscBy[cust] || (fscBy[cust] = { customer: cust, tickets: 0, base: 0, fsc: 0, pctSet: {} });
+      row.tickets += 1; row.base = r2(row.base + line + (a.wait || 0)); row.fsc = r2(row.fsc + (a.fsc || 0));
+      if (pct != null) row.pctSet[r2(pct)] = 1;
+    });
+    var k = billingKpis({ lines: lines, wait: wait, chain: chain, other: other, fsc: fsc }, opts.brokerage_pct);
+    return {
+      tickets: ticketsN, m3: r2(m3), hours: r2(hours), waitHours: r2(waitH), chainCount: chainN,
+      lines: r2(lines), wait: r2(wait), chain: r2(chain), other: r2(other), fsc: r2(fsc),
+      gross: k.gross, loadsAmount: loads, subject: r2(lines + wait + fsc),
+      brokerage: k.brokerage, gst: k.gst, totalDue: k.totalDue,
+      brokerageOn: k.brokerageOn, gstOn: k.gstOn, dueOn: k.dueOn, brokeragePct: k.brokeragePct,
+      byTruck: Object.keys(byTruck).map(function (n) { return { label: n, value: byTruck[n] }; }).sort(function (a, b) { return b.value - a.value; }),
+      byDriver: Object.keys(byDriver).map(function (n) { return { label: n, value: byDriver[n] }; }).sort(function (a, b) { return b.value - a.value; }),
+      byCustomer: Object.keys(byCust).map(function (n) { return { customer: n, value: byCust[n] }; }),
+      fscByCustomer: Object.keys(fscBy).map(function (n) {
+        var c = fscBy[n];
+        return { customer: c.customer, tickets: c.tickets, base: c.base, fsc: c.fsc, pcts: Object.keys(c.pctSet).map(Number).sort(function (a, b) { return a - b; }).map(function (p) { return p + '%'; }).join(', ') || '—' };
+      }).sort(function (a, b) { return b.fsc - a.fsc; })
+    };
   }
 
   var SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -697,10 +861,16 @@
       if (hf.pay.status === 'paid') note('pay', 'Nordic pays one EFT per work month, net of its month-end invoice' + (hf.pay.paidDate ? ' (paid ' + shortDate(hf.pay.paidDate) + ')' : '') + '.' + (hf.pay.note ? ' ' + hf.pay.note : ''));
       else note('pay', (hf.pay.note || 'No Nordic payment stub is on file for this month.'));
     } else if (hf) note('pay', 'No Nordic payment record for this month.');
+    var ticketGross = sum.gross != null ? sum.gross : r2((sum.lines || 0) + (sum.wait || 0));
+    var histGross = hf && (hf.lines != null || hf.wait != null) ? r2((hf.lines || 0) + (hf.wait || 0)) : (hf && hf.subject != null ? hf.subject : ticketGross);
+    var liveK = (sum.totalDue != null && (sum.tickets || sum.lines || sum.wait)) ? sum : null;
     var k = {
-      gross: gross, brokerage: hf && hf.brokerage != null ? hf.brokerage : r2((gross || 0) * 0.16), brokeragePct: pct,
-      chain: hf && hf.chain != null ? hf.chain : sum.chain, gst: hf && hf.gst != null ? hf.gst : (hf ? null : r2(((sum.subject || 0) * 0.84 + (sum.chain || 0)) * 0.05)),
-      totalDue: hf ? hf.due : null,
+      gross: liveK ? liveK.gross : histGross,
+      brokerage: liveK ? liveK.brokerage : (hf && hf.brokerage != null ? hf.brokerage : r2((histGross || 0) * 0.16)), brokeragePct: pct,
+      chain: hf && hf.chain != null ? hf.chain : sum.chain,
+      other: sum.other || 0,
+      gst: liveK ? liveK.gst : (hf && hf.gst != null ? hf.gst : (hf ? null : r2(((ticketGross || 0) * 0.84 + (sum.chain || 0)) * 0.05))),
+      totalDue: liveK ? liveK.totalDue : (hf ? hf.due : (sum.totalDue != null ? sum.totalDue : null)),
       tickets: hf ? (hf.detail ? hf.tickets : null) : sum.tickets, // imported months: every ticket row (the live month counts distinct ticket numbers)
        m3: hf && !hf.detail ? null : sum.m3, hours: hf && !hf.detail ? null : sum.hours,
       netPaid: hf && hf.pay && hf.pay.status === 'paid' ? hf.pay.eft : null, deductions: hf && hf.pay && hf.pay.status === 'paid' ? hf.pay.monthEnd : null,
@@ -770,19 +940,21 @@
     if (opts.history && opts.history.months && opts.history.months.length) return historyReportModel(Object.assign({}, opts, { month: month }), opts.history);
     var focus = SUBMITTED_MONTHS.filter(function (x) { return x.month === month; })[0];
     var sum = opts.summary || {};
+    var live = billingKpis({ lines: sum.lines, wait: sum.wait, chain: sum.chain, other: sum.other, fsc: sum.fsc }, 0.16);
     var k = {
-      gross: focus ? focus.subject : sum.subject,
-      brokerage: focus ? focus.brokerage : r2((sum.subject || 0) * 0.16),
+      gross: focus ? r2((focus.lines || 0) + (focus.wait || 0)) : (sum.gross != null ? sum.gross : live.gross),
+      brokerage: focus ? focus.brokerage : (sum.brokerage != null ? sum.brokerage : live.brokerage),
       brokeragePct: 0.16,
       chain: focus ? focus.chain : sum.chain,
-      gst: focus ? focus.gst : r2(((sum.subject || 0) * 0.84 + (sum.chain || 0)) * 0.05),
-      totalDue: focus ? focus.due : null,
+      other: sum.other || 0,
+      gst: focus ? focus.gst : (sum.gst != null ? sum.gst : live.gst),
+      totalDue: focus ? focus.due : (sum.totalDue != null ? sum.totalDue : live.totalDue),
       tickets: sum.tickets, m3: sum.m3, hours: sum.hours
     };
     var pay = AR_PAYMENTS.filter(function (p) { return p.workMonth === month; })[0];
     k.netPaid = pay ? pay.paid : null;
     k.deductions = pay ? pay.deductions : null;
-    k.netNote = k.netPaid == null ? 'October payment is not on file yet' : 'After Nordic month-end deductions';
+    k.netNote = k.netPaid == null ? (focus ? 'October payment is not on file yet' : 'Not invoiced yet') : 'After Nordic month-end deductions';
     k.netFoot = k.netPaid == null ? 3 : 2;
     k.grossFoot = 1;
     var waterfall = [
@@ -910,9 +1082,10 @@
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      amountsFor: ctx.amountsFor,
       monthOf: ctx.monthOf,
       customerOf: ctx.customerOf,
-      fscFor: ctx.fscFor,
+      year: ctx.year,
       idleUnits: ctx.idleUnits
     });
     var billed = input.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -949,9 +1122,10 @@
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      amountsFor: ctx.amountsFor,
       monthOf: ctx.monthOf,
       customerOf: ctx.customerOf,
-      fscFor: ctx.fscFor,
+      year: ctx.year,
       idleUnits: ctx.idleUnits
     });
     var billed = preview.sheets.filter(function (s) { return s.invoice_no; }).length;
@@ -981,10 +1155,10 @@
     return Object.keys(set).sort();
   }
   function summaryForMonth(ctx, month) {
-    return summarizeSheets(ticketsToInput(ctx.reportTickets || ctx.tickets || [], {
-      month: month, brokerage_pct: ctx.brokerage_pct, invoice_start: 1, unitNumber: ctx.unitNumber, driverName: ctx.driverName,
-      ratesFor: ctx.ratesFor, monthOf: ctx.monthOf, customerOf: ctx.customerOf, fscFor: ctx.fscFor, idleUnits: ctx.idleUnits
-    }));
+    return billingFromTickets(ctx.reportTickets || ctx.tickets || [], {
+      month: month, year: ctx.year, brokerage_pct: ctx.brokerage_pct, unitNumber: ctx.unitNumber, driverName: ctx.driverName,
+      ratesFor: ctx.ratesFor, amountsFor: ctx.amountsFor, monthOf: ctx.monthOf, customerOf: ctx.customerOf
+    });
   }
   function allMonthsModel(ctx, logo) {
     var months = monthsInReport(ctx), H = ctx.history && ctx.history.months && ctx.history.months.length ? ctx.history : null;
@@ -993,11 +1167,11 @@
     var notes = [], noteIx = {};
     function note(key, text) { notes.push(text); noteIx[key] = notes.length; }
     function addN(a, b) { return b == null || b === '' || isNaN(+b) ? a : r2((a || 0) + (+b)); }
-    var k = { gross: null, brokerage: null, chain: null, gst: null, totalDue: null, tickets: null, m3: null, hours: null, netPaid: null, deductions: null };
+    var k = { gross: null, brokerage: null, chain: null, other: null, gst: null, totalDue: null, tickets: null, m3: null, hours: null, netPaid: null, deductions: null };
     var missDue = [], missTix = [], missNet = [], unpaidDue = 0, liveMonths = [];
     per.forEach(function (p) {
       var mk = p.model.kpis || {}, label = monthTitle(p.month);
-      ['gross', 'brokerage', 'chain', 'gst', 'totalDue', 'tickets', 'm3', 'hours', 'netPaid', 'deductions'].forEach(function (f) { k[f] = addN(k[f], mk[f]); });
+      ['gross', 'brokerage', 'chain', 'other', 'gst', 'totalDue', 'tickets', 'm3', 'hours', 'netPaid', 'deductions'].forEach(function (f) { k[f] = addN(k[f], mk[f]); });
       var hf = H ? H.months.filter(function (x) { return x.month === p.month; })[0] : null;
       if (mk.totalDue == null) missDue.push(label + (hf ? ' (not on file)' : ' (not invoiced yet)'));
       if (mk.tickets == null) missTix.push(label);
@@ -1098,16 +1272,19 @@
 
   /* SAMPLE (branch fsc-button-sample, not live): admin-only FSC toggle on the billing report. ctx.fscCalc(month) returns the app's
      computed FSC for that month ('all' = every month) from each client's dated FSC rate. */
-  function attachFsc(model, ctx, month) {
-    if (!ctx || typeof ctx.fscCalc !== 'function') return model;
-    var f = ctx.fscCalc(month) || { amount: 0 };
+  function attachFsc(model, ctx, month, bill) {
+    var f = bill ? { amount: bill.fsc || 0, tickets: bill.tickets || 0, byCustomer: bill.fscByCustomer || [] }
+      : (ctx && typeof ctx.fscCalc === 'function' ? (ctx.fscCalc(month) || { amount: 0 }) : null);
+    if (!f) return model;
     var k = model.kpis || {}, pct = k.brokeragePct || 0.16;
-    f.grossIncl = k.gross == null ? null : r2(k.gross + (f.amount || 0));
+    var on = billingKpis({ lines: k.gross, wait: 0, chain: k.chain, other: k.other, fsc: f.amount }, pct);
+    f.grossIncl = k.gross; // gross stays lines + wait; FSC is its own tile
     f.pct = pct;
-    f.brokerageIncl = f.grossIncl == null ? null : r2(f.grossIncl * pct);
-    f.dueIncl = k.totalDue != null ? r2(k.totalDue + (f.amount || 0) * (1 - pct) * 1.05) : (k.gross == null ? null : r2((f.grossIncl - f.brokerageIncl) * 1.05 + (+k.chain || 0) * 1.05));
-    f.gstIncl = f.dueIncl == null ? null : r2(f.dueIncl - (f.grossIncl - f.brokerageIncl) - (+k.chain || 0));
+    f.brokerageIncl = on.brokerageOn;
+    f.dueIncl = on.dueOn;
+    f.gstIncl = on.gstOn;
     model.fsc = f;
+    if (ctx && ctx.dark) model.dark = true;
     return model;
   }
 
@@ -1115,28 +1292,32 @@
     ctx = ctx || {};
     if (ctx.month === 'all') { // v88: All months = totals over every month, not October
       return logoDataUri().then(function (logo) {
-        var all = attachFsc(allMonthsModel(ctx, logo), ctx, 'all');
+        var allBill = billingFromTickets(ctx.reportTickets || ctx.tickets || [], {
+          month: 'all', year: ctx.year, brokerage_pct: ctx.brokerage_pct, unitNumber: ctx.unitNumber, driverName: ctx.driverName,
+          ratesFor: ctx.ratesFor, amountsFor: ctx.amountsFor, monthOf: ctx.monthOf, customerOf: ctx.customerOf
+        });
+        var all = attachFsc(allMonthsModel(ctx, logo), ctx, 'all', allBill);
+        if (ctx.dark) all.dark = true;
         if (ctx.separate && ctx.separate.note) all.footnotes = (all.footnotes || []).concat([ctx.separate.note]);
         openHtml(reportHtml(all), 'report-all-months.html', ctx.download);
         if (ctx.toast) ctx.toast('Opened the all months billing report. Print it to save a PDF.');
       }).catch(function (e) { if (ctx.toast) ctx.toast(e.message || String(e)); });
     }
     var month = ctx.month || '2026-10';
-    var input = ticketsToInput(ctx.reportTickets || ctx.tickets || [], { // reportTickets: the admin's Report view (Company / a lease operator / Combined)
+    var sum = billingFromTickets(ctx.reportTickets || ctx.tickets || [], {
       month: month,
+      year: ctx.year,
       brokerage_pct: ctx.brokerage_pct,
-      invoice_start: 1,
       unitNumber: ctx.unitNumber,
       driverName: ctx.driverName,
       ratesFor: ctx.ratesFor,
+      amountsFor: ctx.amountsFor,
       monthOf: ctx.monthOf,
-      customerOf: ctx.customerOf,
-      fscFor: ctx.fscFor,
-      idleUnits: ctx.idleUnits
+      customerOf: ctx.customerOf
     });
-    var sum = summarizeSheets(input);
     return logoDataUri().then(function (logo) {
-      var model = attachFsc(reportModel({ month: month, summary: sum, logo: logo, history: ctx.history }), ctx, month);
+      var model = attachFsc(reportModel({ month: month, summary: sum, logo: logo, history: ctx.history }), ctx, month, sum);
+      if (ctx.dark) model.dark = true;
       if (ctx.separate && ctx.separate.note) model.footnotes = (model.footnotes || []).concat([ctx.separate.note]);
       var html = reportHtml(model);
       openHtml(html, 'report-' + month + '.html', ctx.download);
@@ -1149,6 +1330,7 @@
     nordicCustomer: nordicCustomer, linesFromTicket: linesFromTicket, ticketsToInput: ticketsToInput,
     buildWorkbook: buildWorkbook, loadExcelJS: loadExcelJS, loadTemplate: loadTemplate,
     reportHtml: reportHtml, reportModel: reportModel, allMonthsModel: allMonthsModel, summarizeSheets: summarizeSheets,
+    priceTicket: priceTicket, billingFromTickets: billingFromTickets, billingKpis: billingKpis, attachFsc: attachFsc,
     runInvoiceExport: runInvoiceExport, runReportExport: runReportExport,
     nextInvoiceNo: nextInvoiceNo, saveNextInvoice: saveNextInvoice, closeExportDialog: closeExportDialog,
     money: money, BLANK_TEMPLATE: BLANK_TEMPLATE, firstName: firstName,
