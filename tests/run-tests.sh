@@ -114,6 +114,7 @@ SQL_TESTS=(
   sql-pay-fixes.js
   sql-pay-adjustments.js
   sql-shop-inventory.js
+  sql-wo-schedule-edit.js
 )
 
 UNIT_TESTS=(
@@ -165,6 +166,7 @@ CI_E2E=(
   e2e-pay-fixes.js
   e2e-pay-adjustments.js
   e2e-shop-inventory.js
+  e2e-wo-completed-edit.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -220,6 +222,7 @@ ALL_E2E=(
   e2e-pay-fixes.js
   e2e-pay-adjustments.js
   e2e-shop-inventory.js
+  e2e-wo-completed-edit.js
 )
 
 start_fake() {

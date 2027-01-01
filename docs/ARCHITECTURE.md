@@ -117,4 +117,4 @@ Whether invite/delete are deployed on the live project was **not** checked (live
 
 `supabase/schema.sql` is the full re-runnable schema. Numbered `supabase/fleet_*.sql` files are incremental migrations. Agents apply schema only to a local database.
 
-Sample migrations in this tree, not applied live: `fleet_68_engine_hours.sql`, `fleet_69_fiesel_wo_numbers.sql`. Preview the Fiesel / Anarchy number map with `fleet_69_wo_renumber_dry_run.sql`. After a local renumber, regenerate PDFs with `scripts/renumber-wo-pdfs.js` (dry-run default; refuses the live project).
+Sample migrations in this tree, not applied live: `fleet_68_engine_hours.sql`, `fleet_69_fiesel_wo_numbers.sql`, `fleet_70_wo_schedule_edit.sql`. Preview the Fiesel / Anarchy number map with `fleet_69_wo_renumber_dry_run.sql`. After a local renumber, regenerate PDFs with `scripts/renumber-wo-pdfs.js` (dry-run default; refuses the live project).

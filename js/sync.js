@@ -36,7 +36,7 @@
     driver_customer_pay_rates: ['id', 'customer', 'is_default', 'rate_hour', 'rate_wait', 'chainup_charge', 'effective_date', 'deleted', 'created_at', 'updated_at'],
     driver_ticket_pay: ['id', 'driver_id', 'ticket_date', 'driver_pay', 'pay_percent', 'matched', 'deleted', 'created_at', 'updated_at', 'pay_base', 'cube', 'hourly', 'wait', 'chain'], // own pay per ticket; fleet_64 adds pay-base parts (nulled when rates are hidden)
     worker_names: ['id', 'full_name', 'active', 'deleted', 'updated_at'],
-    maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'interval_hours', 'schedule_kind', 'interval_months', 'last_done_date', 'last_done_km', 'last_done_hours', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at'],
+    maintenance_schedules: ['id', 'unit_id', 'name', 'interval_km', 'interval_days', 'interval_hours', 'schedule_kind', 'interval_months', 'last_done_date', 'last_done_km', 'last_done_hours', 'notes', 'deleted', 'created_by', 'created_at', 'updated_at', 'updated_by'],
     maintenance_logs: ['id', 'unit_id', 'schedule_id', 'entry_type', 'date', 'odometer', 'hours', 'work_done', 'shop', 'file_paths', 'deleted', 'created_by', 'created_at', 'updated_at'],
     maintenance_log_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     maintenance_log_full_text: ['id', 'full_text', 'deleted', 'created_at', 'updated_at'], // fleet_54: admin-only full repair text (with costs); pulled only, written by the server trigger
@@ -49,7 +49,7 @@
       'repaired_by', 'log_id', 'deleted', 'created_at', 'updated_at'],
     defect_repair_costs: ['id', 'cost', 'deleted', 'created_at', 'updated_at'],
     work_order_costs: ['id', 'parts_cost', 'labour_cost', 'shop_rate', 'gst_rate', 'lines', 'deleted', 'created_at', 'updated_at'],
-    work_orders: ['id', 'wo_number', 'wo_prefix', 'unit_id', 'status', 'opened_on', 'completed_on', 'odometer', 'hours', 'shop', 'notes', 'defect_ids', 'schedule_ids', 'other_items', 'service_checklist', 'file_paths', 'log_id', 'created_by', 'created_by_name', 'deleted', 'created_at', 'updated_at'],
+    work_orders: ['id', 'wo_number', 'wo_prefix', 'unit_id', 'status', 'opened_on', 'completed_on', 'odometer', 'hours', 'shop', 'notes', 'defect_ids', 'schedule_ids', 'other_items', 'service_checklist', 'file_paths', 'log_id', 'created_by', 'created_by_name', 'deleted', 'created_at', 'updated_at', 'updated_by'],
     shop_inventory: ['id', 'item', 'part_number', 'serial', 'qty', 'supplier', 'invoice_number', 'purchase_date', 'location', 'notes', 'status', 'used_on_work_order_id', 'file_paths', 'created_by', 'deleted', 'created_at', 'updated_at'],
     shop_inventory_costs: ['id', 'unit_cost', 'gst', 'extra_fees', 'total', 'deleted', 'created_at', 'updated_at'],
     // ---- safety & compliance ----

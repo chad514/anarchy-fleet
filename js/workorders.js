@@ -23,6 +23,26 @@
     function mine(w) { return !!w && w.created_by === me(); }
     function canCost(w) { return !!w && (A() || C.leaseOwns(w.unit_id)); }
     function canEdit(w) { return !!w && w.status === 'open' && (A() || C.leaseOwns(w.unit_id) || mine(w)); }   // drivers: only their own, only while open
+    function canEditDone(w) { return !!w && w.status === 'completed' && (A() || C.leaseOwns(w.unit_id)); }   // office / lease admin: correct a completed WO
+    function svcKindOf(w) {
+      var cl = (w && w.service_checklist) || [];
+      if (cl.some(function (c) { return c && c.kind === 's1'; })) return 's1';
+      if (cl.some(function (c) { return c && c.kind === 's2'; })) return 's2';
+      if (!w || !w.unit_id) return '';
+      var s1 = C.DB.schedules.filter(function (s) { return s.unit_id === w.unit_id && s.schedule_kind === 's1'; })[0];
+      var s2 = C.DB.schedules.filter(function (s) { return s.unit_id === w.unit_id && s.schedule_kind === 's2'; })[0];
+      if (s1 && (w.schedule_ids || []).indexOf(s1.id) >= 0) return 's1';
+      if (s2 && (w.schedule_ids || []).indexOf(s2.id) >= 0) return 's2';
+      return '';
+    }
+    function numOrNull(v) { return v == null || v === '' ? null : Number(v); }
+    function editedLine(row) {
+      if (!row || !row.updated_by) return '';
+      var who = C.driverName(row.updated_by) || '';
+      var when = row.updated_at && C.fmtDT ? C.fmtDT(row.updated_at) : '';
+      if (!who && !when) return '';
+      return 'Last edited' + (who ? ' by ' + who : '') + (when ? ' · ' + when : '');
+    }
     function openedBy(w) { return C.driverName(w.created_by, w.created_by_name) || ''; }
     function num4(n) { return String(n == null ? '' : n).padStart(4, '0'); }
     function isFieselUnit(u) { return !!(u && (u.owner_id || u.report_separately)); }
@@ -389,6 +409,7 @@
     function formHtml(u, w) {
       var picked = { d: (w && w.defect_ids) || (PRE && PRE.defects) || [], s: (w && w.schedule_ids) || [] };
       var defs = unitDefects(u.id), scheds = unitSchedules(u.id), mi = maintItems(u.id), wnd = C.windows();
+      picked.d.forEach(function (id) { if (defs.some(function (d) { return d.id === id; })) return; var d = S().get('defects', id); if (d && d.unit_id === u.id) defs.push(d); });
       // keep a picked item visible even if it is no longer open / due (e.g. fixed in the meantime)
       var due = scheds.filter(function (s) { var i = mi[s.id]; return picked.s.indexOf(s.id) >= 0 || (i && (i.level === 'expired' || i.level === 'window1' || i.level === 'window2')); });
       var rest = scheds.filter(function (s) { return due.indexOf(s) < 0; });
@@ -403,7 +424,7 @@
         var i = mi[s.id], n = i ? i.level : 'unknown';
         return chk('sc_' + s.id, picked.s.indexOf(s.id) >= 0, '<b>' + esc(s.name) + '</b> ' + C.badge(n, wnd) + '<span class="muted rp-i-note">' + esc([i && i.due_date ? 'due ' + i.due_date : '', i && i.detail, 'last done ' + (s.last_done_date || 'never') + (s.last_done_km != null ? ' at ' + s.last_done_km.toLocaleString('en-CA') + ' km' : '') + (s.last_done_hours != null ? ' / ' + s.last_done_hours.toLocaleString('en-CA') + ' h' : '')].filter(Boolean).join(' · ')) + '</span>', 'wo-sch', 's_' + s.id, 's:' + s.id);
       };
-      var open = w && w.status === 'open', typed = others.filter(function (t) { return COMMON.indexOf(t) < 0; }).concat(['']);
+      var open = w && w.status === 'open', doneEdit = w && w.status === 'completed', typed = others.filter(function (t) { return COMMON.indexOf(t) < 0; }).concat(['']);
       var cmRow = function (t, i) { return chk('cm_' + i, others.indexOf(t) >= 0, '<b>' + esc(t) + '</b>', 'wo-cm', 'c' + i, 'o:' + t); };
       var rate = (function () { var c = w && costOf(w); return c && c.shop_rate != null ? Number(c.shop_rate) : lastRate(); })();
       return '<form data-form="workorder" id="wo-form" class="card" data-unit="' + u.id + '" data-id="' + (w ? w.id : '') + '">' +
@@ -421,7 +442,9 @@
         C.field('Notes', 'notes', w ? w.notes : '', { type: 'textarea' }) + photoBlock(w ? w.id : 'new', w ? w.file_paths : []) + '</div>' +
         (open ? '<div class="wo-sec"><h2>Complete</h2><div class="grid">' + C.field('Completed on', 'completed_on', C.today(), { type: 'date' }) + '</div>' +
           '<p class="muted" style="margin:.2rem 0">Completing marks every ticked defect repaired, resets every ticked maintenance item (last done = the completed date, odometer and engine hours) and adds one entry to the unit’s repairs &amp; maintenance history' + (A() ? ' with the Anarchy work order PDF and the total incl. GST' : '') + '. A Schedule 1 service also resets Schedule 2.</p></div>' : '') +
+        (doneEdit ? '<p class="muted" id="wo-edit-note" style="margin:.2rem 0">This work order stays completed. The number does not change. Saving updates the details' + (A() ? ' and remakes the work order PDF' : '') + '. If km, hours or service type change on a Schedule 1 / 2 job, the matching last-done values are corrected too.</p>' : '') +
         '<div class="actions">' + (open ? '<button type="button" id="wo-complete" data-act="wo-complete">✔ Complete work order</button><button class="sec" id="wo-save">Save changes</button><button type="button" class="btn sm danger" id="wo-cancel" data-act="wo-cancel">Cancel work order</button>' :
+          doneEdit ? '<button id="wo-save">Save changes</button><a class="btn sec" href="#/workorder/' + w.id + '">Cancel</a>' :
           '<button id="wo-start">Start work order</button><a class="btn sec" href="#/workorders">Cancel</a>') + '</div></form>';
     }
 
@@ -475,18 +498,24 @@
           : '<div class="flash warn" id="wo-others-note">This work order was started by ' + esc(openedBy(w) || 'someone else') + '. Only they or the office can change or complete it.</div>') +
         '<div class="card"><dl class="kv"><dt>Unit</dt><dd><a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a> <span class="muted">' + esc([u.year, u.make, u.model].filter(Boolean).join(' ')) + '</span></dd><dt>Opened</dt><dd>' + esc(w.opened_on || '—') + (openedBy(w) ? ' <span class="muted">by ' + esc(openedBy(w)) + '</span>' : '') + '</dd>' +
         (w.status === 'completed' ? '<dt>Completed</dt><dd>' + esc(w.completed_on || '—') + '</dd>' : '') + '<dt>Odometer</dt><dd>' + (w.odometer != null ? w.odometer.toLocaleString('en-CA') + ' km' : '—') + '</dd><dt>Engine hours</dt><dd>' + (w.hours != null ? w.hours.toLocaleString('en-CA') + ' h' : '—') + '</dd><dt>Done by</dt><dd id="wo-done-by">' + esc(doneByText(w)) + '</dd>' +
-        (A() ? '<dt>Parts</dt><dd>' + money(c.parts_cost) + '</dd><dt>Labour</dt><dd>' + money(c.labour_cost) + (c.shop_rate != null ? ' <span class="muted">at ' + money(c.shop_rate) + '/h</span>' : '') + '</dd><dt>Total</dt><dd><b>' + money(total(w)) + '</b>' + (total(w) != null ? ' <span class="muted">incl. GST</span>' : '') + '</dd>' : '') + '<dt>Notes</dt><dd>' + esc(w.notes || '—') + '</dd></dl></div>' +
+        (A() ? '<dt>Parts</dt><dd>' + money(c.parts_cost) + '</dd><dt>Labour</dt><dd>' + money(c.labour_cost) + (c.shop_rate != null ? ' <span class="muted">at ' + money(c.shop_rate) + '/h</span>' : '') + '</dd><dt>Total</dt><dd><b>' + money(total(w)) + '</b>' + (total(w) != null ? ' <span class="muted">incl. GST</span>' : '') + '</dd>' : '') + '<dt>Notes</dt><dd>' + esc(w.notes || '—') + '</dd>' +
+        (editedLine(w) ? '<dt>Edited</dt><dd id="wo-edited">' + esc(editedLine(w)) + '</dd>' : '') + '</dl></div>' +
         (SS() ? SS().summarySection(w, u) : '') + '<h2>Items</h2><div class="card"><ul class="wo-done-list">' + (dRows + sRows + oRows || '<li class="muted">No items.</li>') + '</ul>' +
         ((w.file_paths || []).length ? '<div class="rp-i-photos">' + w.file_paths.map(function (p) { return C.photoTag(p); }).join('') + '</div>' : '') + '</div>' + costs +
-        '<div class="actions">' + (log ? '<a class="btn" id="wo-history" href="#/unit/' + u.id + '?log=' + log.id + '">See in ' + esc(u.unit_number) + ' history</a>' : '') + '<a class="btn sec" href="#/workorders">All work orders</a></div>';
+        '<div class="actions">' + (canEditDone(w) ? '<a class="btn" id="wo-edit" href="#/workorder/' + w.id + '?edit=1">Edit</a>' : '') + (log ? '<a class="btn' + (canEditDone(w) ? ' sec' : '') + '" id="wo-history" href="#/unit/' + u.id + '?log=' + log.id + '">See in ' + esc(u.unit_number) + ' history</a>' : '') + '<a class="btn sec" href="#/workorders">All work orders</a></div>';
     }
-    function viewPage(id) {
+    function viewPage(id, q) {
       if (!C.user) return C.denied();
       var w = S().get('work_orders', id); if (!w) return C.go('#/workorders');
       var u = S().get('units', w.unit_id); if (!u) return C.go('#/workorders');
       if (w.status === 'open' && canEdit(w)) {
         C.layout(woNo(w), '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
           (C.doNotDrive(u.id) ? '<div class="dnd-msg">⛔ ' + esc(u.unit_number) + ' has an open major defect — do not drive until it is repaired.</div>' : '') + formHtml(u, w));
+        thumbs(); calc(document.getElementById('wo-form')); return;
+      }
+      if (w.status === 'completed' && canEditDone(w) && q && q.edit) {
+        C.layout(woNo(w), '<div class="page-head"><div><div class="eyebrow">Work order · <a href="#/unit/' + u.id + '">' + esc(u.unit_number) + '</a></div><h1>' + esc(woNo(w)) + ' ' + statusPill(w) + C.pending('work_orders', w.id) + '</h1></div></div>' +
+          formHtml(u, w));
         thumbs(); calc(document.getElementById('wo-form')); return;
       }
       C.layout(woNo(w), summaryHtml(w, u)); calc(document.getElementById('wo-cost-form'));
@@ -574,18 +603,20 @@
     }
     function save(f, mode) {
       var r = read(f), u = r.u, d = r.d, w = r.w; if (!u) return Promise.resolve(null);
-      if (w && w.status !== 'open') { C.flash('err', 'That work order is already ' + w.status + '.'); C.go('#/workorder/' + w.id); return Promise.resolve(null); }
-      if (w && !canEdit(w)) { C.flash('err', 'Only ' + (openedBy(w) || 'the person who started it') + ' or the office can change this work order.'); C.go('#/workorder/' + w.id); return Promise.resolve(null); }
+      var editingDone = w && w.status === 'completed' && canEditDone(w);
+      if (w && w.status !== 'open' && !editingDone) { C.flash('err', 'That work order is already ' + w.status + '.'); C.go('#/workorder/' + w.id); return Promise.resolve(null); }
+      if (w && !editingDone && !canEdit(w)) { C.flash('err', 'Only ' + (openedBy(w) || 'the person who started it') + ' or the office can change this work order.'); C.go('#/workorder/' + w.id); return Promise.resolve(null); }
       var opened = C.dt(d.opened_on); if (!opened) { C.flash('err', 'Date opened is required.'); C.render(); return Promise.resolve(null); }
-      if (mode !== 'save' && !r.defect_ids.length && !r.schedule_ids.length && !r.other_items.length && !(r.svc && r.svc.ids.length)) { C.flash('err', 'Tick at least one item (or write an other line) for this work order.'); C.render(); return Promise.resolve(null); }
+      if ((mode !== 'save' || editingDone) && !r.defect_ids.length && !r.schedule_ids.length && !r.other_items.length && !(r.svc && r.svc.ids.length)) { C.flash('err', 'Tick at least one item (or write an other line) for this work order.'); C.render(); return Promise.resolve(null); }
       var id = w ? w.id : window.FleetSync.uuid(), key = w ? w.id : 'new';
       return upload(key, id, w ? w.file_paths : []).then(function (paths) {
         var row = Object.assign({ status: 'open', created_by: C.user.id, created_by_name: C.user.name, wo_number: nextNumber(u), wo_prefix: isFieselUnit(u) ? 'FG' : 'WO' }, w || {}, {
           id: id, unit_id: u.id, opened_on: opened, odometer: C.int(d.odometer), hours: C.int(d.hours), shop: shopFrom(d, w), notes: C.str(d.notes), defect_ids: r.defect_ids, schedule_ids: r.schedule_ids, other_items: r.other_items,
           service_checklist: r.svc ? r.svc.checklist : ((w && w.service_checklist) || []), file_paths: paths });
+        if (editingDone) { row.status = 'completed'; row.completed_on = w.completed_on; row.wo_number = w.wo_number; row.wo_prefix = w.wo_prefix; row.log_id = w.log_id; row.updated_by = C.user.id; }
         return S().save('work_orders', row, w ? 'update' : 'insert');
       }).then(function (row) {
-        delete PH[key]; r.row = row;
+        delete PH[key]; r.row = row; r.prev = w;
         if (!A()) return r;   // drivers never send costs
         // in-house with nothing priced: the remembered labour rate alone is not a cost, so no cost row (and no $0.00 on the history entry)
         var lines = r.lines, rate = r.rate;
@@ -593,12 +624,70 @@
         return saveWoCost(row.id, lines, rate).then(function () { return r; });
       });
     }
+    function resetSvcLastDone(w, kind) {
+      var u = S().get('units', w.unit_id); if (!u || !kind) return Promise.resolve();
+      var kinds = kind === 's1' ? ['s1', 's2'] : ['s2'], jobs = [];
+      kinds.forEach(function (k) {
+        var sc = C.DB.schedules.filter(function (s) { return s.unit_id === u.id && s.schedule_kind === k && !s.deleted; })[0];
+        if (!sc) return;
+        jobs.push(S().save('maintenance_schedules', Object.assign({}, sc, {
+          last_done_date: w.completed_on || sc.last_done_date,
+          last_done_km: w.odometer != null ? w.odometer : sc.last_done_km,
+          last_done_hours: u.type === 'trailer' ? sc.last_done_hours : (w.hours != null ? w.hours : sc.last_done_hours),
+          updated_by: C.user.id
+        })));
+      });
+      return Promise.all(jobs);
+    }
+    function afterCompletedEdit(r) {
+      var row = r.row, prev = r.prev || {}, u = S().get('units', row.unit_id), when = row.completed_on, me = C.user;
+      var oldKind = svcKindOf(prev), newKind = svcKindOf(row);
+      var svcTouch = (oldKind || newKind) && (numOrNull(prev.odometer) !== numOrNull(row.odometer) || numOrNull(prev.hours) !== numOrNull(row.hours) || oldKind !== newKind);
+      var jobs = [];
+      (row.defect_ids || []).forEach(function (i) {
+        var d = S().get('defects', i);
+        if (d && d.status === 'open') jobs.push(S().save('defects', Object.assign({}, d, { status: 'repaired', repaired_at: when, repair_note: woNo(row) + (row.shop ? ' (' + row.shop + ')' : '') + (row.notes ? ': ' + row.notes : ''), repaired_by: me.id, log_id: row.log_id }), 'update'));
+      });
+      var log = row.log_id && S().get('maintenance_logs', row.log_id);
+      var defs = (row.defect_ids || []).map(function (i) { return S().get('defects', i); }).filter(Boolean);
+      var scs = (row.schedule_ids || []).map(function (i) { return S().get('maintenance_schedules', i); }).filter(Boolean);
+      var lines = defs.map(function (d) { return 'Repaired: ' + d.item_label; }).concat(scs.map(function (s) { return 'Service: ' + s.name; })).concat((row.other_items || []).map(function (t) { return 'Other: ' + t; }));
+      var work = woNo(row) + ' — ' + lines.join('; ') + (row.notes ? ' — ' + row.notes : '');
+      var invErr = null;
+      var chain = Promise.all(jobs);
+      if (svcTouch && newKind) chain = chain.then(function () { return resetSvcLastDone(row, newKind); });
+      if (u) {
+        var nu = Object.assign({}, u), uTouch = false;
+        if (row.odometer != null && (u.odometer == null || row.odometer > u.odometer)) { nu.odometer = row.odometer; uTouch = true; }
+        if (row.hours != null && (u.engine_hours == null || row.hours > u.engine_hours)) { nu.engine_hours = row.hours; uTouch = true; }
+        if (uTouch) chain = chain.then(function () { return S().save('units', nu); });
+      }
+      if (log) {
+        chain = chain.then(function () {
+          var next = Object.assign({}, log, { odometer: row.odometer, hours: row.hours, work_done: work, shop: row.shop || null, date: when || log.date });
+          if (!A()) return S().save('maintenance_logs', next, 'upsert');
+          var old = log.file_paths || [];
+          return fileInvoice(row, log.id, old).then(function (pdf) {
+            next.file_paths = old.filter(function (p) { return !/\/invoice-(?:WO|FG)-/.test(p); }).concat([pdf]);
+            return S().save('maintenance_logs', next, 'upsert');
+          }).catch(function (e) { invErr = (e && e.message) || String(e); return S().save('maintenance_logs', next, 'upsert'); }).then(function () {
+            var tot = total(row);
+            return tot != null ? C.saveLogCost(log.id, tot) : null;
+          });
+        });
+      }
+      return chain.then(function () { return invErr ? Object.assign({}, row, { _invErr: invErr }) : row; });
+    }
     C.forms.workorder = function (f) {
       if (!C.user || !C.S) return;
       svcPrep(f).then(function (okp) { if (!okp) return null; return save(f, f.dataset.id ? 'save' : 'start'); }).then(function (r) {
         if (!r) return;
-        C.flash('ok', (f.dataset.id ? woNo(r.row) + ' saved.' : woNo(r.row) + ' started on ' + r.u.unit_number + '.') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.'));
-        C.go('#/workorder/' + r.row.id);
+        var done = r.row.status === 'completed';
+        var after = done ? afterCompletedEdit(r) : Promise.resolve(r.row);
+        return after.then(function (row) {
+          C.flash(row._invErr ? 'warn' : 'ok', (f.dataset.id ? woNo(row) + ' saved.' : woNo(row) + ' started on ' + r.u.unit_number + '.') + (row._invErr ? ' The work order PDF could not be made (' + row._invErr + ').' : done && A() ? ' Work order PDF updated.' : '') + (C.online() ? '' : ' Saved on this device — it will upload when you have service.'));
+          C.go('#/workorder/' + row.id);
+        });
       }).catch(function (e) { C.flash('err', 'Could not save: ' + C.errText(e)); C.render(); });
     };
     C.acts['wo-complete'] = function (el) {
@@ -720,7 +809,7 @@
       var m;
       if (p === '/workorders') { listPage(q || {}); return true; }
       if (p === '/workorder/new') { newPage(q); return true; }
-      if ((m = p.match(/^\/workorder\/([0-9a-fA-F-]{36})$/))) { viewPage(m[1]); return true; }
+      if ((m = p.match(/^\/workorder\/([0-9a-fA-F-]{36})$/))) { viewPage(m[1], q); return true; }
       return false;
     }
     return { route: route, unitCard: unitCard, startButton: startButton, startHref: startHref, forLog: forLog, openHref: openHref };

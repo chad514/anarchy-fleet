@@ -44,7 +44,14 @@
     function isService(s) { return !!s && (s.schedule_kind === 's1' || s.schedule_kind === 's2'); }
     function applies(kind, u) { return !!u && KINDS[kind].types.indexOf(u.type) >= 0; }
     function units(mv) { return C.DB.units.filter(function (u) { return u.status !== 'sold' && (!C.maintUnitInScope || C.maintUnitInScope(u, mv)) && (!C.isLeaseAdmin() || C.leaseOwns(u.id) || u.driver_id === (C.user && C.user.id)); }).sort(C.byUnitType); }
-    function canManage(u) { return C.isAdmin() || C.leaseOwns(u.id); }
+    function canManage(u) { return C.adminView() || C.leaseOwns(u.id); }
+    function editedLine(sc) {
+      if (!sc || !sc.updated_by) return '';
+      var who = C.driverName(sc.updated_by) || '';
+      var when = sc.updated_at && C.fmtDT ? C.fmtDT(sc.updated_at) : '';
+      if (!who && !when) return '';
+      return 'Last edited' + (who ? ' by ' + who : '') + (when ? ' · ' + when : '');
+    }
     function rowFor(uid, kind) { return C.DB.schedules.filter(function (s) { return s.unit_id === uid && s.schedule_kind === kind; })[0] || null; }
     function missing() {
       var out = [];
@@ -232,7 +239,8 @@
             '<div class="ss-card-head"><div><a href="#/unit/' + r.u.id + '"><b>' + esc(r.u.unit_number) + '</b></a> <span class="muted">' + esc(C.typeLabel(r.u.type)) + '</span><div><b>' + esc(KINDS[r.k].name) + '</b> <span class="muted">' + esc(KINDS[r.k].what) + '</span></div></div>' + statusBadge(r.st) + '</div>' +
             '<dl class="kv ss-kv"><dt>Interval</dt><dd>' + esc(intervalText(r.sc)) + (r.u.type !== 'trailer' && !r.sc.interval_hours ? ' <span class="muted">· hours not set</span>' : '') + '</dd>' +
             '<dt>Last done</dt><dd>' + esc(r.sc.last_done_date || '—') + (r.sc.last_done_km != null ? ' <span class="muted">at ' + kmf(r.sc.last_done_km) + '</span>' : '') + (r.sc.last_done_hours != null ? ' <span class="muted">/ ' + hrf(r.sc.last_done_hours) + '</span>' : '') + '</dd>' +
-            '<dt>Next due</dt><dd>' + esc(dueText(r.st) || '—') + (r.st.odo.km != null ? '<div class="muted">latest odometer ' + kmf(r.st.odo.km) + '</div>' : '') + (r.st.hrs && r.st.hrs.hours != null ? '<div class="muted">latest engine hours ' + hrf(r.st.hrs.hours) + '</div>' : '') + '</dd></dl>' +
+            '<dt>Next due</dt><dd>' + esc(dueText(r.st) || '—') + (r.st.odo.km != null ? '<div class="muted">latest odometer ' + kmf(r.st.odo.km) + '</div>' : '') + (r.st.hrs && r.st.hrs.hours != null ? '<div class="muted">latest engine hours ' + hrf(r.st.hrs.hours) + '</div>' : '') + '</dd>' +
+            (editedLine(r.sc) ? '<dt>Edited</dt><dd class="ss-edited">' + esc(editedLine(r.sc)) + '</dd>' : '') + '</dl>' +
             '<div class="actions ss-card-acts"><a class="btn sm" href="' + startHref(r.u.id, r.k) + '">Start service</a>' +
             '<button type="button" class="btn sm sec" data-act="ss-pdf" data-mode="download" data-kind="' + r.k + '" data-unit="' + r.u.id + '">Checklist PDF</button>' +
             (canManage(r.u) ? '<details class="ss-edit"><summary class="btn sm sec">Edit</summary>' + unitIntervalForm(r.sc, r.u) + '</details>' : '') + '</div></div>';
@@ -307,7 +315,7 @@
       var d = fd(f), km = C.int(d.interval_km), mo = C.int(d.interval_months), hrs = u.type === 'trailer' ? null : C.int(d.interval_hours);
       if (km != null && km < 1) km = null; if (mo != null && (mo < 1 || mo > 120)) { C.flash('err', 'Months must be between 1 and 120.'); return C.render(); }
       if (hrs != null && hrs < 1) hrs = null;
-      S().save('maintenance_schedules', Object.assign({}, sc, { interval_km: km, interval_months: mo, interval_hours: hrs, last_done_date: C.dt(d.last_done_date), last_done_km: C.int(d.last_done_km), last_done_hours: u.type === 'trailer' ? sc.last_done_hours : C.int(d.last_done_hours) }))
+      S().save('maintenance_schedules', Object.assign({}, sc, { interval_km: km, interval_months: mo, interval_hours: hrs, last_done_date: C.dt(d.last_done_date), last_done_km: C.int(d.last_done_km), last_done_hours: u.type === 'trailer' ? sc.last_done_hours : C.int(d.last_done_hours), updated_by: C.user.id }))
         .then(function () { C.flash('ok', KINDS[sc.schedule_kind].name + ' saved for ' + u.unit_number + '.'); C.render(); }).catch(function (e) { C.flash('err', 'Could not save: ' + C.errText(e)); C.render(); });
     };
     C.forms['ss-checklist'] = function (f) {
