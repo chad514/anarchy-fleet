@@ -1,5 +1,6 @@
 // Driver year-to-date income: own pay only, imported history included from saved pay amounts,
 // reimbursements stay out of pay/taxed total, imported rows without a pay amount are counted.
+// Fixture dates are in 2026. My income defaults to the current year, so the checks open ?year=2026.
 const { chromium } = require('playwright-core');
 const { Client } = require('pg');
 const APP = 'http://localhost:8787/', API = 'http://localhost:8788';
@@ -88,6 +89,7 @@ const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
   await D.p.waitForSelector('#nav-my-income', { state: 'visible' });
   ok(await D.p.evaluate(() => { const a = document.getElementById('nav-my-pay'), b = document.getElementById('nav-my-income'); return !!a && !!b && a.nextElementSibling === b; }), 'driver menu: My income sits under My pay');
   await D.p.click('#nav-my-income'); await D.p.waitForSelector('#lt-income-months');
+  await go(D.p, '#/my-income?year=2026', '#lt-income-months');
 
   const txt = sel => D.p.evaluate(s => (document.querySelector(s) || {}).textContent || '', sel);
   // 221.94 + 181.44 + 248.94 = 652.32; GST 32.62; taxed 684.94. Reimbursement $50 is not in those totals.
@@ -117,7 +119,7 @@ const money = t => Number(String(t).replace(/[^0-9.]/g, ''));
 
   const S = await mk();
   await login(S, 'sam@anarchy.test', 'Driver123!');
-  await go(S.p, '#/my-income', '#lt-income-months');
+  await go(S.p, '#/my-income?year=2026', '#lt-income-months');
   const samMain = await S.p.evaluate(() => document.querySelector('main').innerText);
   ok(!/H-1|J-1|N-1|Dan fuel|Dan gloves|\$652\.32|\$221\.94/.test(samMain), 'Sam does not see Dan tickets or Dan YTD pay');
   ok((await S.p.evaluate(() => document.getElementById('lt-income-reimb').textContent)).trim() === '$80.00', 'Sam sees only his own reimbursement');

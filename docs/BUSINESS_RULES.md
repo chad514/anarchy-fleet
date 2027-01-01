@@ -20,6 +20,7 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 - Schedule 2 (`s2`): grease only. Trucks, light units, trailers.
 - Defaults in code: S1 every **25,000 km or 6 months**; S2 every **10,000 km or 3 months**. Hours: S1 every **300 h** and S2 every **100 h** on powered units; trailers have no hours.
 - Due is whichever of km, date, or engine hours comes first. Hours show on the Service schedules page and the schedule editor.
+- The office (and a lease admin on his own units) can Edit a schedule row to correct last-done date, km and hours, plus the km / months / hours intervals. Drivers do not see Edit.
 - A work order Service type picker (None / Schedule 1 oil change & grease / Schedule 2 grease) attaches the matching schedule. Oil & filter change defaults to Schedule 1; grease-only defaults to Schedule 2. Completing Schedule 1 resets Schedule 1 and Schedule 2 with the work order date, odometer and engine hours. Completing Schedule 2 resets Schedule 2.
 - The chosen checklist (`work_orders.service_checklist`) shows on the work order with tick boxes and prints on the work order PDF (ticked / unticked, who did it, date, km, hours).
 - No reminders: S1/S2 rows are left out of the reminder list (`js/app.js` filters `schedule_kind`). Due status shows on the schedules page.
@@ -28,6 +29,8 @@ Schedule 1 / 2 (`js/serviceschedules.js`, `fleet_56`):
 ## Work orders
 
 `js/workorders.js`. Drivers can start and complete work orders. Costs live in admin-only `work_order_costs` (GST 5%). Completing writes a `maintenance_logs` row. Optional engine hours sit under odometer on the work order form and on the PDF. When the office completes any work order, the app files a work order PDF at `logs/<log id>/invoice-WO-####.pdf` (Anarchy) or `invoice-FG-####.pdf` (Fiesel / lease units). Outside-shop invoices stay separate attachments. Drivers do not see those PDFs. Lease admins can manage work orders and costs on their own units (`fleet_61`).
+
+The office can Edit a completed work order. The form reopens so they can change odometer km, engine hours, service type, checklist ticks, notes, and parts / labour lines. The WO number and completed status stay. Drivers do not see Edit or costs. If km, hours or service type change on a completed Schedule 1 / 2 WO, last-done on the matching schedules is corrected (S1 resets S1+S2, S2 resets S2). Saving remakes the work order PDF. `updated_by` / `updated_at` record who edited and when (`fleet_70`, sample, not applied live). Notes stay free of prices.
 
 Fiesel Group units (`units.owner_id` set or `units.report_separately`) use their own FG sequence starting at 1. Anarchy keeps WO. Sample migration `fleet_69` (not applied live) moves C855 WO 64 and 73 to FG-0001 and FG-0002 and closes the Anarchy gaps so the next Anarchy number is 73.
 
