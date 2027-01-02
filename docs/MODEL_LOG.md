@@ -33,3 +33,4 @@
 | 2027-01-01 | Rebase simpler Loads sample onto filtered billing/export main (v126) | grok-4.7 | Default Grok model for this project. |
 | 2027-01-01 | Show actual brokerage rate and fix clipped mobile Loads tables (v127) | grok-4.7 | Default Grok model for this project. |
 | 2027-01-01 | Admin Loads Brokerage tile sample (v128) | grok-4.7 | Default Grok model for this project. |
+| 2027-01-02 | Admin Loads Truck revenue, Brokerage, and After brokerage tiles (v128 sample) | grok-4.7 | Default Grok model for this project. |

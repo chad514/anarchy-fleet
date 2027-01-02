@@ -683,7 +683,7 @@
       }).join('') + '</div>';
     }
     function pageList(q) {
-      var f = readFilter(q), A = admin(), list = applyFilter(f), sp = splitTickets(list, f), tot = sum(sp.main), brk = A ? brokerageFor(sp.main) : null, monthView = f.view === 'month';
+      var f = readFilter(q), A = admin(), list = applyFilter(f), sp = splitTickets(list, f), tot = sum(sp.main), brk = A ? brokerageFor(sp.main) : null, afterBrk = A ? r2((tot.amt || 0) - (brk.amt || 0)) : null, monthView = f.view === 'month';
       var unitOpts = [['', 'All units']].concat(liveUnits().map(function (u) { return [u.id, u.unit_number + ' (' + u.type + ')']; }));
       var drivers = {}; all().forEach(function (t) { var k = driverKey(t); if (k && !drivers[k]) drivers[k] = t.driver_id ? driverLabel(t.driver_id, t.driver_name) : String(t.driver_name).trim(); });
       if (f.driver && !drivers[f.driver]) drivers[f.driver] = f.driver.indexOf('name:') === 0 ? f.driver.slice(5) : driverLabel(f.driver);
@@ -726,8 +726,9 @@
         statTile('lt-stat-m3', 's-comp', 'flask', n2(tot.m3), 'm³ hauled', ovFromTiles) +
         statTile('lt-stat-hours', 's-mine', 'clock', n2(tot.hours), 'Hours', ovFromTiles) +
         (monthView ? statTile('lt-stat-wait', 's-window2', 'stop', n2(tot.wait), 'Wait hours', ovFromTiles) + statTile('lt-stat-chain', 's-ca', 'wrench', tot.chain, 'Chain-ups', ovFromTiles) : '') +
-        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Billed', ovFromTiles) +
-          statTile('lt-brokerage', 's-loads', 'chart', money(brk.amt), 'Brokerage', ovFromTiles, '16% of ' + money(brk.base)) : earnedTileHtml(f)) + '</div>';
+        (A ? statTile('lt-amount', 's-loads', 'chart', money(tot.amt), 'Truck revenue', ovFromTiles, 'incl. FSC') +
+          statTile('lt-brokerage', 's-loads', 'chart', money(brk.amt), 'Brokerage', ovFromTiles, '16% of ' + money(brk.base)) +
+          statTile('lt-after-brokerage', 's-loads', 'chart', money(afterBrk), 'After brokerage', ovFromTiles, 'before GST') : earnedTileHtml(f)) + '</div>';
       var unitLink = function (k) { return qs(f, { unit: k }); }, drvLink = function (k) { return qs(f, { driver: k }); };
       var totals = monthView ? ('<div class="lt-grid">' + totTable(A ? 'By unit (truck)' : 'My totals by unit', byUnit(sp.main), 'lt-by-unit', unitLink) +
         (A ? totTable('By driver', byDriver(sp.main), 'lt-by-driver', drvLink) + totTable('By customer', byCustomer(sp.main), 'lt-by-customer', function (k) { return qs(f, { customer: k }); }) + totTable('By lane', byLane(sp.main), 'lt-by-lane') + totTable('By axles', byAxles(sp.main), 'lt-by-axles') : '') + (f.month === 'all' ? totTable('By month', byMonth(sp.main), 'lt-by-month', function (k) { return qs(f, { month: k }); }) : '') + '</div>') : '';

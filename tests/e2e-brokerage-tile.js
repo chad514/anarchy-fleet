@@ -1,5 +1,7 @@
-// Admin Loads Brokerage tile: 16% of line-haul + wait + other + FSC on the filtered tickets.
-// Chain-ups stay out. Drivers never see the tile. Example data only.
+// Admin Loads money tiles: Truck revenue, Brokerage, After brokerage.
+// Truck revenue = line-haul + wait + other + FSC + chain-ups (same as table Total).
+// Brokerage = 16% of line-haul + wait + other + FSC. Chain-ups stay out.
+// After brokerage = Truck revenue − Brokerage. Drivers never see these tiles. Example data only.
 const { chromium } = require('playwright-core');
 const { Client } = require('pg');
 const APP_PORT = process.env.APP_PORT || 8787, API_PORT = process.env.API_PORT || 8788, PGPORT = process.env.PGPORT || 54329;
@@ -27,14 +29,21 @@ const synced = async p => {
 };
 const go = async (p, hash, sel) => { await p.goto(APP + hash); if (sel) await p.waitForSelector(sel, { timeout: 30000 }); };
 const tile = p => p.evaluate(() => {
-  const el = document.getElementById('lt-brokerage');
-  const billed = document.getElementById('lt-amount');
+  const text = id => { const e = document.getElementById(id); return e ? (e.querySelector('b') || {}).textContent : null; };
+  const sub = id => { const e = document.getElementById(id); return e ? ((e.querySelector('.tile-sub') || {}).textContent || '') : null; };
+  const label = id => { const e = document.getElementById(id); return e ? e.innerText : ''; };
+  const revenue = document.getElementById('lt-amount');
+  const brokerage = document.getElementById('lt-brokerage');
   return {
-    brokerage: el ? (el.querySelector('b') || {}).textContent : null,
-    sub: el ? ((el.querySelector('.tile-sub') || {}).textContent || '') : null,
-    billed: billed ? (billed.querySelector('b') || {}).textContent : null,
+    revenue: text('lt-amount'),
+    revenueSub: sub('lt-amount'),
+    revenueLabel: label('lt-amount'),
+    brokerage: text('lt-brokerage'),
+    sub: sub('lt-brokerage'),
+    after: text('lt-after-brokerage'),
+    afterSub: sub('lt-after-brokerage'),
     tickets: (document.getElementById('lt-stat-tickets') || {}).textContent || '',
-    afterBilled: !!(billed && billed.nextElementSibling && billed.nextElementSibling.id === 'lt-brokerage')
+    order: !!(revenue && brokerage && revenue.nextElementSibling && revenue.nextElementSibling.id === 'lt-brokerage' && brokerage.nextElementSibling && brokerage.nextElementSibling.id === 'lt-after-brokerage')
   };
 });
 
@@ -74,34 +83,45 @@ const tile = p => p.evaluate(() => {
   await ins(casey, c850, '2027-01-03', 'EX-NEW', 'Example Kelt', 10, 0, 0, 0);
   await A.p.evaluate(() => __fleet.store.sync()); await synced(A.p);
 
-  const keltDecLine = r2(28 * 24), keltDecWait = 150, keltDecFsc = r2((keltDecLine + keltDecWait) * 0.18);
-  const keltDecBase = r2(keltDecLine + keltDecWait + keltDecFsc); // chain-ups 2 × $100 stay out
+  const keltDecLine = r2(28 * 24), keltDecWait = 150, keltDecFsc = r2((keltDecLine + keltDecWait) * 0.18), keltDecChain = 200;
+  const keltDecBase = r2(keltDecLine + keltDecWait + keltDecFsc); // chain-ups 2 × $100 stay out of brokerage
+  const keltDecRev = r2(keltDecBase + keltDecChain);
   const arcDecBase = r2(7.5 * 197.12);
   const keltJunLine = r2(20 * 24), keltJunFsc = r2(keltJunLine * 0.18), keltJunBase = r2(keltJunLine + keltJunFsc);
   const all2026Base = r2(keltDecBase + arcDecBase + keltJunBase);
-  const c850DecBase = keltDecBase;
+  const all2026Rev = r2(keltDecRev + arcDecBase + keltJunBase);
+  const all2026Brk = r2(all2026Base * 0.16);
+  const c850DecBase = keltDecBase, c850DecRev = keltDecRev, c850DecBrk = r2(c850DecBase * 0.16);
 
-  await go(A.p, '#/loads?year=2026&month=all', '#lt-brokerage');
+  await go(A.p, '#/loads?year=2026&month=all', '#lt-after-brokerage');
   let t = await tile(A.p);
-  ok(t.afterBilled, 'Brokerage tile sits next to Billed');
-  ok(t.brokerage === money(r2(all2026Base * 0.16)), '2026 all months brokerage is 16% of $' + all2026Base + ' (' + t.brokerage + ')');
+  ok(t.order, 'Truck revenue, Brokerage, and After brokerage sit in that order');
+  ok(/Truck revenue/.test(t.revenueLabel) && !/\bBilled\b/.test(t.revenueLabel), 'the old Billed tile is labeled Truck revenue (' + t.revenueLabel.replace(/\s+/g, ' ') + ')');
+  ok(t.revenue === money(all2026Rev), '2026 all months Truck revenue is $' + all2026Rev + ' (' + t.revenue + ')');
+  ok(t.revenueSub === 'incl. FSC', 'Truck revenue subline says incl. FSC (' + t.revenueSub + ')');
+  ok(t.brokerage === money(all2026Brk), '2026 all months brokerage is 16% of $' + all2026Base + ' (' + t.brokerage + ')');
   ok(t.sub === '16% of ' + money(all2026Base), '2026 all months subline names the brokerage base (' + t.sub + ')');
+  ok(t.after === money(r2(all2026Rev - all2026Brk)), '2026 all months After brokerage is Truck revenue minus Brokerage (' + t.after + ')');
+  ok(t.afterSub === 'before GST', 'After brokerage subline says before GST (' + t.afterSub + ')');
   ok(/3/.test(t.tickets), '2026 all months uses the three 2026 tickets, not the 2027 ticket (' + t.tickets + ')');
 
-  await go(A.p, '#/loads?year=2026&month=2026-12&unit=' + c850, '#lt-brokerage');
+  await go(A.p, '#/loads?year=2026&month=2026-12&unit=' + c850, '#lt-after-brokerage');
   t = await tile(A.p);
-  ok(t.brokerage === money(r2(c850DecBase * 0.16)), 'C850 December brokerage is 16% of $' + c850DecBase + ' (' + t.brokerage + ')');
+  ok(t.revenue === money(c850DecRev), 'C850 December Truck revenue includes chain-ups: $' + c850DecRev + ' (' + t.revenue + ')');
+  ok(t.brokerage === money(c850DecBrk), 'C850 December brokerage is 16% of $' + c850DecBase + ' (' + t.brokerage + ')');
   ok(t.sub === '16% of ' + money(c850DecBase), 'C850 December subline excludes chain-ups (' + t.sub + ')');
-  ok(t.billed !== t.brokerage, 'Billed still includes chain-ups so it is not the brokerage figure');
+  ok(t.after === money(r2(c850DecRev - c850DecBrk)), 'C850 December After brokerage is Truck revenue minus Brokerage (' + t.after + ')');
+  ok(t.revenue !== t.brokerage, 'Truck revenue still includes chain-ups so it is not the brokerage figure');
 
-  await go(A.p, '#/loads?year=2026&month=all&q=EX-A1', '#lt-brokerage');
+  await go(A.p, '#/loads?year=2026&month=all&q=EX-A1', '#lt-after-brokerage');
   t = await tile(A.p);
   ok(t.brokerage === money(r2(arcDecBase * 0.16)), 'Search EX-A1 brokerage follows that ticket (' + t.brokerage + ')');
+  ok(t.revenue === money(arcDecBase), 'Search EX-A1 Truck revenue follows that ticket (' + t.revenue + ')');
 
   const D = await mk();
   await login(D, 'casey@anarchy.test', 'Driver123!');
   await go(D.p, '#/loads?year=2026&month=all', '#lt-list');
-  ok(await D.p.evaluate(() => !document.getElementById('lt-brokerage') && !document.getElementById('lt-amount') && !/Brokerage/.test(document.querySelector('main').innerText)), 'driver Loads has no Brokerage tile and no Billed tile');
+  ok(await D.p.evaluate(() => !document.getElementById('lt-brokerage') && !document.getElementById('lt-amount') && !document.getElementById('lt-after-brokerage') && !/Brokerage|Truck revenue|After brokerage/.test(document.querySelector('main').innerText)), 'driver Loads has no Truck revenue, Brokerage, or After brokerage tile');
 
   ok(errors.length === 0, 'no page errors: ' + errors.join(' | '));
   console.log('ALL PASS', passed);

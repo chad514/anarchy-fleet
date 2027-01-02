@@ -50,7 +50,7 @@ Approval copies rates onto `load_ticket_rates`. Later card changes do not rewrit
 
 Admin Loads month tables (By unit, By driver, and the other totals tables) show Name, Tickets, Hours, m³, Billed (line-haul + wait), FSC, and Total. Wait, chain-ups, and other sit inside Total; a short note under the row names chain-ups or other when those amounts are present. Driver By unit tables stay Name, Tickets, Hours, m³, with no FSC or client billed amounts. Admin Excel and CSV use Date, Ticket #, Unit, Driver, Customer, Hours, m³, Billed, FSC, Total. Those exports and the simpler billing report use the same filtered ticket set as the Loads screen. The Nordic invoice workbook layout is unchanged.
 
-Admin Loads shows a **Brokerage** tile next to Billed. It uses the same filtered ticket set as the other tiles (Year, Month, Unit, Driver, Status, Search). Brokerage is 16% of line-haul + wait + other + FSC from the shared per-ticket pricing. Chain-ups are not subject to brokerage. Drivers never see the tile.
+Admin Loads shows three money tiles from the same filtered ticket set as the other tiles (Year, Month, Unit, Driver, Status, Search). **Truck revenue** is line-haul + wait + other + FSC + chain-ups, the same figure as the Total column in the By unit / By driver tables, with the subline “incl. FSC”. **Brokerage** is 16% of line-haul + wait + other + FSC from the shared per-ticket pricing. Chain-ups are not subject to brokerage. **After brokerage** is Truck revenue minus Brokerage, with the subline “before GST”. Drivers never see these tiles.
 
 ## Client rate cards
 
