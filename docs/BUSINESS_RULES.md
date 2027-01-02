@@ -100,9 +100,9 @@ Users file reports; admins list them. Screenshots in `bug-reports`. App can auto
 | FSC applies to line-haul plus wait. | **App matches** for percent FSC. An older comment in `schema.sql` still says "% of line-haul (volume $ + hourly $)" without wait. README section 6f says the same older wording. |
 | No default per-m³ rate. | **Matches.** Approval and pricing ignore a default m³ rate. Default hourly / wait / chain-up may still apply. |
 | Approved tickets fire `load_ticket_guard`. | **Matches.** Trigger on `load_tickets`. Drivers cannot approve. Approval needs a main rate ($/m³ and/or $/hour). |
-| Every deploy bumps `sw.js`, `APP_VERSION`, and the two version tests. | **Matches as a process rule.** This release is v127. |
+| Every deploy bumps `sw.js`, `APP_VERSION`, and the two version tests. | **Matches as a process rule.** This release is v128. |
 
 ## Other notes
 
 - README role table is older than lease admin / lease op driver.
-- `js/app.js` `APP_VERSION` is `v127`; keep it in step with `sw.js` on any app deploy.
+- `js/app.js` `APP_VERSION` is `v128`; keep it in step with `sw.js` on any app deploy.
