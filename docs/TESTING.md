@@ -46,8 +46,8 @@ SQL tests talk to local Postgres as `authenticated` with JWT claims, the same wa
 
 On an app deploy, update the expected version in:
 
-- `tests/e2e-auto-bug.js` (asserts `app_version === 'v128'`)
-- `tests/e2e-bug-reports.js` (asserts `v128`)
+- `tests/e2e-auto-bug.js` (asserts `app_version === 'v129'`)
+- `tests/e2e-bug-reports.js` (asserts `v129`)
 
 SQL coverage: `tests/sql-engine-hours.js`, `tests/sql-fiesel-wo.js`, `tests/sql-fiesel-header.js`, `tests/sql-wo-schedule-edit.js`.
 
@@ -75,4 +75,4 @@ Screenshot-only helpers (`light-duty-shots.js`, `binder-trim-shots.js`) are not 
 
 `npm run test:ci` runs every SQL file, the unit tests, and this e2e subset:
 
-`e2e-forgot.js`, `e2e-keep.js`, `e2e-dash.js`, `e2e-waybill.js`, `e2e-driver-pay.js`, `e2e-bug-reports.js`, `e2e-back-nav.js`, `e2e-work-orders.js`, `e2e-lease-op-boot.js`, `e2e-signin-link.js`, `e2e-doc-slots.js`, `e2e-driver-cost-leak.js`, `e2e-legislation.js`, `e2e-category-menu.js`, `e2e-wallet-placement.js`, `e2e-pay-totals.js`, `e2e-pay-period-deductions.js`, `e2e-pay-reimbursements.js`, `e2e-wo-completed-more.js`, `e2e-driver-row-pay.js`, `e2e-driver-income.js`, `e2e-history-wo-open.js`, `e2e-pay-fixes.js`, `e2e-pay-adjustments.js`, `e2e-shop-inventory.js`, `e2e-wo-completed-edit.js`, `e2e-year-filter.js`.
+`e2e-forgot.js`, `e2e-keep.js`, `e2e-dash.js`, `e2e-waybill.js`, `e2e-driver-pay.js`, `e2e-bug-reports.js`, `e2e-back-nav.js`, `e2e-work-orders.js`, `e2e-lease-op-boot.js`, `e2e-signin-link.js`, `e2e-doc-slots.js`, `e2e-driver-cost-leak.js`, `e2e-legislation.js`, `e2e-category-menu.js`, `e2e-wallet-placement.js`, `e2e-pay-totals.js`, `e2e-pay-period-deductions.js`, `e2e-pay-reimbursements.js`, `e2e-wo-completed-more.js`, `e2e-driver-row-pay.js`, `e2e-driver-income.js`, `e2e-history-wo-open.js`, `e2e-pay-fixes.js`, `e2e-pay-adjustments.js`, `e2e-shop-inventory.js`, `e2e-wo-completed-edit.js`, `e2e-year-filter.js`, `e2e-brokerage-tile.js`.

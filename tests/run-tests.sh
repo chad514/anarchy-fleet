@@ -173,6 +173,7 @@ CI_E2E=(
   e2e-shop-inventory.js
   e2e-wo-completed-edit.js
   e2e-year-filter.js
+  e2e-brokerage-tile.js
 )
 
 # Full local suite minus quarantined files. Screenshot-only helpers are omitted.
@@ -230,6 +231,7 @@ ALL_E2E=(
   e2e-shop-inventory.js
   e2e-wo-completed-edit.js
   e2e-year-filter.js
+  e2e-brokerage-tile.js
 )
 
 start_fake() {
