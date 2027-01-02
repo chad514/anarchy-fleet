@@ -1381,6 +1381,7 @@ tr.unit-sec th{background:#f7f8fa;color:#6b7280;font-weight:650}
 .more-menu:not([open]) .more-panel{display:none}
 .more-panel{position:absolute;right:0;top:calc(100% + .35rem);z-index:12;min-width:13.5rem;background:#fff;border:1px solid var(--line);border-radius:10px;padding:.4rem;display:flex;flex-direction:column;gap:.3rem;box-shadow:0 8px 24px rgba(16,24,40,.12)}
 .more-panel .btn, .more-panel button{width:100%;justify-content:flex-start}
+.page-head .actions .more-panel .btn,.more-panel .btn,.more-panel button{flex:0 0 auto;display:inline-flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:.4rem;min-width:0;max-width:100%;box-sizing:border-box}
 .actions{gap:.45rem;margin:.55rem 0 1rem}
 .btn.sec,button.sec{background:#fff;border-color:#e5e7eb;color:#374151}
 
@@ -1398,7 +1399,10 @@ tr.unit-sec th{background:#f7f8fa;color:#6b7280;font-weight:650}
   #units-table th,#units-table td{padding:.55rem .45rem}
   .rem-table .badge{white-space:nowrap}
   .hide-lg-due{display:block}
+  .more-menu[open] .more-panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;box-sizing:border-box}
   .more-panel{position:static;box-shadow:none;margin-top:.35rem;min-width:0;width:100%}
+  .more-panel .btn,.more-panel button{min-height:44px;padding:.4rem .55rem;font-size:.88rem;text-align:left;overflow-wrap:anywhere}
+  .more-panel>.btn:only-child,.more-panel>button:only-child{grid-column:1 / -1;font-size:.88rem}
   .more-menu[open]{flex:1 0 100%}
   main .dash-grid .stat,main .dash-grid .todo-tile{min-height:80px}
 }
